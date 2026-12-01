@@ -76,7 +76,7 @@ jobs:
         if: env.HAS_MAC_CERTIFICATE != 'true'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: npx electron-builder --mac dmg zip --universal --publish never --config.mac.x64ArchFiles="$MAC_NATIVE_ARCH_FILES" --config.mac.identity=- --config.mac.entitlements=.mac-release-tools/scripts/macos/entitlements-adhoc.plist --config.mac.entitlementsInherit=.mac-release-tools/scripts/macos/entitlements-adhoc.plist
+        run: npx electron-builder --mac dmg zip --universal --publish never --config.mac.x64ArchFiles="$MAC_NATIVE_ARCH_FILES" --config.mac.sign=.mac-release-tools/scripts/macos/sign-native-only.cjs --config.mac.identity=- --config.mac.entitlements=.mac-release-tools/scripts/macos/entitlements-adhoc.plist --config.mac.entitlementsInherit=.mac-release-tools/scripts/macos/entitlements-adhoc.plist
       - name: Build signed macOS candidate
         if: env.HAS_MAC_CERTIFICATE == 'true'
         env:
@@ -85,7 +85,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: npx electron-builder --mac dmg zip --universal --publish never --config.mac.x64ArchFiles="$MAC_NATIVE_ARCH_FILES"
+        run: npx electron-builder --mac dmg zip --universal --publish never --config.mac.x64ArchFiles="$MAC_NATIVE_ARCH_FILES" --config.mac.sign=.mac-release-tools/scripts/macos/sign-native-only.cjs
       - name: Execute actual packaged Intel components
         run: |
           codesign --verify --deep --strict "release/mac-universal/心影Pro.app"

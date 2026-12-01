@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import yaml from "js-yaml";
+import { createRequire } from "node:module";
 
 const workflow = yaml.load(fs.readFileSync(".github/workflows/build-macos.yml", "utf8")) as any;
 describe("isolated macOS candidate build", () => {
@@ -84,6 +85,19 @@ describe("isolated macOS candidate build", () => {
     expect(entitlement).not.toMatch(/get-task-allow|application-groups|personal-information|files\./);
     for (const job of Object.values(workflow.jobs) as any[]) {
       expect(job.steps.some((step: any) => step.run?.includes("codesign --verify --deep --strict"))).toBe(true);
+    }
+  });
+  it("signs native code, seals rather than mutates opaque resources, and verifies original bytes afterwards", () => {
+    const require = createRequire(import.meta.url);
+    const { isMachOHeader } = require("../scripts/macos/sign-native-only.cjs");
+    for (const header of ["cffaedfe", "feedfacf", "cafebabe", "cafebabf"]) expect(isMachOHeader(Buffer.from(header, "hex"))).toBe(true);
+    for (const header of ["1f8b0800", "fd377a58", "89504e47", "00000000", "", "cf"]) expect(isMachOHeader(Buffer.from(header, "hex"))).toBe(false);
+    const source = fs.readFileSync("scripts/macos/sign-native-only.cjs", "utf8");
+    expect(source).toContain("await signAsync({ ...options, ignore: [ignore] })");
+    expect(source).toContain("assert.deepEqual(opaqueResources(resources), before");
+    expect(source).not.toMatch(/chmod|xattr|spctl|--deep.*--sign/);
+    for (const step of workflow.jobs.build.steps.filter((step: any) => step.name?.match(/^Build (?:un)?signed/))) {
+      expect(step.run).toContain("--config.mac.sign=.mac-release-tools/scripts/macos/sign-native-only.cjs");
     }
   });
 });
