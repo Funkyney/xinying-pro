@@ -7,6 +7,7 @@ import { XinyingDatabase } from "../src/core/database";
 import { XinyingService } from "../src/core/service";
 import { JobWorker } from "../src/main/job-worker";
 import type { PlaywrightXinyingAdapter } from "../src/main/playwright-adapter";
+import { AppError } from "../src/core/errors";
 
 describe("JobWorker", () => {
   let tempDir: string;
@@ -32,21 +33,74 @@ describe("JobWorker", () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
+  it("recovers an explicit pending web receipt by its durable execution ID without resubmission or waking siblings", async () => {
+    const project = service.createProject({ name: "Recover retained receipt", prompt: "exact prompt", mode: "text-to-video" });
+    const batch = service.submitGenerationBatch(project.id, 3);
+    const owner = batch.jobs[0];
+    service.updateJob(owner.id, { status: "needs-human", errorCode: "WEB_SUBMISSION_RECEIPT_UNCONFIRMED",
+      platformTaskId: "pending-chat:platform-project:test-session:0", platformExecutionId: "1001" });
+    for (const sibling of batch.jobs.slice(1)) service.updateJob(sibling.id, { status: "needs-human", errorCode: "AI_SUBMISSION_PERMISSION_CHANGED" });
+    const projectBefore = service.getProject(project.id);
+    const inspect = vi.fn(async jobs => new Map([[owner.id, { status: "running", platformTaskId: jobs[0].platformTaskId,
+      platformExecutionId: "1001", progressLabel: "Original receipt verified", message: "Read-only original task" }]]));
+    const adapter = { inspectGenerationReceipts: inspect, submitGeneration: vi.fn(), inspectGenerationJobs: vi.fn(), inspectRunningJob: vi.fn() } as unknown as PlaywrightXinyingAdapter;
+    const worker = new JobWorker(service, adapter);
+    await worker.refreshGenerationReceipts([owner.id]);
+    expect(inspect).toHaveBeenCalledOnce();
+    expect(inspect.mock.calls[0]).toEqual([[expect.objectContaining({ id: owner.id, status: "running", platformTaskId: "chat:platform-project:test-session:0", platformExecutionId: "1001" })], true]);
+    expect(service.getJob(owner.id)).toMatchObject({ status: "running", platformTaskId: "chat:platform-project:test-session:0", platformExecutionId: "1001", errorCode: null });
+    expect(service.getJob(owner.id).parameters.webResultMonitor).toBe(true);
+    expect(batch.jobs.slice(1).map(job => service.getJob(job.id).status)).toEqual(["needs-human", "needs-human"]);
+    expect(service.listJobs()).toHaveLength(3); expect(service.getProject(project.id)).toEqual(projectBefore);
+    expect(adapter.submitGeneration).not.toHaveBeenCalled(); expect(adapter.inspectGenerationJobs).not.toHaveBeenCalled(); expect(adapter.inspectRunningJob).not.toHaveBeenCalled();
+  });
+
+  it.each(["no-id", "official", "cancelled", "different-error", "already-sending"])("never recovers ineligible pending web state: %s", async scenario => {
+    const project = service.createProject({ name: "Preserve unknown", prompt: "exact prompt", mode: "text-to-video" });
+    const job = service.submitGeneration(project.id);
+    if (scenario === "official") service.recordJobExecutionState(job.id, { executionEngine: "official-mcp" });
+    service.updateJob(job.id, { status: scenario === "cancelled" ? "cancelled" : scenario === "already-sending" ? "submitting" : "needs-human",
+      errorCode: scenario === "different-error" ? "OTHER_ERROR" : "WEB_SUBMISSION_RECEIPT_UNCONFIRMED",
+      platformTaskId: "pending-chat:platform-project:test-session:0", platformExecutionId: scenario === "no-id" ? null : "1001" });
+    const before = service.getJob(job.id);
+    const adapter = { inspectGenerationReceipts: vi.fn(), submitGeneration: vi.fn() } as unknown as PlaywrightXinyingAdapter;
+    const worker = new JobWorker(service, adapter);
+    await worker.refreshGenerationReceipts([job.id]);
+    expect(service.getJob(job.id)).toEqual(before); expect(adapter.inspectGenerationReceipts).not.toHaveBeenCalled(); expect(adapter.submitGeneration).not.toHaveBeenCalled();
+  });
+
+  it.each(["no-match", "busy", "changed", "foreign-task", "foreign-session"])("preserves a known pending receipt if read-only recovery is %s", async scenario => {
+    const project = service.createProject({ name: "Guard recovery", prompt: "exact prompt", mode: "text-to-video" });
+    const job = service.submitGeneration(project.id);
+    service.updateJob(job.id, { status: "needs-human", errorCode: "WEB_SUBMISSION_RECEIPT_UNCONFIRMED", platformTaskId: "pending-chat:platform-project:test-session:0", platformExecutionId: "1001" });
+    const before = service.getJob(job.id);
+    const inspect = vi.fn(async () => {
+      if (scenario === "changed") service.updateJob(job.id, { platformExecutionId: "2002" });
+      return scenario === "no-match" ? new Map() : new Map([[job.id, { status: "running", platformTaskId: scenario === "foreign-session" ? "chat:platform-project:foreign:0" : "chat:platform-project:test-session:0",
+        platformExecutionId: scenario === "foreign-task" ? "2002" : "1001", message: "Original task" }]]);
+    });
+    const adapter = { inspectGenerationReceipts: inspect, submitGeneration: vi.fn() } as unknown as PlaywrightXinyingAdapter;
+    const worker = new JobWorker(service, adapter, undefined, scenario === "busy" ? async () => undefined : undefined);
+    await expect(worker.refreshGenerationReceipts([job.id])).rejects.toMatchObject({ code: scenario === "busy" ? "AUTOMATION_BUSY" : "WEB_RESULT_UNVERIFIED" });
+    expect(service.getJob(job.id)).toEqual(scenario === "changed" ? expect.objectContaining({ status: "needs-human", platformExecutionId: "2002" }) : before);
+    expect(adapter.submitGeneration).not.toHaveBeenCalled();
+  });
+
   it("refreshes a submitted video job only when completion is explicitly requested", async () => {
     const project = service.createProject({ name: "队列闭环", prompt: "固定机位", mode: "text-to-video" });
     const queued = service.submitGeneration(project.id);
     const adapter = {
-      submitGeneration: vi.fn().mockResolvedValue({ status: "running", platformTaskId: "chat:p:s:0", platformExecutionId: "1001", progress: 0, message: "已提交" }),
+      submitGeneration: vi.fn().mockResolvedValue({ status: "running", platformTaskId: "chat:platform-project:test-session:0", platformExecutionId: "1001", progress: 0, message: "已提交" }),
       submitPortraitReview: vi.fn(),
       inspectGenerationJobs: vi.fn().mockResolvedValue(new Map([["1001", { status: "completed", platformExecutionId: "1001", progress: 100, message: "已完成" }]])),
-      inspectRunningJob: vi.fn().mockResolvedValue({ status: "completed", platformTaskId: "chat:p:s:0", outputUrl: "https://media.example/result.mp4", message: "已完成" }),
+      inspectRunningJob: vi.fn().mockResolvedValue({ status: "completed", platformTaskId: "chat:platform-project:test-session:0", outputUrl: "https://media.example/result.mp4", message: "已完成" }),
       inspectPortraitReview: vi.fn(),
     } as unknown as PlaywrightXinyingAdapter;
     const worker = new JobWorker(service, adapter);
 
     await (worker as unknown as { processQueue(): Promise<void> }).processQueue();
     expect(service.getJob(queued.id).status).toBe("running");
-    expect(service.getJob(queued.id).platformTaskId).toBe("chat:p:s:0");
+    expect(service.getJob(queued.id).platformTaskId).toBe("chat:platform-project:test-session:0");
 
     await worker.refreshGenerationJobs([queued.id]);
     expect(service.getJob(queued.id)).toMatchObject({ status: "completed", platformExecutionId: "1001", progress: 100 });
@@ -70,6 +124,80 @@ describe("JobWorker", () => {
     expect(adapter.inspectGenerationJobs).not.toHaveBeenCalled();
     expect(adapter.inspectRunningJob).not.toHaveBeenCalled();
     expect(service.getJob(queued.id).status).toBe("running");
+  });
+
+  it("silently synchronizes only newly opted-in receipts, leaving old jobs and the selected session alone", async () => {
+    const project = service.createProject({ name: "新任务后台结果", prompt: "固定机位", mode: "text-to-video" });
+    const jobs = service.submitGenerationBatch(project.id, 3).jobs;
+    const past = new Date(Date.now() - 60_000).toISOString();
+    for (const [index, job] of jobs.entries()) service.updateJob(job.id, { status: "running", platformExecutionId: String(100 + index),
+      platformTaskId: `chat:platform-project:accepted-session:${index}`, lastCheckedAt: past });
+    for (const job of jobs.slice(0, 2)) service.recordJobExecutionState(job.id, { webResultMonitor: true });
+    const inspect = vi.fn(async (selected: typeof jobs) => new Map(selected.map(job => [job.id, { status: "completed", platformTaskId: job.platformTaskId!,
+      platformExecutionId: job.platformExecutionId!, outputUrl: `https://media.example/${job.id}.mp4`, message: "原片已返回" }])));
+    const adapter = { inspectGenerationReceipts: inspect, inspectGenerationJobs: vi.fn(), inspectRunningJob: vi.fn() } as unknown as PlaywrightXinyingAdapter;
+    const worker = new JobWorker(service, adapter);
+    await (worker as any).monitorRunning();
+    expect(inspect).toHaveBeenCalledOnce(); expect(inspect.mock.calls[0][0].map(j => j.id).sort()).toEqual(jobs.slice(0, 2).map(j => j.id).sort());
+    expect(jobs.map(j => service.getJob(j.id).status)).toEqual(["completed", "completed", "running"]);
+    expect(service.listResults(project.id)).toHaveLength(2);
+    expect(service.getProject(project.id).platformUrl).toContain("sessionId=test-session");
+    expect(adapter.inspectGenerationJobs).not.toHaveBeenCalled(); expect(adapter.inspectRunningJob).not.toHaveBeenCalled();
+  });
+
+  it("backs off an unverified background result without navigating, resubmitting or flooding events", async () => {
+    const project = service.createProject({ name: "未确认后台结果", prompt: "固定机位", mode: "text-to-video" });
+    const job = service.submitGeneration(project.id);
+    service.updateJob(job.id, { status: "running", platformTaskId: "chat:platform-project:test-session:0", platformExecutionId: "100",
+      lastCheckedAt: new Date(Date.now() - 60_000).toISOString() });
+    service.recordJobExecutionState(job.id, { webResultMonitor: true });
+    const inspect = vi.fn().mockResolvedValue(new Map());
+    const worker = new JobWorker(service, { inspectGenerationReceipts: inspect } as unknown as PlaywrightXinyingAdapter);
+    await (worker as any).monitorRunning(); await (worker as any).monitorRunning();
+    expect(inspect).toHaveBeenCalledOnce(); expect(service.getJob(job.id).status).toBe("running");
+    expect(service.listJobEvents(job.id).filter(e => e.code === "WEB_BACKGROUND_STATUS_UNAVAILABLE")).toHaveLength(1);
+  });
+
+  it("does not allow a queued/pending task to opt into accepted-result monitoring", () => {
+    const project = service.createProject({ name: "同步门禁", prompt: "固定机位", mode: "text-to-video" });
+    const job = service.submitGeneration(project.id);
+    expect(() => service.recordJobExecutionState(job.id, { webResultMonitor: true })).toThrow(/正式任务回执/);
+    expect(() => service.recordJobExecutionState(job.id, { webResultMonitor: false })).toThrow();
+    expect(() => service.recordJobExecutionState(job.id, { prompt: "不能修改参数" })).toThrow(/快照/);
+  });
+
+  it("uses only the read-only API for an explicit batch result refresh, even when it returns no match", async () => {
+    const project = service.createProject({ name: "仅查本批", prompt: "固定机位", mode: "text-to-video" });
+    const jobs = service.submitGenerationBatch(project.id, 2).jobs;
+    for (const [index, job] of jobs.entries()) service.updateJob(job.id, { status: "running", platformExecutionId: String(100 + index), platformTaskId: `chat:platform-project:test-session:${index}` });
+    const inspect = vi.fn().mockResolvedValue(new Map());
+    const adapter = { inspectGenerationReceipts: inspect, inspectGenerationJobs: vi.fn(), inspectRunningJob: vi.fn(), submitGeneration: vi.fn() } as unknown as PlaywrightXinyingAdapter;
+    const worker = new JobWorker(service, adapter);
+    await expect(worker.refreshGenerationReceipts([])).rejects.toMatchObject({ code: "INVALID_RESULT_REFRESH" });
+    await expect(worker.refreshGenerationReceipts([jobs[0].id])).rejects.toMatchObject({ code: "WEB_RESULT_UNVERIFIED" });
+    expect(inspect).toHaveBeenCalledWith([expect.objectContaining({ id: jobs[0].id })]);
+    expect(adapter.inspectGenerationJobs).not.toHaveBeenCalled(); expect(adapter.inspectRunningJob).not.toHaveBeenCalled(); expect(adapter.submitGeneration).not.toHaveBeenCalled();
+    expect(jobs.map(j => service.getJob(j.id).status)).toEqual(["running", "running"]);
+  });
+
+  it("never resurrects a task cancelled or rebound while an explicit result query is in flight", async () => {
+    const project = service.createProject({ name: "同步期间取消", prompt: "固定机位", mode: "text-to-video" });
+    const jobs = service.submitGenerationBatch(project.id, 2).jobs;
+    for (const [index, job] of jobs.entries()) service.updateJob(job.id, { status: "running", platformExecutionId: String(100 + index), platformTaskId: `chat:platform-project:test-session:${index}` });
+    let finish!: (value: Map<string, any>) => void;
+    const inspect = vi.fn(() => new Promise<Map<string, any>>(resolve => { finish = resolve; }));
+    const worker = new JobWorker(service, { inspectGenerationReceipts: inspect } as unknown as PlaywrightXinyingAdapter);
+    const pending = worker.refreshGenerationReceipts(jobs.map(job => job.id));
+    await vi.waitFor(() => expect(inspect).toHaveBeenCalledOnce());
+    // Model an independently confirmed platform cancellation. The user-facing
+    // local cancel API must continue rejecting unconfirmed running tasks.
+    service.updateJob(jobs[0].id, { status: "cancelled" });
+    service.updateJob(jobs[1].id, { platformTaskId: "chat:platform-project:different-receipt:0" });
+    finish(new Map(jobs.map(job => [job.id, { status: "completed", outputUrl: "https://media.example/original.mp4", message: "旧查询结果" }])));
+    await pending;
+    expect(service.getJob(jobs[0].id).status).toBe("cancelled");
+    expect(service.getJob(jobs[1].id)).toMatchObject({ status: "running", platformTaskId: "chat:platform-project:different-receipt:0" });
+    expect(service.listResults(project.id)).toHaveLength(0);
   });
 
   it("locks a newly-created Heart conversation onto the local project after submission", async () => {
@@ -232,7 +360,7 @@ describe("JobWorker", () => {
     const adapter = {
       submitGeneration: vi.fn().mockImplementation(async (job: { parameters: Record<string, unknown> }, reuseFrom?: string) => ({
         status: "running",
-        platformTaskId: `chat:p:s:${Number(job.parameters.takeNumber) - 1}`,
+        platformTaskId: `chat:platform-project:test-session:${Number(job.parameters.takeNumber) - 1}`,
         message: reuseFrom ? "已复用上一条提交" : "已完整提交",
       })),
       submitPortraitReview: vi.fn(),
@@ -244,10 +372,47 @@ describe("JobWorker", () => {
     await (worker as unknown as { processQueue(): Promise<void> }).processQueue();
 
     expect(adapter.submitGeneration).toHaveBeenNthCalledWith(1, expect.objectContaining({ id: batch.jobs[0].id }), undefined);
-    expect(adapter.submitGeneration).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: batch.jobs[1].id }), "chat:p:s:0");
-    expect(adapter.submitGeneration).toHaveBeenNthCalledWith(3, expect.objectContaining({ id: batch.jobs[2].id }), "chat:p:s:1");
+    expect(adapter.submitGeneration).toHaveBeenNthCalledWith(2, expect.objectContaining({ id: batch.jobs[1].id }), "chat:platform-project:test-session:0");
+    expect(adapter.submitGeneration).toHaveBeenNthCalledWith(3, expect.objectContaining({ id: batch.jobs[2].id }), "chat:platform-project:test-session:1");
     expect(batch.jobs.map((job) => service.getJob(job.id).status)).toEqual(["running", "running", "running"]);
     expect(service.listJobEvents(batch.jobs[1].id).some((event) => event.code === "REUSING_PREVIOUS_TAKE")).toBe(true);
+  });
+
+  it("preserves a paid mismatched receipt but never chains the remaining batch or rebinds the workbench", async () => {
+    const project = service.createProject({ name: "回执会话偏移", prompt: "固定机位", mode: "text-to-video" });
+    const batch = service.submitGenerationBatch(project.id, 3);
+    const adapter = { submitGeneration: vi.fn().mockResolvedValue({ status: "running",
+      platformTaskId: "chat:platform-project:unexpected-session:0", platformExecutionId: "paid-123", message: "已提交" }),
+    } as unknown as PlaywrightXinyingAdapter;
+    const worker = new JobWorker(service, adapter);
+    await (worker as any).processQueue();
+    expect(service.getJob(batch.jobs[0].id)).toMatchObject({ status: "running", platformExecutionId: "paid-123",
+      platformTaskId: "chat:platform-project:unexpected-session:0", progressLabel: expect.stringContaining("实际会话与方案不一致") });
+    expect(service.getProject(project.id).platformUrl).toContain("sessionId=test-session");
+    expect(service.listJobEvents(batch.jobs[0].id).some(e => e.code === "GENERATION_TARGET_MISMATCH")).toBe(true);
+    await (worker as any).processQueue(); await (worker as any).processQueue();
+    expect(adapter.submitGeneration).toHaveBeenCalledOnce();
+    expect(batch.jobs.slice(1).map(j => service.getJob(j.id).status)).toEqual(["needs-human", "needs-human"]);
+  });
+
+  it.each([null, "pending-chat:platform-project:test-session:0"])("keeps the target and pending receipt after session access denial, never invoking AI recovery: %s", async platformTaskId => {
+    const project = service.createProject({ name: "会话权限拒绝", prompt: "原方案提示词", mode: "text-to-video" });
+    const batch = service.submitGenerationBatch(project.id, 3);
+    if (platformTaskId) service.updateJob(batch.jobs[0].id, { platformTaskId });
+    const adapter = { submitGeneration: vi.fn().mockRejectedValue(new AppError("GENERATION_SESSION_ACCESS_DENIED", "心影官网拒绝访问所选会话；不会改绑或新建")) } as unknown as PlaywrightXinyingAdapter;
+    const advisor = { advise: vi.fn() };
+    const worker = new JobWorker(service, adapter, undefined, undefined, advisor);
+    await (worker as any).processQueue();
+    expect(service.getJob(batch.jobs[0].id)).toMatchObject({ status: "needs-human", errorCode: "GENERATION_SESSION_ACCESS_DENIED",
+      platformTaskId, retryCount: 0, nextRetryAt: null, requiresHumanReason: "心影官网拒绝访问所选会话；不会改绑或新建",
+      progressLabel: "官网拒绝访问所选会话，已停止自动操作" });
+    await (worker as any).processQueue();
+    expect(adapter.submitGeneration).toHaveBeenCalledOnce(); expect(advisor.advise).not.toHaveBeenCalled();
+    await (worker as any).processQueue();
+    expect(batch.jobs.slice(1).map(item => service.getJob(item.id).status)).toEqual(["needs-human", "needs-human"]);
+    expect(service.getProject(project.id).platformUrl).toBe(project.platformUrl);
+    expect(service.getJob(batch.jobs[0].id).promptSnapshot).toBe("原方案提示词");
+    expect(service.listJobEvents(batch.jobs[0].id).some(event => event.metadata?.failureCode === "GENERATION_SESSION_ACCESS_DENIED")).toBe(true);
   });
 
   it("starts a result-library reuse batch from the selected Heart task", async () => {

@@ -10,8 +10,15 @@ import type { PlaywrightXinyingAdapter } from "./playwright-adapter";
 import type { CodexExtensionManager } from "./codex-extension";
 import type { JobWorker } from "./job-worker";
 import type { TypeSafeService } from "./typesafe-service";
+import type { OfficialMcpService } from "./official-mcp/service";
+import { createOfficialContextRecoveryHandler } from "./official-mcp/recovery-ipc";
+import { createOfficialContextAdoptionHandler } from "./official-mcp/adoption-ipc";
 import { loadDirectorManifest } from "../core/director-manifest";
 import { runDirectorManifest } from "../cli/director-run";
+import { isTrustedAiFrame } from "./ai/permissions";
+import type { ProjectUpdateGuard } from "../shared/contracts";
+import type { AppActivityGate } from "./app-activity";
+import { PORTRAIT_FILE_EXTENSIONS, REFERENCE_FILE_EXTENSIONS, REFERENCE_IMAGE_EXTENSIONS } from "../shared/reference-formats";
 
 const videoShortcutBridges = new WeakSet<Electron.WebContents>();
 
@@ -23,6 +30,8 @@ export function registerIpcHandlers(
   codexExtension: CodexExtensionManager,
   worker: JobWorker,
   typeSafe: TypeSafeService,
+  officialMcp?: OfficialMcpService,
+  activity?: AppActivityGate,
 ): void {
   // Native Chromium video controls swallow digit keydown events. Forward only
   // candidates; the renderer owns focus/text-field checks and DOM deduplication.
@@ -38,8 +47,12 @@ export function registerIpcHandlers(
   }
   const handle = (channel: string, listener: (...args: any[]) => unknown) => {
     ipcMain.removeHandler(channel);
-    ipcMain.handle(channel, listener);
+    ipcMain.handle(channel, (...args) => activity ? activity.run(() => listener(...args)) : listener(...args));
   };
+  const trustedMainFrame = (event: Electron.IpcMainInvokeEvent) => !window.isDestroyed() && !window.webContents.isDestroyed() && isTrustedAiFrame({
+    senderId: event.sender.id, expectedSenderId: window.webContents.id, frameIsMain: event.senderFrame === window.webContents.mainFrame,
+    url: event.senderFrame?.url ?? "", entryPath: path.join(__dirname, "../../dist/index.html"), devUrl: process.env.VITE_DEV_SERVER_URL,
+  });
 
   let cachedSession: SessionState | null = null;
   let cachedSessionExpiresAt = 0;
@@ -89,11 +102,33 @@ export function registerIpcHandlers(
     };
   });
   handle(IPC.projectsList, () => service.listProjects());
+  handle(IPC.inspectWebComposer, (event: Electron.IpcMainInvokeEvent, projectId: string, expectedPlatformUrl: string) => {
+    if (!trustedMainFrame(event)) throw new Error("此页面无权检查本地生成编辑器");
+    if (typeof projectId !== "string" || !projectId || projectId.length > 100 || typeof expectedPlatformUrl !== "string" || !expectedPlatformUrl || expectedPlatformUrl.length > 2000) {
+      throw new Error("请先选择已有项目和会话；未操作网页");
+    }
+    const current = () => {
+      const project = service.getProject(projectId);
+      if (project.platformUrl !== expectedPlatformUrl) throw new Error("工作台会话已变化，未检查其他会话");
+      return project;
+    };
+    current();
+    return platform.withAutomationViewport(async () => {
+      try { return await adapter.inspectWebComposer(current()); }
+      finally { current(); } // Delayed success and refusal both belong only to the unchanged target.
+    }, "正在检查当前网页会话编辑器（不上传、不生成）");
+  });
   handle(IPC.generationCapabilities, () => platform.withAutomationViewport(
     () => adapter.generationCapabilities(), "正在读取心影生成选项",
   ));
   handle(IPC.projectsCreate, (_event, input: ProjectInput) => service.createProject(input));
-  handle(IPC.projectsUpdate, (_event, id: string, input: Partial<ProjectInput>) => service.updateProject(id, input));
+  handle(IPC.projectsUpdate, (_event, id: string, input: Partial<ProjectInput>, guard?: ProjectUpdateGuard) => service.updateProject(id, input, guard));
+  handle(IPC.projectsStudioHandoffs, (event: Electron.IpcMainInvokeEvent, id: string, afterSequence: number) => {
+    if (!isTrustedAiFrame({ senderId: event.sender.id, expectedSenderId: window.webContents.id,
+      frameIsMain: event.senderFrame === window.webContents.mainFrame, url: event.senderFrame?.url ?? "",
+      entryPath: path.join(__dirname, "../../dist/index.html"), devUrl: process.env.VITE_DEV_SERVER_URL })) throw new Error("此页面无权读取本地工作台交接记录");
+    return service.studioHandoffs(id, afterSequence);
+  });
   handle(IPC.projectsRemove, (_event, id: string) => service.removeProject(id));
   handle(IPC.platformProjectsCatalog, () => service.getPlatformCatalog());
   handle(IPC.platformProjectsSync, async () => {
@@ -110,7 +145,9 @@ export function registerIpcHandlers(
       `正在读取项目${selected?.name ? `「${selected.name}」` : ""}的对话记录`,
     );
   });
-  handle(IPC.platformProjectsOpen, async (_event, projectId: string, conversationId?: string) => {
+  handle(IPC.platformProjectsOpen, async (_event, projectId: string, conversationId?: string, localProjectId?: string) => {
+    const official = officialMcp?.useBoundConversation(projectId, conversationId, localProjectId);
+    if (official) return official;
     const selected = service.getPlatformCatalog().projects.find((project) => project.id === projectId);
     const binding = await platform.withAutomationViewport(
       () => adapter.openPlatformProject(service.getPlatformCatalog(), projectId, conversationId),
@@ -134,7 +171,7 @@ export function registerIpcHandlers(
     const result = await dialog.showOpenDialog(window, {
       title: "选择参考图片、视频或音频",
       properties: single ? ["openFile"] : ["openFile", "multiSelections"],
-      filters: [{ name: "心影参考素材", extensions: ["png", "jpg", "jpeg", "mp4", "mov", "wav", "mp3"] }],
+      filters: [{ name: "心影参考素材", extensions: [...REFERENCE_FILE_EXTENSIONS] }],
     });
     return result.canceled ? service.listReferences(projectId) : service.addReferences(projectId, result.filePaths);
   });
@@ -142,7 +179,7 @@ export function registerIpcHandlers(
     const result = await dialog.showOpenDialog(window, {
       title: single ? "替换历史参考素材" : "添加历史参考素材",
       properties: single ? ["openFile"] : ["openFile", "multiSelections"],
-      filters: [{ name: "心影参考素材", extensions: ["png", "jpg", "jpeg", "mp4", "mov", "wav", "mp3"] }],
+      filters: [{ name: "心影参考素材", extensions: [...REFERENCE_FILE_EXTENSIONS] }],
     });
     return result.canceled ? null : service.selectHistoryReferences(projectId, result.filePaths);
   });
@@ -152,7 +189,7 @@ export function registerIpcHandlers(
     const result = await dialog.showOpenDialog(window, {
       title: `选择 ${count} 个替换素材（随后确认编号映射）`,
       properties: ["openFile", "multiSelections"],
-      filters: [{ name: "心影参考素材", extensions: ["png", "jpg", "jpeg", "mp4", "mov", "wav", "mp3"] }],
+      filters: [{ name: "心影参考素材", extensions: [...REFERENCE_FILE_EXTENSIONS] }],
     });
     if (result.canceled) return current;
     if (result.filePaths.length !== count) return service.batchReplaceReferences(projectId, result.filePaths);
@@ -177,7 +214,7 @@ export function registerIpcHandlers(
     const result = await dialog.showOpenDialog(window, {
       title: "替换参考素材",
       properties: ["openFile"],
-      filters: [{ name: "心影参考素材", extensions: ["png", "jpg", "jpeg", "mp4", "mov", "wav", "mp3"] }],
+      filters: [{ name: "心影参考素材", extensions: [...REFERENCE_FILE_EXTENSIONS] }],
     });
     return result.canceled ? service.database.mapReference(service.database.rows.reference(id)!) : service.replaceReference(id, result.filePaths[0]);
   });
@@ -188,7 +225,7 @@ export function registerIpcHandlers(
     const result = await dialog.showOpenDialog(window, {
       title: "上传到共享素材库",
       properties: ["openFile", "multiSelections"],
-      filters: [{ name: "图片、视频或音频", extensions: ["png", "jpg", "jpeg", "mp4", "mov", "wav", "mp3"] }],
+      filters: [{ name: "图片、视频或音频", extensions: [...REFERENCE_FILE_EXTENSIONS] }],
     });
     return result.canceled ? service.listSharedMedia() : service.addSharedMedia(result.filePaths);
   });
@@ -201,7 +238,7 @@ export function registerIpcHandlers(
     const result = await dialog.showOpenDialog(window, {
       title: "选择虚拟人像素材",
       properties: ["openFile", "multiSelections"],
-      filters: [{ name: "心影虚拟人像图片或视频", extensions: ["png", "jpg", "jpeg", "webp", "mp4", "mov"] }],
+      filters: [{ name: "心影虚拟人像图片或视频", extensions: [...PORTRAIT_FILE_EXTENSIONS] }],
     });
     return result.canceled ? service.listPortraits() : service.addPortraits(result.filePaths, consentConfirmed);
   });
@@ -302,6 +339,10 @@ export function registerIpcHandlers(
   handle(IPC.jobsResume, (_event, id: string) => service.resumeJob(id));
   handle(IPC.jobsCancel, (_event, id: string) => service.cancelJob(id));
   handle(IPC.jobsRefresh, (_event, ids?: string[]) => worker.refreshGenerationJobs(ids));
+  handle(IPC.jobsRefreshReceipts, (event: Electron.IpcMainInvokeEvent, ids: string[]) => {
+    if (!trustedMainFrame(event)) throw new Error("此页面无权同步本地批次结果");
+    return worker.refreshGenerationReceipts(ids);
+  });
   handle(IPC.jobsRemove, (_event, id: string) => service.removeJob(id));
   handle(IPC.jobsRemoveMany, (_event, ids: string[]) => service.removeJobs(ids));
   handle(IPC.jobsDownload, async (_event, id: string) => {
@@ -336,7 +377,50 @@ export function registerIpcHandlers(
   });
   handle(IPC.resultsMark, (_event, ids: string[], marked: boolean) => service.markResults(ids, marked));
   handle(IPC.resultsSetClipMarker, (_event, id: string, timeMs: number, enabled: boolean) => service.setClipMarker(id, timeMs, enabled));
-  handle(IPC.resultsReuse, (_event, id: string, input: ResultReuseInput) => service.submitResultReuse(id, input));
+  const pendingResultReuse = new Set<string>();
+  const trustedResultFrame = trustedMainFrame;
+  handle(IPC.resultsReuseState, (event: Electron.IpcMainInvokeEvent, id: string, requestId: string) => {
+    if (!trustedResultFrame(event)) throw new Error("此页面无权核对图片编辑请求");
+    return { batch: service.resultReuseBatch(id, requestId), pending: pendingResultReuse.has(id) };
+  });
+  handle(IPC.resultsEditReferences, (event: Electron.IpcMainInvokeEvent, id: string, requestId: string) => {
+    if (!trustedResultFrame(event)) throw new Error("此页面无权读取图片编辑素材");
+    return service.listResultEditReferences(id, requestId);
+  });
+  handle(IPC.resultsImportEditReferences, async (event: Electron.IpcMainInvokeEvent, id: string, requestId: string, replace = false) => {
+    if (!trustedResultFrame(event)) throw new Error("此页面无权导入图片编辑素材");
+    if (typeof replace !== "boolean" || pendingResultReuse.has(id)) throw new Error("此图片正在处理，请等待原操作完成");
+    service.listResultEditReferences(id, requestId);
+    pendingResultReuse.add(id);
+    try {
+      const selected = await dialog.showOpenDialog(window, { title: replace ? "替换参考图（保留当前位置）" : "添加重新编辑参考图",
+        properties: replace ? ["openFile"] : ["openFile", "multiSelections"], filters: [{ name: "参考图片", extensions: [...REFERENCE_IMAGE_EXTENSIONS] }] });
+      if (!trustedResultFrame(event)) throw new Error("图片编辑窗口已失效，未导入");
+      if (selected.canceled) return [];
+      if (replace && selected.filePaths.length !== 1) throw new Error("替换时请选择一张参考图");
+      return await service.importResultEditReferences(id, requestId, selected.filePaths, () => trustedResultFrame(event));
+    } finally { pendingResultReuse.delete(id); }
+  });
+  handle(IPC.resultsDiscardEditReferences, (event: Electron.IpcMainInvokeEvent, id: string, requestId: string) => {
+    if (!trustedResultFrame(event)) throw new Error("此页面无权清理图片编辑素材");
+    if (pendingResultReuse.has(id)) throw new Error("此图片正在处理，暂不清理草稿素材");
+    service.discardResultEditReferences(id, requestId);
+  });
+  handle(IPC.resultsReuse, async (event: Electron.IpcMainInvokeEvent, id: string, input: ResultReuseInput) => {
+    const trusted = () => trustedResultFrame(event);
+    if (!trusted()) throw new Error("此页面无权提交结果重新编辑");
+    if (service.getResult(id).mediaKind !== "image") return service.submitResultReuse(id, input);
+    if (pendingResultReuse.has(id)) throw new Error("这张图片正在确认重新编辑，请等待原操作完成");
+    pendingResultReuse.add(id);
+    try {
+      const approvedInput = structuredClone(input), preview = service.previewImageResultReuse(id, approvedInput);
+      const response = await dialog.showMessageBox(window, { type: "warning", title: "确认图片重新编辑（可能扣费）", message: "按以下方案创建新的图片生成任务？",
+        detail: preview.detail, buttons: ["取消", "确认生成"], defaultId: 0, cancelId: 0, noLink: true });
+      if (response.response !== 1) throw new Error("已取消图片重新编辑生成，未创建任务");
+      if (!trusted()) throw new Error("确认窗口已失效，未创建图片任务");
+      return service.submitResultReuse(id, approvedInput, preview.fingerprint);
+    } finally { pendingResultReuse.delete(id); }
+  });
   const ensureResultDownloadable = async (id: string) => {
     const result = service.getResult(id);
     if (result.jobId && !result.outputPath && !result.outputUrl) {
@@ -413,12 +497,22 @@ export function registerIpcHandlers(
   });
   handle(IPC.platformVisibleState, () => platform.isVisible());
   handle(IPC.platformBounds, (_event, bounds: PlatformViewBounds) => platform.setBounds(bounds));
-  handle(IPC.codexExtensionStatus, () => codexExtension.status());
-  handle(IPC.codexExtensionInstall, (_event, replaceExisting: boolean) => codexExtension.install(Boolean(replaceExisting)));
-  handle(IPC.codexExtensionOpenFolder, async () => {
+  handle(IPC.codexExtensionStatus, (event: Electron.IpcMainInvokeEvent) => {
+    if (!trustedMainFrame(event)) throw new Error("此页面无权读取外部 Codex 扩展状态");
+    return codexExtension.status();
+  });
+  handle(IPC.codexExtensionInstall, (event: Electron.IpcMainInvokeEvent, replaceExisting: unknown = false) => {
+    if (!trustedMainFrame(event)) throw new Error("此页面无权修改外部 Codex 扩展");
+    if (typeof replaceExisting !== "boolean") throw new Error("替换现有 Codex 扩展必须为布尔值");
+    return codexExtension.install(replaceExisting);
+  });
+  handle(IPC.codexExtensionOpenFolder, async (event: Electron.IpcMainInvokeEvent) => {
+    if (!trustedMainFrame(event)) throw new Error("此页面无权打开外部 Codex 扩展目录");
     const status = await codexExtension.status();
+    if (!trustedMainFrame(event)) throw new Error("扩展窗口已失效，未打开目录");
     const target = status.installed || status.conflict ? status.skillPath : path.dirname(status.skillPath);
     await fs.promises.mkdir(target, { recursive: true });
+    if (!trustedMainFrame(event)) throw new Error("扩展窗口已失效，未打开目录");
     const error = await shell.openPath(target);
     if (error) throw new Error(error);
     return target;
@@ -427,6 +521,53 @@ export function registerIpcHandlers(
   handle(IPC.typeSafeSave, (_event, apiKey: string) => typeSafe.save(apiKey));
   handle(IPC.typeSafeClear, () => typeSafe.clear());
   handle(IPC.typeSafeTest, () => typeSafe.test());
+  if (officialMcp) {
+    handle(IPC.officialMcpStatus, () => officialMcp.status());
+    handle(IPC.officialMcpConnect, () => officialMcp.connect());
+    handle(IPC.officialMcpDisconnect, () => officialMcp.disconnect());
+    handle(IPC.officialMcpTest, (_event, projectId?: string) => officialMcp.test(projectId));
+    handle(IPC.officialMcpCapabilities, async event => {
+      if (!trustedMainFrame(event)) throw new Error("此页面无权读取官方能力目录");
+      const result = await officialMcp.capabilities();
+      if (!trustedMainFrame(event)) throw new Error("原设置页面已变化，未返回能力目录");
+      return result;
+    });
+    handle(IPC.officialMcpInspectCapability, async (event, selectionId: string) => {
+      if (!trustedMainFrame(event)) throw new Error("此页面无权检查官方接口声明");
+      const result = await officialMcp.inspectCapability(selectionId);
+      if (!trustedMainFrame(event)) throw new Error("原设置页面已变化，未返回接口声明");
+      return result;
+    });
+    handle(IPC.officialMcpRestoreContext, createOfficialContextRecoveryHandler(window, officialMcp, activity));
+    handle(IPC.officialMcpAdoptContext, createOfficialContextAdoptionHandler(window, officialMcp, activity));
+    handle(IPC.officialMcpProjects, (_event, query?: string, page?: number) => officialMcp.projects(query, page));
+    handle(IPC.officialMcpBoundConversation, (_event, projectId: string, localProjectId?: string) => officialMcp.boundConversation(projectId, localProjectId));
+    handle(IPC.officialMcpConfigure, (_event, enabled: unknown) => {
+      if (typeof enabled !== "boolean") throw new Error("官方通道开关必须为布尔值");
+      return officialMcp.configure(enabled);
+    });
+    handle(IPC.officialMcpInstallRuntime, async () => {
+      const { response } = await dialog.showMessageBox(window, { type: "question", buttons: ["取消", "安装"], defaultId: 0, cancelId: 0,
+        message: "安装官方上传组件？", detail: "需要网络，无需另外安装 Node.js 或 npm。将从官方制品地址下载固定版本 Runtime Core 到心影Pro自己的数据目录，核对大小、SHA-256和临时授权上传能力；不覆盖共享 IdeasWork 组件，不修改 PATH，不读取 CLI 或 Codex 登录态。" });
+      return response === 1 ? officialMcp.installRuntime() : officialMcp.status();
+    });
+    handle(IPC.officialMcpCreateConversation, async (_event, projectId: string) => {
+      const project = service.getProject(projectId);
+      const current = await officialMcp.status();
+      const { response } = await dialog.showMessageBox(window, { type: "question", buttons: ["取消", "新建并绑定"], defaultId: 0, cancelId: 0,
+        message: `在“${project.name}”新建官方 MCP 对话？`,
+        detail: `当前官方工作区：${current.projectName || "尚未选择"}。将切换到所选项目并新建对话，替换本地项目的当前对话绑定；原对话和记录不会删除。其他项目不会改变。` });
+      return response === 1 ? officialMcp.createConversation(projectId) : officialMcp.status();
+    });
+    handle(IPC.officialMcpCreateDirectoryConversation, async (_event, contextRef: string) => {
+      const target = officialMcp.directorySelection(contextRef);
+      const current = await officialMcp.status();
+      const { response } = await dialog.showMessageBox(window, { type: "question", buttons: ["取消", "新建并绑定"], defaultId: 0, cancelId: 0,
+        message: `在“${target.projectName}”新建官方 MCP 对话？`,
+        detail: `从：${current.projectName || "尚未选择官方工作区"}。\n到：${[target.groupName, target.teamName, target.projectName].filter(Boolean).join(" / ")}。\n将切换到目标项目并新建对话；已在本地的项目保留提示词和素材，未添加的项目会添加到 Pro。原对话不删除。` });
+      return response === 1 ? officialMcp.createDirectoryConversation(contextRef) : officialMcp.status();
+    });
+  }
   handle(IPC.automationDirectorRun, async (_event, input: DirectorRunRequest) => {
     if (!input?.confirm) throw new Error("自动授权与生成可能扣费，必须明确传入 confirm=true");
     const timeoutMs = input.timeoutMs ?? 45 * 60_000;

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { app, BrowserWindow, dialog, net, protocol } from "electron";
+import { app, BrowserWindow, dialog, net, protocol, safeStorage, shell } from "electron";
 import { pathToFileURL } from "node:url";
 import { createAppPaths } from "../core/paths";
 import { XinyingDatabase } from "../core/database";
@@ -7,6 +7,7 @@ import { XinyingService } from "../core/service";
 import { loadSelectorPack } from "./selector-pack";
 import { PlatformViewManager } from "./platform-view";
 import { PlaywrightXinyingAdapter } from "./playwright-adapter";
+import { recordWebSubmissionCheckpoint } from "./web-submission-recovery";
 import { JobWorker } from "./job-worker";
 import { TypeSafeService } from "./typesafe-service";
 import { registerIpcHandlers } from "./ipc-handlers";
@@ -16,6 +17,20 @@ import { reserveAutomationPort } from "../shared/automation-port";
 import { CodexExtensionManager } from "./codex-extension";
 import { guardClosedOutputPipe } from "./output-pipe";
 import { localVideoResponse } from "./local-video-response";
+import { OfficialOAuth } from "./official-mcp/oauth";
+import { officialCredentialStore } from "./official-mcp/credential-store";
+import { OfficialMcpService } from "./official-mcp/service";
+import { AiDirectorService } from "./ai/service";
+import { AiRuntime } from "./ai/runtime";
+import { AiStore } from "./ai/store";
+import { registerAiIpc } from "./ai/ipc";
+import { AppQuitCoordinator } from "./app-quit";
+import { AppActivityGate } from "./app-activity";
+import { registerRendererQuitRequest, RendererQuitBarrier } from "./renderer-quit";
+import { AppDrainError, drainAppResources } from "./app-drain";
+import { ManagedBackupExitError, registerManagedBackupIpc } from "./managed-backup-ipc";
+import { projectGenerationTarget } from "./ai/generation-target";
+import { revealAppWindow } from "./app-window-visibility";
 
 guardClosedOutputPipe(process.stdout);
 guardClosedOutputPipe(process.stderr);
@@ -41,12 +56,32 @@ let platformManager: PlatformViewManager | null = null;
 let worker: JobWorker | null = null;
 let database: XinyingDatabase | null = null;
 let adapter: PlaywrightXinyingAdapter | null = null;
+let officialOAuth: OfficialOAuth | null = null;
+let drainOfficialRuntime: (() => Promise<void>) | null = null;
+let aiDirector: AiDirectorService | null = null;
+let coreService: XinyingService | null = null;
+let removeAiIpc: (() => void) | null = null;
+let removeQuitRequest: (() => void) | null = null;
+const appActivity = new AppActivityGate();
+const rendererQuit = new RendererQuitBarrier(() => mainWindow);
 
 function createWindow(): void {
   const paths = createAppPaths();
   database = new XinyingDatabase(paths.databasePath);
   const service = new XinyingService(database, paths);
+  coreService = service;
+  aiDirector = new AiDirectorService(new AiStore(database, {
+    available: () => {
+      try { return safeStorage.isEncryptionAvailable() && (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text"); }
+      catch { return false; }
+    },
+    encrypt: (text) => safeStorage.encryptString(text).toString("base64"),
+    decrypt: (text) => safeStorage.decryptString(Buffer.from(text, "base64")),
+  }), new AiRuntime(path.join(paths.dataDir, "ai-director")), undefined, service);
   const typeSafe = new TypeSafeService(database);
+  officialOAuth = new OfficialOAuth(officialCredentialStore(database), (url) => shell.openExternal(url));
+  const officialMcp = new OfficialMcpService(service, officialOAuth, undefined, undefined, job => aiDirector?.generationSubmissions?.assertJobAllowed(job));
+  drainOfficialRuntime = () => officialMcp.drain();
   service.recoverInterruptedJobs();
   const selectors = loadSelectorPack();
 
@@ -66,6 +101,8 @@ function createWindow(): void {
       webSecurity: true,
     },
   });
+  registerManagedBackupIpc(mainWindow, paths.dataDir, appActivity, quitCoordinator, undefined, () => rendererQuit.recoverySnapshot());
+  removeQuitRequest = registerRendererQuitRequest(mainWindow, () => app.quit());
 
   platformManager = new PlatformViewManager(mainWindow, selectors, () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.sessionLoginCompleted);
@@ -78,18 +115,17 @@ function createWindow(): void {
     paths,
     (prefix, timeoutMs) => platformManager!.captureNextDownload(paths.outputsDir, prefix, timeoutMs),
     (prefix, reason) => platformManager!.cancelPendingDownload(prefix, reason),
-    (jobId, platformTaskId) => {
-      service.updateJob(jobId, {
-        platformTaskId,
-        automationStage: "submitting",
-        progressLabel: "已记录提交意图，正在等待心影确认",
-      });
-      service.addJobEvent(jobId, "info", "SUBMIT_INTENT_RECORDED", "已在点击生成前记录心影对话位置，用于异常恢复和防止重复提交");
-    },
+    (jobId, platformTaskId, platformExecutionId) => recordWebSubmissionCheckpoint(service, jobId, platformTaskId, platformExecutionId),
     (portraitId, mediaKind) => {
       service.updatePlatformPortraitMediaKind(portraitId, mediaKind);
     },
     () => typeSafe.pageRecoveryAdvisor(),
+    (jobId, stage, detail, current, total) => {
+      if (service.getJob(jobId).status !== "submitting") return;
+      service.updateJob(jobId, { automationStage: stage, progressLabel: detail });
+      platformManager?.reportAutomationProgress(detail, current ?? null, total ?? null);
+    },
+    service,
   );
   worker = new JobWorker(
     service,
@@ -97,7 +133,52 @@ function createWindow(): void {
     (operation, label) => platformManager!.withAutomationViewport(operation, label),
     (operation) => platformManager!.withBackgroundAutomation(operation),
     typeSafe.recoveryAdvisor(),
+    officialMcp,
+    job => aiDirector?.generationSubmissions?.assertJobAllowed(job),
   );
+  aiDirector.configureGenerationExecution(service, {
+    ensureAppReady: async () => ({ ready: Boolean(worker && platformManager && adapter) }), timeoutMs: 10 * 60_000,
+    syncPortraits: async projectId => {
+      const project = service.getProject(projectId);
+      const portraits = await platformManager!.withAutomationViewport(
+        () => adapter!.syncPlatformPortraits(project.platformUrl, project.modelName, project.platformWorkspaceId), "正在同步当前空间虚拟人像");
+      return service.syncPlatformPortraits(portraits, project.platformWorkspaceId, false);
+    },
+  });
+  aiDirector.generationSubmissions!.configureReceipts({
+    describe: (jobId, selectionId) => officialMcp.receiptSelection(jobId, selectionId),
+    candidates: (jobId, cursor, guard) => officialMcp.submissionCandidates(jobId, cursor, guard),
+    bind: (jobId, selectionId, guard) => officialMcp.bindSubmissionReceipt(jobId, selectionId, guard),
+  });
+  aiDirector.generationTargets!.configure({
+    directory: { projects: (query, page) => officialMcp.projects(query, page), selection: contextRef => officialMcp.directorySelection(contextRef) },
+    cachedConversations: project => {
+      const bound = officialMcp.boundConversation(project.platformProjectId, project.id); return bound ? [bound] : [];
+    },
+    conversations: async project => {
+      const official = officialMcp.boundConversation(project.platformProjectId, project.id);
+      const items = await platformManager!.withAutomationViewport(
+        () => adapter!.listPlatformConversations(service.getPlatformCatalog(), project.platformProjectId), "正在读取 AI 导演的心影会话");
+      return official ? [official, ...items.filter(item => item.id !== official.id)] : items;
+    },
+    open: async (project, sessionId) => {
+      const official = officialMcp.boundConversation(project.platformProjectId, project.id);
+      if (sessionId && official?.id === sessionId) {
+        const url = new URL(project.platformUrl); url.searchParams.set("sessionId", sessionId);
+        return projectGenerationTarget({ ...project, platformUrl: url.toString() });
+      }
+      const status = await officialMcp.status();
+      if (!sessionId && status.connected && status.enabled) {
+        const platformUrl = await officialMcp.resolveNewConversation(project.id);
+        return projectGenerationTarget({ ...project, platformUrl });
+      }
+      // No retry/fallback after an uncertain official creation. The branch
+      // above either confirms its URL or throws; it never reaches this path.
+      const binding = await platformManager!.withAutomationViewport(
+        () => adapter!.openPlatformProject(service.getPlatformCatalog(), project.platformProjectId, sessionId), sessionId ? "正在选择心影会话" : "正在新建空白心影会话");
+      return projectGenerationTarget({ ...project, platformUrl: binding.generationUrl, platformWorkspaceId: binding.workspace.id, platformProjectId: binding.project.id });
+    },
+  });
   const bundledSkillPath = app.isPackaged
     ? path.join(process.resourcesPath, "codex-skills", "xinying-pro-generate")
     : path.join(app.getAppPath(), "codex-skills", "xinying-pro-generate");
@@ -114,8 +195,10 @@ function createWindow(): void {
     mcpEntry,
     bundledSkillPath,
   });
-  void codexExtension.updateManagedInstallation().catch(() => undefined);
-  registerIpcHandlers(mainWindow, service, platformManager, adapter, codexExtension, worker, typeSafe);
+  // The external Codex integration is optional and changes only after an
+  // explicit action on its settings page. The built-in engine is independent.
+  registerIpcHandlers(mainWindow, service, platformManager, adapter, codexExtension, worker, typeSafe, officialMcp, appActivity);
+  removeAiIpc = registerAiIpc(mainWindow, aiDirector, appActivity);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     try {
@@ -141,9 +224,16 @@ function createWindow(): void {
 
   mainWindow.once("ready-to-show", () => {
     mainWindow?.show();
-    worker?.start();
+    if (!appActivity.frozen) worker?.start();
+  });
+  // Preserve the renderer until its final draft writes are acknowledged. On
+  // normal window close Electron would otherwise destroy it before before-quit.
+  mainWindow.on("close", event => {
+    if (quitCoordinator.canClose) return;
+    event.preventDefault(); app.quit();
   });
   mainWindow.on("closed", () => {
+    removeQuitRequest?.(); removeQuitRequest = null;
     platformManager?.destroy();
     platformManager = null;
     mainWindow = null;
@@ -164,8 +254,10 @@ app.whenReady().then(() => {
       UNION ALL SELECT json_extract(value, '$.filePath') AS file_path
         FROM jobs, json_each(jobs.references_json)
         WHERE json_extract(value, '$.filePath') = ?
+      UNION ALL SELECT json_extract(data_json, '$.filePath') AS file_path
+        FROM result_reuse_imports WHERE json_extract(data_json, '$.filePath') = ?
       LIMIT 1
-    `).get(filePath, filePath, filePath, filePath, filePath, filePath);
+    `).get(filePath, filePath, filePath, filePath, filePath, filePath, filePath);
     if (!permitted) return new Response("Media path is not registered in the local project database", { status: 403 });
     const mediaTypes: Record<string, string> = { ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav" };
     const type = mediaTypes[path.extname(filePath).toLowerCase()];
@@ -175,10 +267,11 @@ app.whenReady().then(() => {
     }
     return net.fetch(pathToFileURL(filePath).toString());
   });
-  registerAppUpdater(() => mainWindow);
+  registerAppUpdater(() => mainWindow, install => quitCoordinator.installUpdate(install));
   createWindow();
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    if (revealAppWindow(mainWindow)) return;
+    if (!quitCoordinator.waiting && !appActivity.frozen && BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 }).catch((error: unknown) => {
   const message = error instanceof Error ? `${error.message}\n\n${error.stack ?? ""}` : String(error);
@@ -187,16 +280,40 @@ app.whenReady().then(() => {
 });
 
 app.on("second-instance", () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
-  }
+  revealAppWindow(mainWindow);
 });
 
-app.on("before-quit", () => {
-  worker?.stop();
-  void adapter?.close();
-  database?.close();
+const quitCoordinator = new AppQuitCoordinator({
+  flush: async captureRecovery => { if (!appActivity.frozen) await rendererQuit.flush(captureRecovery); },
+  prepare: () => {
+    appActivity.freeze();
+    officialOAuth?.cancel();
+    worker?.stop();
+  },
+  drain: () => drainAppResources([
+    [{ owner: "ai-engine", run: () => aiDirector?.shutdown() }, { owner: "browser", run: () => adapter?.close() },
+      { owner: "task-queue", run: () => worker?.drain() }, { owner: "result-edits", run: () => coreService?.shutdownResultEdits() },
+      { owner: "local-ipc", run: () => appActivity.drain() }],
+    [{ owner: "official-upload", run: () => drainOfficialRuntime?.() }],
+    [{ owner: "idle-check", run: () => appActivity.assertIdle() }],
+  ]),
+  finalize: () => { removeQuitRequest?.(); removeQuitRequest = null; removeAiIpc?.(); removeAiIpc = null; database?.close(); database = null; },
+  quit: () => app.quit(),
+  failed: error => {
+    // Before prepare, restore interaction so the user can fix/save a draft.
+    // Once resources began shutting down, keep new work paused. Never restart
+    // paid queues as a side effect of an uncertain shutdown failure.
+    if (!appActivity.frozen) rendererQuit.cancel();
+    // Backup errors are reported by the non-inert progress surface, including
+    // pre-freeze failures. Restore input above, but don't cover return/exit.
+    if (error instanceof ManagedBackupExitError && mainWindow && !mainWindow.isDestroyed()) return;
+    dialog.showErrorBox("暂未退出心影Pro", quitCoordinator.canClose
+      ? "草稿与后台已安全收尾，但退出或安装交接未完成。请关闭并重新打开心影Pro后重试更新；不会重新打开数据库或重提生成。"
+      : appActivity.frozen
+        ? `后台资源尚未确认释放，新操作已暂停，程序未强退，数据仍保留。${error instanceof AppDrainError ? `${error.message}。` : ""}请稍候再次退出；不会自动恢复队列或重提生成。`
+        : "尚未确认草稿保存完成，窗口和当前输入已保留。请先保存或另存未保存内容，再尝试退出。");
+  },
 });
+app.on("before-quit", event => quitCoordinator.beforeQuit(event));
 
 app.on("window-all-closed", () => app.quit());

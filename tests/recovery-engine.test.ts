@@ -36,6 +36,26 @@ function job(overrides: Partial<Job> = {}): Job {
 }
 
 describe("automation recovery classification", () => {
+  it.each([true, false])("never retries or asks an AI to reinterpret an explicit web rejection (pending %s)", pendingSubmission => {
+    expect(classifyAutomationFailure(job(), { code: "WEB_GENERATION_REJECTED", message: "页面 busy 429，上传未完成", reason: "approval", pendingSubmission }))
+      .toMatchObject({ action: "manual", category: "human-approval", maxAttempts: 0, delayMs: 0, source: "rules" });
+  });
+  it("never retries an explicit session permission denial, including an unknown paid receipt", () => {
+    for (const pendingSubmission of [true, false]) expect(classifyAutomationFailure(job(), {
+      code: "GENERATION_SESSION_ACCESS_DENIED", message: "心影页面无权限，403；原回执待确认", reason: "page-changed", pendingSubmission,
+    })).toMatchObject({ action: "manual", category: "human-approval", maxAttempts: 0, delayMs: 0, source: "rules" });
+  });
+  it("never retries unconfirmed upload inputs, rejected uploads or inactive material slots", () => {
+    for (const code of ["REFERENCE_UPLOAD_INPUT_UNCONFIRMED", "MATERIAL_UPLOAD_NOT_STARTED", "MATERIAL_UPLOAD_TIMEOUT", "MATERIAL_UPLOAD_REJECTED"]) {
+      expect(classifyAutomationFailure(job(), { code, message: "心影素材槽上传未完成，官网页面状态待确认" })).toMatchObject({ action: "manual", category: "page-state", maxAttempts: 0 });
+    }
+  });
+  it.each(["PORTRAIT_UPLOAD_IDENTITY_UNCONFIRMED", "PORTRAIT_UPLOAD_TIMEOUT", "PORTRAIT_UPLOAD_REJECTED"])("does not replay or ask a model to override a portrait upload gate: %s", code => {
+    for (const message of ["无法唯一核对本批人像文件", "心影上传表单超时 network 429", "已上传但页面状态待确认"]) {
+      expect(classifyAutomationFailure(job({ kind: "portrait-review", portraitId: "portrait-1" }), { code, message }))
+        .toMatchObject({ action: "manual", category: "page-state", source: "rules", maxAttempts: 0, delayMs: 0 });
+    }
+  });
   it("does not retry deterministic file transport limits or ambiguous handoffs", () => {
     for (const failure of [
       { code: "INTERNAL_ERROR", message: "Cannot transfer files larger than 50Mb to a browser not co-located with the server" },

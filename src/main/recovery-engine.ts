@@ -74,10 +74,13 @@ export function classifyAutomationFailure(job: Job, failure: RecoveryFailure): R
     source: "rules",
   });
 
+  if (["GENERATION_TARGET_MISMATCH", "GENERATION_SESSION_ACCESS_DENIED", "WEB_SUBMISSION_RECEIPT_UNCONFIRMED", "WEB_GENERATION_REJECTED", "WEB_COMPATIBILITY_SESSION_UNKNOWN"].includes(failure.code)) {
+    return { action: "manual", category: "human-approval", code: failure.code, message: failure.message, delayMs: 0, maxAttempts: 0, source: "rules" };
+  }
   if (PERMANENT_CODES.has(failure.code)) {
     return { action: "fail", category: "permanent", code: failure.code, message: failure.message, delayMs: 0, maxAttempts: 0, source: "rules" };
   }
-  if (["LOCAL_FILE_HANDOFF_FAILED", "LOCAL_FILE_HANDOFF_UNAVAILABLE"].includes(failure.code)
+  if (["LOCAL_FILE_HANDOFF_FAILED", "LOCAL_FILE_HANDOFF_UNAVAILABLE", "REFERENCE_UPLOAD_INPUT_UNCONFIRMED", "MATERIAL_UPLOAD_NOT_STARTED", "MATERIAL_UPLOAD_TIMEOUT", "MATERIAL_UPLOAD_REJECTED", "PORTRAIT_UPLOAD_IDENTITY_UNCONFIRMED", "PORTRAIT_UPLOAD_TIMEOUT", "PORTRAIT_UPLOAD_REJECTED"].includes(failure.code)
     || /Cannot transfer files larger than 50Mb|Cannot set buffer larger than 50Mb|心影未确认关闭自适应时长|心影未接受时长参数/i.test(failure.message)) {
     return { action: "manual", category: "page-state", code: failure.code, message: failure.message, delayMs: 0, maxAttempts: 0, source: "rules" };
   }

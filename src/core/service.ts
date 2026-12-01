@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { preservePortraitCacheIdentities } from "./portrait-sync-identity";
 import type {
   DirectorAuthorizationState,
   DirectorManifest,
@@ -9,6 +10,7 @@ import type {
   DirectorRunPreparation,
   DirectorRunValidation,
   GenerationBatch,
+  GenerationExecutionPolicy,
   Job,
   JobDeleteResult,
   JobEvent,
@@ -22,6 +24,9 @@ import type {
   PortraitMetadataInput,
   Project,
   ProjectInput,
+  ProjectUpdateGuard,
+  StudioHandoff,
+  StudioHandoffPage,
   ReferenceAsset,
   ReferenceRole,
   ResultReuseInput,
@@ -32,6 +37,7 @@ import { assignMediaLabels, canonicalizePromptMaterialReferences, mediaKindEngli
 import { canonicalPlatformOutputUrl, isPlatformPreviewOutputUrl, resultMediaExtension } from "../shared/platform-results";
 import { DEFAULT_XINYING_MODEL, modelProfile } from "../shared/model-profiles";
 import { generationOptions, nativeImageAuditEnabled } from "../shared/generation-options";
+import { imageBackgroundLabel, validImageBackground } from "../shared/image-background";
 import { historySourceMatches } from "../shared/conversation-history";
 import { historyMaterialOrder, resolveHistoryMaterials } from "../shared/history-material-order";
 import {
@@ -45,16 +51,19 @@ import { AppError } from "./errors";
 import { XinyingDatabase } from "./database";
 import { exportMarkedClip } from "./export-clip-markers";
 import { mergedResultAnnotations, resultAnnotationGroups } from "../shared/result-annotations";
+import { imageResultReuseIssue } from "../shared/result-reuse";
+import { officialReceiptContextSession } from "../shared/official-receipt";
+import { ResultReuseImports, RESULT_EDIT_REQUEST } from "./result-reuse-imports";
+import { PORTRAIT_FILE_EXTENSIONS, REFERENCE_FILE_EXTENSIONS } from "../shared/reference-formats";
+import { generationRequestIdentity } from "../shared/generation-receipt-target";
+import { proLocalExecutionPolicy, webCompatibilitySession, type WebCompatibilitySession } from "../shared/web-compatibility-session";
 
-const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg"]);
-const VIDEO_EXTENSIONS = new Set([".mp4", ".mov"]);
-const AUDIO_EXTENSIONS = new Set([".wav", ".mp3"]);
-const REFERENCE_EXTENSIONS = new Set([...IMAGE_EXTENSIONS, ...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS]);
-const PORTRAIT_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mov"]);
-const PROJECT_MODES = new Set(["text-to-video", "image-to-video", "reference-to-video", "first-last-frame"]);
+const REFERENCE_EXTENSIONS = new Set(REFERENCE_FILE_EXTENSIONS.map(extension => `.${extension}`));
+const PORTRAIT_EXTENSIONS = new Set(PORTRAIT_FILE_EXTENSIONS.map(extension => `.${extension}`));
+const PROJECT_MODES = new Set(["text-to-video", "image-to-video", "reference-to-video", "first-last-frame", "image-generation"]);
 const REFERENCE_ROLES = new Set(["first-frame", "last-frame", "character", "scene", "product", "style", "motion", "other"]);
-const ASPECT_RATIOS = new Set(["9:16", "16:9", "4:3", "1:1", "3:4", "21:9", "自适应"]);
-const RESOLUTIONS = new Set(["auto", "480p", "720p", "1080p", "1K", "2K", "4k"]);
+const ASPECT_RATIOS = new Set(["9:16", "16:9", "4:3", "1:1", "3:4", "21:9", "自适应", "auto", "3:2", "2:3", "4:5", "5:4", "9:21"]);
+const RESOLUTIONS = new Set(["auto", "480p", "720p", "1080p", "1K", "1.5K", "2K", "4K", "4k"]);
 const VIDEO_FORMATS = new Set(["mp4", "mov"]);
 const PORTRAIT_GENDERS = new Set(["男", "女", "其他"]);
 const PORTRAIT_AGE_GROUPS = new Set(["儿童（0-12）", "少年（13-18）", "青年（19-35）", "中年（36-55）", "老年（55+）", "其他"]);
@@ -210,7 +219,8 @@ function remoteProjectIdFromUrl(rawUrl: string): string {
   }
 }
 
-function validateProjectSettings(input: Pick<Project, "modelName" | "mode" | "aspectRatio" | "duration" | "resolution"> & Partial<Pick<Project, "videoFormat">>): void {
+function validateProjectSettings(input: Pick<Project, "modelName" | "mode" | "aspectRatio" | "duration" | "resolution"> & Partial<Pick<Project, "videoFormat" | "imageBackground">>): void {
+  if (input.imageBackground !== undefined && !validImageBackground(input.imageBackground)) throw new AppError("INVALID_IMAGE_BACKGROUND", "图片背景设置无效，请重新选择；未改为模型默认");
   if (!PROJECT_MODES.has(input.mode)) throw new AppError("INVALID_MODE", `不支持的生成模式：${input.mode}`);
   if (!ASPECT_RATIOS.has(input.aspectRatio)) throw new AppError("INVALID_ASPECT_RATIO", `不支持的画面比例：${input.aspectRatio}`);
   if (!Number.isInteger(input.duration) || input.duration < 4 || input.duration > 30) {
@@ -219,7 +229,9 @@ function validateProjectSettings(input: Pick<Project, "modelName" | "mode" | "as
   if (!RESOLUTIONS.has(input.resolution)) throw new AppError("INVALID_RESOLUTION", `不支持的分辨率：${input.resolution}`);
   if (input.videoFormat && !VIDEO_FORMATS.has(input.videoFormat)) throw new AppError("INVALID_VIDEO_FORMAT", `不支持的视频格式：${input.videoFormat}`);
   const profile = modelProfile(input.modelName);
+  if (input.mode === "image-generation" && profile?.outputKind !== "image") throw new AppError("MODEL_MODE_MISMATCH", "图片生成必须选择已适配的图片模型，不能使用视频模型或未知模型提交");
   if (!profile) return;
+  if (input.mode === "image-generation" && input.imageBackground !== undefined && input.imageBackground !== "default" && !profile.imageBackgrounds?.includes(input.imageBackground)) throw new AppError("MODEL_IMAGE_BACKGROUND_MISMATCH", "所选图片模型不支持此背景模式，请明确选择；未关闭透明背景或改用默认值");
   if (!profile.modes.includes(input.mode)) {
     throw new AppError("MODEL_MODE_MISMATCH", `${profile.shortName} 当前不支持该生成模式`);
   }
@@ -232,7 +244,7 @@ function validateProjectSettings(input: Pick<Project, "modelName" | "mode" | "as
   if (input.duration < profile.minDuration || input.duration > profile.maxDuration) {
     throw new AppError("MODEL_DURATION_MISMATCH", `${profile.shortName} 当前时长范围为 ${profile.minDuration} 到 ${profile.maxDuration} 秒`);
   }
-  if (input.videoFormat && !profile.videoFormats.includes(input.videoFormat)) {
+  if (input.mode !== "image-generation" && input.videoFormat && !profile.videoFormats.includes(input.videoFormat)) {
     throw new AppError("MODEL_VIDEO_FORMAT_MISMATCH", `${profile.shortName} 不支持视频格式：${input.videoFormat.toUpperCase()}`);
   }
 }
@@ -291,6 +303,45 @@ function validatePortraitMetadata(portrait: Pick<PortraitAsset, "displayName" | 
 }
 
 export class XinyingService {
+  private resultEditsClosing = false;
+  private readonly resultEditOperations = new Set<Promise<unknown>>();
+  private readonly jobChangeListeners = new Set<(ids: readonly string[]) => void>();
+  private readonly pendingJobChanges = new Set<string>();
+  private jobChangeScheduled = false;
+
+  /** Local wake hints, never receipts. Consumers must reread committed jobs. */
+  onJobsChanged(listener: (ids: readonly string[]) => void): () => void {
+    this.jobChangeListeners.add(listener);
+    return () => { this.jobChangeListeners.delete(listener); };
+  }
+
+  private notifyJobsChanged(ids: readonly string[]): void {
+    if (!this.jobChangeListeners.size || !ids.length) return;
+    this.database.afterCommit(() => {
+      if (!this.jobChangeListeners.size) return;
+      for (const id of ids) this.pendingJobChanges.add(id);
+      if (this.jobChangeScheduled) return;
+      this.jobChangeScheduled = true;
+      queueMicrotask(() => {
+        this.jobChangeScheduled = false;
+        const changed = Object.freeze([...this.pendingJobChanges]);
+        this.pendingJobChanges.clear();
+        if (!this.database.db.open) return;
+        for (const listener of [...this.jobChangeListeners]) {
+          if (!this.jobChangeListeners.has(listener)) continue;
+          try { listener(changed); } catch {
+            process.stderr.write("[jobs] change observer failed; periodic reconciliation remains active\n");
+          }
+        }
+      });
+    });
+  }
+
+  async shutdownResultEdits(): Promise<void> {
+    this.resultEditsClosing = true;
+    await Promise.allSettled([...this.resultEditOperations]);
+  }
+
   constructor(
     readonly database: XinyingDatabase,
     readonly paths: AppPaths,
@@ -513,8 +564,38 @@ export class XinyingService {
     return project;
   }
 
-  updateProject(id: string, input: Partial<ProjectInput>): Project {
+  /** Called inside the same transaction as the accepted local draft change.
+   * Keep the ordered log so a renderer can replay multiple missed transitions.
+   */
+  recordStudioHandoff(projectId: string, input: Omit<StudioHandoff, "sequence">): Project {
+    return this.database.transaction(() => {
+      const project = this.getProject(projectId);
+      const row = this.database.db.prepare("SELECT project_id, data_json FROM studio_handoffs WHERE id = ?").get(input.id) as { project_id: string; data_json: string } | undefined;
+      if (row) {
+        const { sequence: _sequence, ...saved } = JSON.parse(row.data_json) as StudioHandoff;
+        if (row.project_id !== projectId || saved.id !== input.id || saved.backupId !== input.backupId || saved.kind !== input.kind
+          || saved.restoredBackupId !== input.restoredBackupId || saved.count !== input.count) throw new Error("工作台交接编号冲突，未覆盖原记录");
+        return project;
+      }
+      const receipt: StudioHandoff = { ...input, sequence: (project.studioHandoff?.sequence ?? 0) + 1 };
+      this.database.db.prepare("INSERT INTO studio_handoffs (project_id, sequence, id, data_json) VALUES (?, ?, ?, ?)").run(projectId, receipt.sequence, receipt.id, JSON.stringify(receipt));
+      this.database.db.prepare("UPDATE projects SET studio_handoff_json = ? WHERE id = ?").run(JSON.stringify(receipt), projectId);
+      return this.getProject(projectId);
+    });
+  }
+
+  studioHandoffs(projectId: string, afterSequence: number): StudioHandoffPage {
+    const project = this.getProject(projectId); const head = project.studioHandoff?.sequence ?? 0;
+    if (!Number.isSafeInteger(afterSequence) || afterSequence < 0 || afterSequence > head) throw new Error("工作台交接游标无效，请保留草稿并重新核对");
+    const rows = this.database.db.prepare("SELECT data_json FROM studio_handoffs WHERE project_id = ? AND sequence > ? ORDER BY sequence LIMIT 50").all(projectId, afterSequence) as Array<{ data_json: string }>;
+    return { items: rows.map(row => JSON.parse(row.data_json)), head };
+  }
+
+  updateProject(id: string, input: Partial<ProjectInput>, guard?: ProjectUpdateGuard): Project {
     const current = this.getProject(id);
+    if (guard !== undefined && (!guard || !Object.prototype.hasOwnProperty.call(guard, "studioHandoffId") || (guard.studioHandoffId !== null && typeof guard.studioHandoffId !== "string") || guard.studioHandoffId !== (current.studioHandoff?.id ?? null))) {
+      throw new AppError("STUDIO_HANDOFF_CHANGED", "工作台已填入或恢复新内容，旧编辑器的延迟保存已停止；请等待刷新后继续，原输入保留在本机备份");
+    }
     const next: Project = {
       ...current,
       ...(input.name !== undefined ? { name: input.name.trim() } : {}),
@@ -549,6 +630,10 @@ export class XinyingService {
       else throw new AppError("HISTORY_SCOPE_MISMATCH", "历史记录不属于当前项目对话，请重新选择后编辑");
     }
     if (next.draftMode) { next.resolution = "480p"; next.videoFormat = "mp4"; }
+    // Execution ownership belongs to the explicitly applied plan, not any
+    // later website/history selection or stale renderer draft.
+    if (next.platformUrl !== current.platformUrl || next.platformWorkspaceId !== current.platformWorkspaceId
+      || next.platformProjectId !== current.platformProjectId || next.historySource) delete next.generationExecution;
     validateProjectSettings(next);
     if (input.portraitIds !== undefined && !next.historySource) this.validatePlatformPortraitSelection(next.portraitIds);
 
@@ -559,7 +644,7 @@ export class XinyingService {
       audio_enabled = @audioEnabled, video_format = @videoFormat, network_enabled = @networkEnabled,
       portrait_ids_json = @portraitIdsJson, material_order_json = @materialOrderJson,
       status = @status, updated_at = @updatedAt, generation_options_json = @generationOptionsJson, history_source_json = @historySourceJson
-      WHERE id = @id`).run({ ...next, historySourceJson: JSON.stringify(next.historySource ?? null), generationOptionsJson: JSON.stringify(generationOptions(next)), audioEnabled: next.audioEnabled ? 1 : 0, networkEnabled: next.networkEnabled ? 1 : 0, portraitIdsJson: JSON.stringify(next.portraitIds), materialOrderJson: JSON.stringify(next.materialOrder) });
+      WHERE id = @id`).run({ ...next, historySourceJson: JSON.stringify(next.historySource ?? null), generationOptionsJson: JSON.stringify({ ...generationOptions(next), ...(next.generationExecution ? { generationExecution: next.generationExecution } : {}) }), audioEnabled: next.audioEnabled ? 1 : 0, networkEnabled: next.networkEnabled ? 1 : 0, portraitIdsJson: JSON.stringify(next.portraitIds), materialOrderJson: JSON.stringify(next.materialOrder) });
     if (input.materialOrder !== undefined) this.persistReferencePositions(id, next.materialOrder);
     return next;
   }
@@ -666,6 +751,7 @@ export class XinyingService {
       duration: settings.duration ?? project.duration,
       resolution: (settings.draftMode ?? project.draftMode) ? "480p" : settings.resolution ?? project.resolution,
       videoFormat: (settings.draftMode ?? project.draftMode) ? "mp4" : settings.videoFormat ?? project.videoFormat,
+      imageBackground: settings.imageBackground ?? project.imageBackground,
     });
     return {
       manifest,
@@ -722,7 +808,8 @@ export class XinyingService {
     return { state, jobId: latestJob?.id ?? null };
   }
 
-  prepareDirectorRun(manifest: DirectorManifest): DirectorRunPreparation {
+  prepareDirectorRun(manifest: DirectorManifest, options?: { preserveRemovedFiles?: boolean }): DirectorRunPreparation {
+    if (manifest.execution !== undefined && !proLocalExecutionPolicy(manifest.execution)) throw new AppError("INVALID_EXECUTION_POLICY", "生成执行会话策略无效");
     const validation = this.validateDirectorRun(manifest);
     const nativeImageAudit = this.directorUsesNativeImageAudit(manifest);
     this.rememberDirectorMediaAnalyses(manifest);
@@ -772,7 +859,12 @@ export class XinyingService {
         return;
       }
       const requiresAuthorization = requiresDirectorPortraitAuthorization(material, nativeImageAudit);
-      const effectiveRole: ReferenceRole | undefined = requiresAuthorization ? "character" : material.role;
+      // A director manifest is a new proposal, not a sparse workbench patch.
+      // Match the plan editor's displayed default and never inherit an old
+      // Character/first-frame role merely because this file copy was reused.
+      // Actual positive person checks and explicit portrait requests still
+      // force the authorization role above this default.
+      const effectiveRole: ReferenceRole = requiresAuthorization ? "character" : material.role ?? "other";
       const reusable = reusableByPath.get(material.path);
       if (reusable) {
         selectedPortraitIds.push(reusable.id);
@@ -783,7 +875,7 @@ export class XinyingService {
           sourcePath: material.path,
           referenceId: null,
           platformPortraitId: reusable.id,
-          role: effectiveRole ?? null,
+          role: effectiveRole,
           containsPerson: material.containsPerson ?? null,
           authorizationState: "approved",
           authorizationJobId: null,
@@ -793,7 +885,7 @@ export class XinyingService {
       const shared = selectedFiles.find((entry) => entry.material === material)!.shared;
       const reference = referencesBySharedId.get(shared.id);
       if (!reference) throw new AppError("DIRECTOR_REFERENCE_IMPORT_FAILED", `未能把素材加入当前项目：${material.path}`);
-      if (effectiveRole && reference.role !== effectiveRole) this.updateReferenceRole(reference.id, effectiveRole);
+      if (reference.role !== effectiveRole) this.updateReferenceRole(reference.id, effectiveRole);
       selectedReferenceIds.add(reference.id);
       desiredOrder.push(referenceMaterialKey(reference.id));
       const authorization = requiresAuthorization
@@ -805,7 +897,7 @@ export class XinyingService {
         sourcePath: material.path,
         referenceId: reference.id,
         platformPortraitId: null,
-        role: effectiveRole ?? reference.role,
+        role: effectiveRole,
         containsPerson: material.containsPerson ?? null,
         authorizationState: authorization.state,
         authorizationJobId: authorization.jobId,
@@ -814,7 +906,7 @@ export class XinyingService {
 
     if (manifest.replaceMaterials) {
       for (const reference of this.listReferences(project.id)) {
-        if (!selectedReferenceIds.has(reference.id)) this.removeReference(reference.id);
+        if (!selectedReferenceIds.has(reference.id)) this.removeReference(reference.id, options?.preserveRemovedFiles);
       }
     }
     const currentAfterRemoval = this.getProject(project.id);
@@ -833,6 +925,10 @@ export class XinyingService {
       portraitIds: finalPortraitIds,
       materialOrder: finalOrder,
     });
+    // Only a manifest/plan may set this internal metadata. Ordinary project
+    // inputs never grant it. An explicit legacy manifest clears prior policy.
+    this.database.db.prepare("UPDATE projects SET generation_options_json = ? WHERE id = ?")
+      .run(JSON.stringify({ ...generationOptions(this.getProject(project.id)), ...(manifest.execution ? { generationExecution: manifest.execution } : {}) }), project.id);
     const refreshedMaterials = preparedMaterials.map((material) => material.referenceId && material.authorizationState !== "not-needed"
       ? { ...material, ...(() => {
         const authorization = this.directorAuthorization(material.referenceId!);
@@ -875,6 +971,35 @@ export class XinyingService {
   listReferences(projectId: string): ReferenceAsset[] {
     this.getProject(projectId);
     return this.database.rows.references(projectId).map((row) => this.database.mapReference(row));
+  }
+
+  /** Internal local recovery only. The AI recovery service verifies immutable
+   * app-owned bytes and obtains native approval before calling this method.
+   * Restore historical draft values verbatim, not today's model defaults or
+   * portrait catalog. Future submission must still pass normal validation.
+   */
+  restoreWorkbenchDraft(saved: Project, references: ReferenceAsset[]): Project {
+    if (saved.generationExecution !== undefined && (!proLocalExecutionPolicy(saved.generationExecution) || saved.historySource)) throw new Error("备份执行策略无效，未恢复工作台");
+    const current = this.getProject(saved.id);
+    if (current.platformUrl !== saved.platformUrl || current.platformProjectId !== saved.platformProjectId || current.platformWorkspaceId !== saved.platformWorkspaceId) throw new Error("工作台会话已变化，未恢复旧目标");
+    return this.database.transaction(() => {
+      this.database.db.prepare("DELETE FROM reference_assets WHERE project_id = ?").run(saved.id);
+      const insert = this.database.db.prepare(`INSERT INTO reference_assets
+        (id, project_id, source_shared_media_id, name, file_path, mime_type, file_size, position, role, sha256, created_at)
+        VALUES (@id, @projectId, @sourceSharedMediaId, @name, @filePath, @mimeType, @fileSize, @position, @role, @sha256, @createdAt)`);
+      references.forEach(reference => {
+        if (reference.projectId !== saved.id) throw new Error("恢复素材不属于此项目");
+        insert.run(reference);
+      });
+      this.database.db.prepare(`UPDATE projects SET prompt = ?, model_name = ?, mode = ?, aspect_ratio = ?, duration = ?,
+        resolution = ?, audio_enabled = ?, video_format = ?, network_enabled = ?, generation_options_json = ?,
+        portrait_ids_json = ?, material_order_json = ?, history_source_json = ?, updated_at = ? WHERE id = ?`)
+        .run(saved.prompt, saved.modelName, saved.mode, saved.aspectRatio, saved.duration, saved.resolution,
+          saved.audioEnabled ? 1 : 0, saved.videoFormat, saved.networkEnabled ? 1 : 0, JSON.stringify({ ...generationOptions(saved), ...(saved.generationExecution ? { generationExecution: saved.generationExecution } : {}) }),
+          JSON.stringify(saved.portraitIds), JSON.stringify(saved.materialOrder), JSON.stringify(saved.historySource ?? null),
+          new Date(Math.max(Date.now(), Date.parse(current.updatedAt) + 1)).toISOString(), saved.id);
+      return this.getProject(saved.id);
+    });
   }
 
   listSharedMedia(): SharedMediaAsset[] {
@@ -1147,7 +1272,7 @@ export class XinyingService {
     return this.listReferences(projectId);
   }
 
-  removeReference(id: string): void {
+  removeReference(id: string, preserveFile = false): void {
     const row = this.database.rows.reference(id);
     if (!row) throw new AppError("REFERENCE_NOT_FOUND", `参考素材不存在：${id}`);
     const asset = this.database.mapReference(row);
@@ -1167,7 +1292,7 @@ export class XinyingService {
       this.database.db.prepare("UPDATE projects SET material_order_json = ?, updated_at = ? WHERE id = ?")
         .run(JSON.stringify(materialOrder), now(), asset.projectId);
     });
-    fs.rmSync(asset.filePath, { force: true });
+    if (!preserveFile) fs.rmSync(asset.filePath, { force: true });
   }
 
   listPlatformPortraits(workspaceId?: string): PlatformPortrait[] {
@@ -1189,12 +1314,14 @@ export class XinyingService {
     workspaceId = portraits[0]?.workspaceId ?? "",
     authoritative = true,
   ): PlatformPortrait[] {
-    const existingById = new Map(this.listPlatformPortraits().map((portrait) => [portrait.id, portrait]));
+    const existing = this.listPlatformPortraits();
+    const reconciled = preservePortraitCacheIdentities(portraits, existing, workspaceId);
+    const existingById = new Map(existing.map((portrait) => [portrait.id, portrait]));
     const approvedLocalByName = new Map(this.listPortraits()
       .filter((portrait) => portrait.platformStatus === "approved")
       .map((portrait) => [portrait.displayName, portrait]));
     const seen = new Set<string>();
-    const normalized = portraits.map((portrait, index) => {
+    const normalized = reconciled.portraits.map((portrait, index) => {
       const id = portrait.id.trim();
       const displayName = portrait.displayName.trim();
       const platformAssetId = portrait.platformAssetId.trim();
@@ -1206,6 +1333,7 @@ export class XinyingService {
         id,
         displayName,
         platformAssetId,
+        officialPortraitId: portrait.officialPortraitId || existingById.get(id)?.officialPortraitId || "",
         workspaceId: portrait.workspaceId || workspaceId,
         ownerType: portrait.ownerType ?? existingById.get(id)?.ownerType ?? "unknown",
         mediaKind: portrait.mediaKind && portrait.mediaKind !== "unknown"
@@ -1225,14 +1353,20 @@ export class XinyingService {
       throw new AppError("MIXED_PLATFORM_PORTRAIT_WORKSPACES", "一次同步只能写入同一个心影空间的人像库");
     }
     this.database.transaction(() => {
+      // Keep old projects/drafts and rows intact, but stop offering a collapsed
+      // thumbnail-only identity now proven to represent multiple real roles.
+      // An explicit existing official ID is preserved above, never reassigned.
+      const retire = this.database.db.prepare("UPDATE platform_portraits SET available = 0, can_delete = 0 WHERE id = ? AND workspace_id = ?");
+      for (const id of reconciled.retireLegacyIds) retire.run(id, workspaceId);
       if (workspaceId) this.database.db.prepare("UPDATE platform_portraits SET available = 0 WHERE workspace_id = ''").run();
       // 心影网页的“全部人像”是有读取上限的增量窗口，并非完整快照。
       // 只有调用方明确提供权威快照时，才把本轮未出现的人像标记为不可用。
       if (authoritative) this.database.db.prepare("UPDATE platform_portraits SET available = 0 WHERE workspace_id = ?").run(workspaceId);
       const upsert = this.database.db.prepare(`INSERT INTO platform_portraits
-        (id, display_name, preview_url, platform_asset_id, workspace_id, owner_type, media_kind, sort_order, delete_sort_order, can_delete, available, last_seen_at)
-        VALUES (@id, @displayName, @previewUrl, @platformAssetId, @workspaceId, @ownerType, @mediaKind, @sortOrder, @deleteSortOrder, @canDelete, 1, @lastSeenAt)
+        (id, official_portrait_id, display_name, preview_url, platform_asset_id, workspace_id, owner_type, media_kind, sort_order, delete_sort_order, can_delete, available, last_seen_at)
+        VALUES (@id, @officialPortraitId, @displayName, @previewUrl, @platformAssetId, @workspaceId, @ownerType, @mediaKind, @sortOrder, @deleteSortOrder, @canDelete, 1, @lastSeenAt)
         ON CONFLICT(id) DO UPDATE SET display_name = excluded.display_name, preview_url = excluded.preview_url,
+          official_portrait_id = excluded.official_portrait_id,
           platform_asset_id = excluded.platform_asset_id, workspace_id = excluded.workspace_id, owner_type = excluded.owner_type, media_kind = excluded.media_kind,
           sort_order = excluded.sort_order, delete_sort_order = excluded.delete_sort_order, can_delete = excluded.can_delete,
           available = 1, last_seen_at = excluded.last_seen_at`);
@@ -1310,27 +1444,35 @@ export class XinyingService {
   private upsertCompletedJobResults(): void {
     const upsert = this.database.db.prepare(`INSERT INTO platform_results
       (id, project_id, platform_project_id, platform_task_id, job_id, source, media_kind, name, prompt, output_url, preview_url, output_path, marked, available, created_at, last_seen_at)
-      VALUES (@id, @projectId, @platformProjectId, @platformTaskId, @jobId, 'personal', 'video', @name, @prompt, @outputUrl, @previewUrl, @outputPath, 0, 1, @createdAt, @lastSeenAt)
+      VALUES (@id, @projectId, @platformProjectId, @platformTaskId, @jobId, 'personal', @mediaKind, @name, @prompt, @outputUrl, @previewUrl, @outputPath, 0, 1, @createdAt, @lastSeenAt)
       ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, platform_project_id = excluded.platform_project_id,
         platform_task_id = excluded.platform_task_id, job_id = excluded.job_id,
         output_url = COALESCE(excluded.output_url, platform_results.output_url),
-        output_path = COALESCE(excluded.output_path, platform_results.output_path), source = 'personal', media_kind = 'video',
+        output_path = COALESCE(excluded.output_path, platform_results.output_path), source = 'personal', media_kind = excluded.media_kind,
         name = excluded.name, available = 1, last_seen_at = excluded.last_seen_at`);
     for (const job of this.listJobsByKind("generation").filter((item) => item.status === "completed" && item.projectId)) {
       const project = this.getProject(job.projectId!);
-      upsert.run({
-        id: `job:${job.id}`,
-        projectId: job.projectId,
-        platformProjectId: project.platformProjectId,
-        platformTaskId: job.platformTaskId ?? "",
-        jobId: job.id,
-        name: `${project.name}-${job.id.slice(0, 8)}.mp4`,
-        prompt: job.promptSnapshot,
-        outputUrl: job.outputUrl,
-        previewUrl: job.outputUrl,
-        outputPath: job.outputPath,
-        createdAt: job.completedAt ?? job.createdAt,
-        lastSeenAt: now(),
+      const image = job.parameters.mode === "image-generation";
+      const outputs = Array.isArray(job.parameters.officialOutputs) && job.parameters.officialOutputs.length
+        ? job.parameters.officialOutputs as Array<{ url: string; mediaKind: string }>
+        : [{ url: job.outputUrl, mediaKind: image ? "image" : "video" }];
+      outputs.forEach((output, index) => {
+        const extension = platformResultExtension({ mediaKind: image ? "image" : "video", name: "", outputUrl: output.url, previewUrl: null });
+        upsert.run({
+          id: `job:${job.id}${index ? `:artifact:${index + 1}` : ""}`,
+          projectId: job.projectId,
+          platformProjectId: project.platformProjectId,
+          platformTaskId: job.platformTaskId ?? "",
+          jobId: job.id,
+          mediaKind: image ? "image" : "video",
+          name: `${project.name}-${job.id.slice(0, 8)}${outputs.length > 1 ? `-${index + 1}` : ""}${extension}`,
+          prompt: job.promptSnapshot,
+          outputUrl: output.url,
+          previewUrl: output.url,
+          outputPath: index === 0 ? job.outputPath : null,
+          createdAt: job.completedAt ?? job.createdAt,
+          lastSeenAt: now(),
+        });
       });
     }
   }
@@ -1382,8 +1524,192 @@ export class XinyingService {
     return this.enrichResultSnapshot({ ...result, ...mergedResultAnnotations(aliases) });
   }
 
-  submitResultReuse(resultId: string, input: ResultReuseInput): GenerationBatch {
+  private resultEditScope(resultId: string, requestId: string) {
+    if (this.resultEditsClosing) throw new AppError("APP_CLOSING", "程序正在退出，未继续图片编辑");
+    if (typeof requestId !== "string" || !RESULT_EDIT_REQUEST.test(requestId)) throw new AppError("RESULT_REUSE_REQUEST_REQUIRED", "图片编辑请求编号无效");
+    const result = this.getResult(resultId), issue = imageResultReuseIssue(result);
+    if (issue) throw new AppError("RESULT_NOT_REUSABLE", issue);
+    return { resultId, requestId, sourceJobId: result.jobId!, projectId: result.projectId };
+  }
+
+  listResultEditReferences(resultId: string, requestId: string) {
+    return new ResultReuseImports(this.database, this.paths.dataDir).list(this.resultEditScope(resultId, requestId));
+  }
+
+  resultReuseBatch(resultId: string, requestId: string): GenerationBatch | null {
+    if (this.resultEditsClosing || typeof requestId !== "string" || !RESULT_EDIT_REQUEST.test(requestId)) throw new AppError("RESULT_REUSE_REQUEST_REQUIRED", "图片编辑请求不可用");
+    const jobs = this.database.rows.generationJobsByDirectorRun(`image-result-reuse:${requestId}`).map(row => this.database.mapJob(row));
+    if (!jobs.length) { this.resultEditScope(resultId, requestId); return null; }
+    if (jobs.some(job => job.parameters.reuseResultId !== resultId || !job.parameters.batchId || job.parameters.batchId !== jobs[0].parameters.batchId)) {
+      throw new AppError("RESULT_REUSE_REQUEST_CONFLICT", "此请求已关联其他生成记录，未重提");
+    }
+    return { batchId: String(jobs[0].parameters.batchId), count: jobs.length, jobs, deduplicated: true };
+  }
+
+  private imageReuseInputFingerprint(input: ResultReuseInput): string {
+    const inspiration = input.inspiration && typeof input.inspiration === "object" && !Array.isArray(input.inspiration)
+      ? Object.fromEntries(Object.entries(input.inspiration).sort(([left], [right]) => left.localeCompare(right))) : input.inspiration;
+    // Fixed field order. Do not fingerprint incidental object property order or paths from the renderer.
+    return crypto.createHash("sha256").update(JSON.stringify({ prompt: input.prompt, modelName: input.modelName, mode: input.mode,
+      aspectRatio: input.aspectRatio, resolution: input.resolution, count: input.count, referenceIds: input.referenceIds,
+      networkEnabled: input.networkEnabled, autoPortraitAudit: input.autoPortraitAudit, promptOptimizer: input.promptOptimizer,
+      draftMode: input.draftMode, smartBalance: input.smartBalance, inspiration,
+      ...(input.imageBackground !== undefined ? { imageBackground: input.imageBackground } : {}) })).digest("hex");
+  }
+
+  private existingImageResultReuse(resultId: string, input: ResultReuseInput, expectedFingerprint?: string) {
+    if (!input.requestId || !RESULT_EDIT_REQUEST.test(input.requestId)) return null;
+    const batch = this.resultReuseBatch(resultId, input.requestId);
+    if (!batch || !batch.jobs[0].parameters.resultReuseInputFingerprint) return null;
+    if (batch.count !== input.count || batch.jobs.some(job => job.parameters.resultReuseInputFingerprint !== this.imageReuseInputFingerprint(input)
+      || (expectedFingerprint && job.parameters.resultReuseFingerprint !== expectedFingerprint))) throw new AppError("RESULT_REUSE_REQUEST_CONFLICT", "同一图片复用请求的方案已变化，未重复提交");
+    return batch;
+  }
+
+  async importResultEditReferences(resultId: string, requestId: string, files: string[], stillAllowed: () => boolean = () => true) {
+    const scope = this.resultEditScope(resultId, requestId);
+    const operation = new ResultReuseImports(this.database, this.paths.dataDir).add(scope, files,
+      () => !this.resultEditsClosing && stillAllowed(), () => { this.resultEditScope(resultId, requestId); });
+    this.resultEditOperations.add(operation);
+    try { return await operation; } finally { this.resultEditOperations.delete(operation); }
+  }
+
+  discardResultEditReferences(resultId: string, requestId: string) {
+    new ResultReuseImports(this.database, this.paths.dataDir).discard(this.resultEditScope(resultId, requestId));
+  }
+
+  private imageResultReusePlan(resultId: string, input: ResultReuseInput) {
     const result = this.getResult(resultId);
+    const issue = imageResultReuseIssue(result);
+    if (issue) throw new AppError("RESULT_NOT_REUSABLE", issue);
+    if (!input.requestId || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(input.requestId)) throw new AppError("RESULT_REUSE_REQUEST_REQUIRED", "图片重新编辑需要独立请求编号，未提交");
+    const row = this.database.rows.job(result.jobId!);
+    const source = row ? this.database.mapJob(row) : null;
+    if (!source || source.kind !== "generation" || source.status !== "completed" || source.projectId !== result.projectId
+      || source.platformTaskId !== result.platformTaskId) throw new AppError("RESULT_NOT_REUSABLE", "原图片任务快照已不可用，未采用其他任务替代");
+    const p = source.parameters, project = this.getProject(result.projectId);
+    const receipt = p.officialReceipt as Record<string, unknown>, attempt = p.officialAttempt as Record<string, unknown>;
+    let target: URL;
+    try { target = new URL(String(p.platformUrl)); } catch { throw new AppError("RESULT_TARGET_CHANGED", "原图片任务没有有效的心影会话"); }
+    if (target.protocol !== "https:" || !["blueaivideo.com", "www.blueaivideo.com"].includes(target.hostname)
+      || target.searchParams.get("projectId") !== receipt.projectId || target.searchParams.get("sessionId") !== officialReceiptContextSession(receipt)
+      || project.platformUrl !== p.platformUrl || project.platformWorkspaceId !== p.platformWorkspaceId || project.platformProjectId !== p.platformProjectId) {
+      throw new AppError("RESULT_TARGET_CHANGED", "请先选回原图片生成的项目与会话；未改投当前新会话");
+    }
+    if (input.mode !== "image-generation" || modelProfile(input.modelName)?.outputKind !== "image") throw new AppError("MODEL_MODE_MISMATCH", "图片重新编辑必须使用图片模型");
+    if (typeof input.prompt !== "string" || !input.prompt.trim()) throw new AppError("PROMPT_REQUIRED", "重新编辑前请填写提示词");
+    if (!Number.isInteger(input.count) || input.count < 1 || input.count > 20) throw new AppError("INVALID_GENERATION_COUNT", "单次批量生成数量必须是 1 到 20 的整数");
+    if (typeof input.networkEnabled !== "boolean" || ["autoPortraitAudit", "promptOptimizer", "draftMode", "smartBalance"].some(key => {
+      const value = input[key as keyof ResultReuseInput]; return value !== undefined && typeof value !== "boolean";
+    })) throw new AppError("INVALID_GENERATION_OPTIONS", "图片审核和高级开关必须明确为开启或关闭");
+    if (input.imageBackground !== undefined && !validImageBackground(input.imageBackground)) throw new AppError("INVALID_IMAGE_BACKGROUND", "图片背景设置无效，未采用原值或默认值替代");
+    const imports = new ResultReuseImports(this.database, this.paths.dataDir);
+    const imported = imports.list(this.resultEditScope(resultId, input.requestId));
+    const available = new Map([...source.references, ...imported].map(reference => [reference.id, reference]));
+    if (input.referenceIds !== undefined && (!Array.isArray(input.referenceIds) || input.referenceIds.length > 256
+      || input.referenceIds.some(id => typeof id !== "string" || !available.has(id)) || new Set(input.referenceIds).size !== input.referenceIds.length)) {
+      throw new AppError("RESULT_REFERENCE_SELECTION", "参考图选择含重复、已失效或其他草稿的素材，未提交");
+    }
+    const references = input.referenceIds === undefined ? source.references : input.referenceIds.map((id, position) => ({ ...available.get(id)!, position }));
+    const materialOrder = input.referenceIds === undefined ? p.materialOrder : references.map(reference => `reference:${reference.id}`);
+    const materialWarnings = materialLimitWarnings(input.modelName, references.map(() => "image"));
+    if (materialWarnings.length) throw new AppError("RESULT_REFERENCE_LIMIT", materialWarnings.join("；"));
+    const invalidLabels = [...input.prompt.matchAll(/@(图|视频|音频|Image|Video|Audio)(\d+)/gi)].filter(match => !["图", "image"].includes(match[1].toLowerCase())
+      || Number(match[2]) < 1 || Number(match[2]) > references.length);
+    if (invalidLabels.length) throw new AppError("RESULT_REFERENCE_LABEL", "重新编辑的提示词引用了当前选择中不存在的素材编号，请核对 @图N，未提交");
+    const settings = { modelName: input.modelName, mode: input.mode, aspectRatio: input.aspectRatio, resolution: input.resolution,
+      imageBackground: input.imageBackground ?? p.imageBackground as Project["imageBackground"],
+      duration: Number(p.duration), videoFormat: p.videoFormat as "mp4" | "mov" };
+    validateProjectSettings(settings);
+    const options = generationOptions({ modelName: input.modelName,
+      autoPortraitAudit: input.autoPortraitAudit ?? p.autoPortraitAudit as boolean,
+      promptOptimizer: input.promptOptimizer ?? p.promptOptimizer as boolean,
+      draftMode: input.draftMode ?? p.draftMode as boolean,
+      smartBalance: input.smartBalance ?? p.smartBalance as boolean,
+      ...(settings.imageBackground !== undefined ? { imageBackground: settings.imageBackground } : {}),
+      inspiration: input.inspiration ?? p.inspiration as Record<string, string>,
+    });
+    // Allowlist creative settings only: no old receipts, AI approval/run IDs,
+    // upload intents, result URLs or other execution state may enter a new job.
+    const parameters = { ...settings, ...options, platformUrl: p.platformUrl, platformWorkspaceId: p.platformWorkspaceId, platformProjectId: p.platformProjectId,
+      audioEnabled: Boolean(p.audioEnabled), networkEnabled: input.networkEnabled, portraitIds: [], platformPortraits: [], materialOrder,
+      executionEngine: "official-mcp", reuseSourceOfficialActor: attempt.actor, reuseResultId: result.id, reuseSourcePrompt: source.promptSnapshot };
+    const fingerprint = crypto.createHash("sha256").update(JSON.stringify({ resultId, sourceJobId: source.id, prompt: input.prompt, count: input.count, parameters,
+      references })).digest("hex");
+    return { result, source, project, references, importedDirectory: imports.directory(input.requestId), importedIds: new Set(imported.map(ref => ref.id)), parameters, fingerprint, runKey: `image-result-reuse:${input.requestId}` };
+  }
+
+  previewImageResultReuse(resultId: string, input: ResultReuseInput) {
+    const existing = this.existingImageResultReuse(resultId, input);
+    if (existing) return { fingerprint: String(existing.jobs[0].parameters.resultReuseFingerprint), detail: `此请求已加入 ${existing.count} 条图片任务；仅返回已有批次，不重新上传或创建生成。` };
+    const plan = this.imageResultReusePlan(resultId, input);
+    const { parameters: p } = plan;
+    const names = new Map(plan.references.map(item => [`reference:${item.id}`, item.name]));
+    return { fingerprint: plan.fingerprint, detail: [
+      `图片生成 · ${plan.project.name}`, String(p.platformUrl), `${p.modelName} · ${p.aspectRatio} · ${p.resolution}`,
+      `独立任务数：${input.count}；每条出图数量以官方模型契约为准。`,
+      `图片背景：${imageBackgroundLabel(p.imageBackground)}；官方不支持所选模式时停止。`,
+      `自动图片人像审核：${p.autoPortraitAudit ? "开启（接口不支持则停止）" : "关闭（参考图仍须有无人校验证据）"}`,
+      `联网搜索：${p.networkEnabled ? "开启" : "关闭"}；提示词优化：${p.promptOptimizer ? "开启" : "关闭"}`,
+      "参考素材（按当前选择顺序）：", ...(p.materialOrder as string[]).map((key, index) => `${index + 1}. ${names.get(key)}`),
+      plan.references.length ? "将创建独立素材副本，不修改当前工作台。" : "无参考素材，不使用当前工作台中的图片。",
+      "提示词：", input.prompt, "这会新建生成任务，可能扣费；不是下载或打开旧结果。",
+    ].join("\n") };
+  }
+
+  private submitImageResultReuse(resultId: string, input: ResultReuseInput, expectedFingerprint?: string): GenerationBatch {
+    const previous = this.existingImageResultReuse(resultId, input, expectedFingerprint);
+    if (previous) return previous;
+    const plan = this.imageResultReusePlan(resultId, input);
+    if (expectedFingerprint && plan.fingerprint !== expectedFingerprint) throw new AppError("RESULT_REUSE_CHANGED", "确认期间图片方案或原快照已变化，请重新核对，未创建任务");
+    const existing = this.database.rows.generationJobsByDirectorRun(plan.runKey).map(row => this.database.mapJob(row));
+    if (existing.length) {
+      if (existing.length !== input.count || existing.some(job => job.parameters.resultReuseFingerprint !== plan.fingerprint || job.projectId !== plan.project.id)
+        || !existing[0].parameters.batchId || existing.some(job => job.parameters.batchId !== existing[0].parameters.batchId)) throw new AppError("RESULT_REUSE_REQUEST_CONFLICT", "同一图片复用请求的方案已变化，未重复提交");
+      return { batchId: String(existing[0].parameters.batchId), count: existing.length, jobs: existing, deduplicated: true };
+    }
+    const batchId = crypto.randomUUID(), timestamp = now();
+    const prepared: Array<{ id: string; directory: string; references: ReferenceAsset[] }> = [];
+    try {
+      const originalDirectory = path.join(this.paths.jobSnapshotsDir, plan.source.id);
+      for (let take = 0; take < input.count; take++) {
+        const id = crypto.randomUUID(), directory = path.join(this.paths.jobSnapshotsDir, id);
+        const item = { id, directory, references: [] as ReferenceAsset[] }; prepared.push(item);
+        if (plan.references.length) fs.mkdirSync(directory);
+        item.references = plan.references.map((reference, index) => {
+          const resolved = path.resolve(reference.filePath);
+          const expectedDirectory = plan.importedIds.has(reference.id) ? plan.importedDirectory : originalDirectory;
+          if (reference.projectId !== plan.project.id || path.dirname(resolved) !== expectedDirectory
+            || fs.lstatSync(expectedDirectory).isSymbolicLink() || fs.lstatSync(resolved).isSymbolicLink()
+            || !fs.statSync(resolved).isFile() || fs.statSync(resolved).size !== reference.fileSize || hashFile(resolved) !== reference.sha256) {
+            throw new AppError("RESULT_REFERENCE_UNAVAILABLE", `原参考图快照已变化或不完整：${reference.name}；未提交`);
+          }
+          const destination = path.join(directory, `${index + 1}${path.extname(resolved).toLowerCase()}`);
+          fs.copyFileSync(resolved, destination, fs.constants.COPYFILE_EXCL);
+          if (hashFile(destination) !== reference.sha256) throw new AppError("REFERENCE_CHANGED", `复制期间原参考图发生变化：${reference.name}`);
+          return { ...reference, filePath: destination };
+        });
+      }
+      this.database.transaction(() => {
+        const insert = this.database.db.prepare(`INSERT INTO jobs
+          (id, kind, project_id, portrait_id, status, prompt_snapshot, parameters_json, references_json, created_at, updated_at)
+          VALUES (?, 'generation', ?, NULL, 'queued', ?, ?, ?, ?, ?)`);
+        prepared.forEach((item, index) => insert.run(item.id, plan.project.id, input.prompt,
+          JSON.stringify({ ...plan.parameters, batchId, directorRunKey: plan.runKey, resultReuseFingerprint: plan.fingerprint, resultReuseInputFingerprint: this.imageReuseInputFingerprint(input), takeNumber: index + 1, takeCount: input.count }),
+          JSON.stringify(item.references), timestamp, timestamp));
+      });
+    } catch (error) {
+      for (const item of prepared) if (path.dirname(item.directory) === this.paths.jobSnapshotsDir) fs.rmSync(item.directory, { recursive: true, force: true });
+      throw error;
+    }
+    prepared.forEach(item => this.addJobEvent(item.id, "info", "RESULT_REUSE_QUEUED", "图片重新编辑已加入队列；新任务不复用旧回执，也不修改工作台", { resultId, batchId }));
+    this.notifyJobsChanged(prepared.map(item => item.id));
+    return { batchId, count: input.count, jobs: prepared.map(item => this.getJob(item.id)), deduplicated: false };
+  }
+
+  submitResultReuse(resultId: string, input: ResultReuseInput, expectedFingerprint?: string): GenerationBatch {
+    const result = this.getResult(resultId);
+    if (result.mediaKind === "image") return this.submitImageResultReuse(resultId, input, expectedFingerprint);
     if (result.source !== "personal" || result.mediaKind !== "video" || !result.platformTaskId.startsWith("chat:")) {
       throw new AppError("RESULT_NOT_REUSABLE", "只有“我的生成”中的心影视频支持复用编辑");
     }
@@ -1459,6 +1785,7 @@ export class XinyingService {
       `已从结果库复用并加入队列（第 ${index + 1}/${input.count} 条）`,
       { resultId: result.id, sourcePlatformTaskId: result.platformTaskId, batchId },
     ));
+    this.notifyJobsChanged(jobIds);
     return { batchId, count: input.count, jobs: jobIds.map((id) => this.getJob(id)), deduplicated: false };
   }
 
@@ -1577,7 +1904,11 @@ export class XinyingService {
     let result = this.getResult(id);
     const exportPath = path.resolve(destination);
     fs.mkdirSync(path.dirname(exportPath), { recursive: true });
-    if (result.jobId) {
+    const resultJob = result.jobId ? this.getJob(result.jobId) : null;
+    // A single generation task may return several originals. Only the primary
+    // artifact can use the job's single-output cache; siblings download their
+    // own result URL instead of accidentally exporting the first artifact again.
+    if (result.jobId && resultJob && (result.id === `job:${result.jobId}` || Boolean(result.outputUrl && canonicalPlatformOutputUrl(result.outputUrl) === canonicalPlatformOutputUrl(resultJob.outputUrl)))) {
       const job = await this.downloadJob(result.jobId, exportPath, result.clipMarkersMs);
       this.database.db.prepare("UPDATE platform_results SET output_path = ?, last_seen_at = ? WHERE id = ?")
         .run(job.outputPath, now(), id);
@@ -1715,7 +2046,8 @@ export class XinyingService {
       if (!profile || !profile.modes.includes(storedProject.mode)) warnings.push("当前模型或生成模式不支持历史素材复用");
       warnings.push(...materialLimitWarnings(storedProject.modelName, materials.map((item) => item.kind)));
       if (storedProject.mode === "text-to-video" && materials.length) warnings.push("文生视频模式不能包含历史参考素材");
-      if (storedProject.mode !== "text-to-video" && !materials.length) warnings.push("当前模式需要参考素材");
+      if (!["text-to-video", "image-generation"].includes(storedProject.mode) && !materials.length) warnings.push("当前模式需要参考素材");
+      if (storedProject.mode === "image-generation" && materials.some(item => item.kind !== "image")) warnings.push("图片生成仅支持图片参考，不能带入视频或音频");
       if (storedProject.mode === "first-last-frame" && (materials.length !== 2 || materials.some((item) => item.kind !== "image" || item.portrait))) warnings.push("首尾帧模式必须正好包含两张图片，不能使用视频角色");
       const labels = new Set(materials.map((item) => item.label));
       const invalid = [...canonicalizePromptMaterialReferences(storedProject.prompt).matchAll(/@(图|视频|音频)\d+/g)].map((match) => match[0]).filter((label) => !labels.has(label));
@@ -1745,7 +2077,11 @@ export class XinyingService {
     if (!project.platformWorkspaceId || !project.platformProjectId) warnings.push("请先从心影空间与项目列表选择一个项目");
     if (!project.platformUrl) warnings.push("当前心影项目尚未建立内容生成会话，请重新进入该项目");
     if (project.portraitIds.length !== selectedPortraits.length || selectedPortraits.some((portrait) => !portrait.available)) warnings.push("至少一个已选心影虚拟人像当前不可用，请重新同步并选择");
-    if (project.mode !== "text-to-video" && references.length + selectedPortraits.length === 0) warnings.push("当前模式需要至少一项参考素材或心影虚拟人像");
+    if (!["text-to-video", "image-generation"].includes(project.mode) && references.length + selectedPortraits.length === 0) warnings.push("当前模式需要至少一项参考素材或心影虚拟人像");
+    if (project.mode === "image-generation") {
+      if (orderedKinds.some(kind => kind !== "image")) warnings.push("图片生成仅支持图片参考，不能带入视频或音频");
+      if (project.draftMode || project.smartBalance) warnings.push("样片模式和智能均衡仅适用于视频，请关闭后提交图片任务");
+    }
     if (project.mode === "text-to-video" && (references.length > 0 || selectedPortraits.length > 0)) warnings.push("文生视频模式不能包含参考图或虚拟人像，请移除素材或切换生成模式");
     if (project.mode === "first-last-frame" && (references.length !== 2 || references.some((reference) => mediaKindFromMime(reference.mimeType) !== "image"))) warnings.push("首尾帧模式必须正好包含两张图片");
     if (project.mode === "first-last-frame" && selectedPortraits.length > 0) warnings.push("首尾帧模式不能同时使用心影虚拟人像");
@@ -1794,15 +2130,19 @@ export class XinyingService {
     return this.submitGenerationBatch(projectId, 1).jobs[0];
   }
 
-  submitGenerationBatch(projectId: string, count: number, directorRunKey?: string): GenerationBatch {
+  submitGenerationBatch(projectId: string, count: number, directorRunKey?: string, execution?: GenerationExecutionPolicy): GenerationBatch {
+    if (execution !== undefined && !proLocalExecutionPolicy(execution)) throw new AppError("INVALID_EXECUTION_POLICY", "生成执行会话策略无效，未创建任务");
     if (!Number.isInteger(count) || count < 1 || count > 20) {
       throw new AppError("INVALID_GENERATION_COUNT", "单次批量生成数量必须是 1 到 20 的整数");
     }
     const normalizedRunKey = directorRunKey?.trim() || "";
+    // Manual submission inherits only persisted plan provenance. A keyed
+    // director request always uses its own frozen manifest, including omission.
+    execution ??= normalizedRunKey ? undefined : this.getProject(projectId).generationExecution;
     if (normalizedRunKey) {
       const existing = this.database.rows.generationJobsByDirectorRun(normalizedRunKey).map((row) => this.database.mapJob(row));
       if (existing.length) {
-        if (existing.some((job) => job.projectId !== projectId) || existing.length !== count) {
+        if (existing.some((job) => job.projectId !== projectId || JSON.stringify(job.parameters.generationExecution) !== JSON.stringify(execution)) || existing.length !== count) {
           throw new AppError("DIRECTOR_RUN_KEY_CONFLICT", "自动生成请求标识与已有任务不一致，已停止以防止重复扣费");
         }
         const batchId = String(existing[0].parameters.batchId ?? "");
@@ -1855,6 +2195,7 @@ export class XinyingService {
             mode: preview.project.mode,
             modelName: preview.project.modelName,
             platformUrl: preview.project.platformUrl,
+            ...(execution ? { generationExecution: execution } : {}),
             platformWorkspaceId: preview.project.platformWorkspaceId,
             platformProjectId: preview.project.platformProjectId,
             aspectRatio: preview.project.aspectRatio,
@@ -1892,6 +2233,7 @@ export class XinyingService {
         ? "生成任务已加入本地队列"
         : `批次 ${batchId.slice(0, 8)} 的第 ${index + 1}/${count} 条生成任务已加入本地队列`, { batchId, takeNumber: index + 1, takeCount: count });
     }
+    this.notifyJobsChanged(prepared.map(item => item.id));
     return { batchId, count, jobs: prepared.map((item) => this.getJob(item.id)), deduplicated: false };
   }
 
@@ -1927,6 +2269,7 @@ export class XinyingService {
         .run(timestamp, portraitId);
     });
     this.addJobEvent(id, "info", "PORTRAIT_REVIEW_QUEUED", "虚拟人像审核任务已加入本地队列");
+    this.notifyJobsChanged([id]);
     return this.getJob(id);
   }
 
@@ -2039,7 +2382,84 @@ export class XinyingService {
       next_retry_at = @nextRetryAt, last_recovery_code = @lastRecoveryCode,
       submitted_at = @submittedAt, completed_at = @completedAt, updated_at = @updatedAt
       WHERE id = @id`).run(next);
+    this.notifyJobsChanged([id]);
     return this.getJob(id);
+  }
+
+  /** One batch owns one native website execution session, never the global
+   * MCP binding. No schema migration or rewriting of old plans is involved. */
+  beginWebCompatibilitySession(jobId: string): Job {
+    return this.database.transaction(() => {
+      const job = this.getJob(jobId), source = generationRequestIdentity(job.parameters.platformUrl);
+      if (!proLocalExecutionPolicy(job.parameters.generationExecution) || !source?.sessionId
+        || job.kind !== "generation" || job.parameters.mode === "image-generation" || job.parameters.takeNumber !== 1
+        || job.parameters.executionEngine !== "web" || job.parameters.conversationHistorySource || job.parameters.reuseFromPlatformTaskId
+        || job.parameters.webCompatibilitySession !== undefined || job.platformTaskId || job.platformExecutionId
+        || job.parameters.officialAttempt || job.parameters.officialReceipt || job.parameters.officialUploadPending) {
+        throw new AppError("WEB_COMPATIBILITY_SESSION_UNKNOWN", "不允许为此任务自动新建网页兼容会话，原目标和任务保留");
+      }
+      const batchId = job.parameters.batchId;
+      if (typeof batchId !== "string" || !/^[A-Za-z0-9_-]{1,512}$/.test(batchId)) throw new AppError("INVALID_EXECUTION_CHECKPOINT", "批次编号无效，未新建会话");
+      const rows = this.database.rows.generationJobsByBatch(batchId);
+      const jobs = rows.map(row => this.database.mapJob(row));
+      if (!jobs.length || !jobs.some(item => item.id === job.id) || jobs.some(item => item.projectId !== job.projectId
+        || item.parameters.platformUrl !== job.parameters.platformUrl || !proLocalExecutionPolicy(item.parameters.generationExecution)
+        || item.parameters.webCompatibilitySession !== undefined || item.platformTaskId || item.platformExecutionId
+        || item.parameters.officialAttempt || item.parameters.officialReceipt || item.parameters.officialUploadPending
+        || item.parameters.executionEngine === "official-mcp" || item.parameters.conversationHistorySource || item.parameters.reuseFromPlatformTaskId)) {
+        throw new AppError("INVALID_EXECUTION_CHECKPOINT", "批次状态不允许新建兼容会话，未修改原任务");
+      }
+      const session: WebCompatibilitySession = { version: 1, state: "creating", ownerJobId: job.id, batchId,
+        sourcePlatformUrl: job.parameters.platformUrl as string, projectId: source.projectId, contextSessionId: source.sessionId };
+      const update = this.database.db.prepare("UPDATE jobs SET parameters_json = ?, updated_at = ? WHERE id = ?");
+      for (const item of jobs) update.run(JSON.stringify({ ...item.parameters, executionEngine: "web", webCompatibilitySession: session }), now(), item.id);
+      this.addJobEvent(job.id, "info", "WEB_COMPATIBILITY_SESSION_INTENT", "按已批准的 Pro 本地记录策略创建独立网页兼容执行会话；不更改原官方绑定，创建结果不明时不重建");
+      return this.getJob(job.id);
+    });
+  }
+
+  completeWebCompatibilitySession(jobId: string, generationUrl: string): Job {
+    return this.database.transaction(() => {
+      const job = this.getJob(jobId), source = generationRequestIdentity(job.parameters.platformUrl);
+      const saved = webCompatibilitySession(job.parameters, source), target = generationRequestIdentity(generationUrl);
+      let native = false;
+      try { const url = new URL(generationUrl); native = url.hostname === "blueaivideo.com" && ["/agentlab", "/avpAgent"].includes(url.pathname); } catch { /* Reject below. */ }
+      if (!saved || saved.state !== "creating" || saved.ownerJobId !== job.id || !target?.sessionId || !native
+        || target.projectId !== saved.projectId || target.sessionId === saved.contextSessionId) {
+        throw new AppError("WEB_COMPATIBILITY_SESSION_UNKNOWN", "新建网页会话回执无法与原项目对应，已保留创建意图，不会自动重建");
+      }
+      const jobs = this.database.rows.generationJobsByBatch(saved.batchId).map(row => this.database.mapJob(row));
+      if (!jobs.length || !jobs.some(item => item.id === job.id) || jobs.some(item => item.projectId !== job.projectId || JSON.stringify(webCompatibilitySession(item.parameters, generationRequestIdentity(item.parameters.platformUrl))) !== JSON.stringify(saved)
+        || item.platformTaskId || item.platformExecutionId)) throw new AppError("INVALID_EXECUTION_CHECKPOINT", "创建期间批次状态已变化，未采用新会话");
+      const ready: WebCompatibilitySession = { ...saved, state: "ready", sessionId: target.sessionId };
+      const update = this.database.db.prepare("UPDATE jobs SET parameters_json = ?, updated_at = ? WHERE id = ?");
+      for (const item of jobs) update.run(JSON.stringify({ ...item.parameters, webCompatibilitySession: ready }), now(), item.id);
+      this.addJobEvent(job.id, "info", "WEB_COMPATIBILITY_SESSION_READY", "已保存本批网页兼容执行会话，原官方上下文不变；后续条目只复用此会话");
+      return this.getJob(job.id);
+    });
+  }
+
+  /** Execution checkpoints are mutable; the prompt, settings and reference snapshot are not. */
+  recordJobExecutionState(id: string, patch: Record<string, unknown>, statusPatch: Partial<Job> = {}): Job {
+    const allowed = new Set(["executionEngine", "executionRouteReason", "officialAttempt", "officialReceipt", "officialUploadPending", "officialOutputs", "webResultMonitor"]);
+    if (Object.keys(patch).some(key => !allowed.has(key)) || "parameters" in statusPatch) throw new AppError("INVALID_EXECUTION_CHECKPOINT", "不能修改任务的生成参数快照");
+    return this.database.transaction(() => {
+      const current = this.getJob(id);
+      if (patch.webResultMonitor !== undefined && (patch.webResultMonitor !== true || current.kind !== "generation"
+        || current.status !== "running" || !current.platformTaskId?.startsWith("chat:") || !/^[1-9]\d*$/.test(current.platformExecutionId ?? ""))) {
+        throw new AppError("INVALID_EXECUTION_CHECKPOINT", "仅已取得正式任务回执的网页生成可启用后台只读同步");
+      }
+      if (patch.officialOutputs !== undefined) {
+        const outputs = patch.officialOutputs;
+        const mediaKind = current.parameters.mode === "image-generation" ? "image" : "video";
+        if (current.parameters.executionEngine !== "official-mcp" || !Array.isArray(outputs) || !outputs.length || outputs.length > 100 || outputs.some(item => {
+          if (!item || item.mediaKind !== mediaKind || typeof item.url !== "string" || item.url.length > 8192) return true;
+          try { const url = new URL(item.url); return url.protocol !== "https:" || Boolean(url.username || url.password); } catch { return true; }
+        })) throw new AppError("INVALID_EXECUTION_CHECKPOINT", "官方原文件产物记录不可验证，未修改任务");
+      }
+      this.database.db.prepare("UPDATE jobs SET parameters_json = ?, updated_at = ? WHERE id = ?").run(JSON.stringify({ ...current.parameters, ...patch }), now(), id);
+      return this.updateJob(id, statusPatch);
+    });
   }
 
   removeJobs(ids: string[]): JobDeleteResult {
@@ -2054,6 +2474,7 @@ export class XinyingService {
         const statement = this.database.db.prepare("DELETE FROM jobs WHERE id = ?");
         for (const job of removable) statement.run(job.id);
       });
+      this.notifyJobsChanged(removable.map(job => job.id));
       for (const job of removable) {
         fs.rmSync(path.join(this.paths.jobSnapshotsDir, job.id), { recursive: true, force: true });
       }

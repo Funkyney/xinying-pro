@@ -1,0 +1,345 @@
+import { createHash, randomUUID } from "node:crypto";
+import { hasConfirmedGenerationReceipt, runDirectorManifest, waitForDirectorGenerationReceipts, type DirectorRunOptions } from "../../cli/director-run";
+import { AppError } from "../../core/errors";
+import type { XinyingService } from "../../core/service";
+import type { AiGenerationPlan, AiGenerationSubmission } from "../../shared/ai-contracts";
+import type { Job } from "../../shared/contracts";
+import { AiGenerationPlanService } from "./generation-plan";
+import { redactAiError } from "./security";
+import { AiStore } from "./store";
+import { AiWorkspaceService } from "./workspace";
+import type { OfficialSubmissionCandidate, OfficialSubmissionCandidatePage } from "../../shared/generation-reconciliation";
+import { pinnedGenerationConversation, projectGenerationTarget, sameGenerationTarget } from "./generation-target";
+import { throwIfAiAborted, watchAiAbort } from "./cancellation";
+import { generationRequestIdentity, inspectGenerationReceiptTarget } from "../../shared/generation-receipt-target";
+import { webCompatibilitySession } from "../../shared/web-compatibility-session";
+
+type ExecutionOptions = Pick<DirectorRunOptions, "ensureAppReady" | "syncPortraits" | "sleep" | "timeoutMs">;
+const pending = new Set(["queued", "submitting", "running", "needs-human", "needs-login"]);
+export interface AiGenerationReceiptGateway {
+  describe(jobId: string, selectionId: string): OfficialSubmissionCandidate;
+  candidates(jobId: string, cursor: number | undefined, guard: () => void): Promise<OfficialSubmissionCandidatePage>;
+  bind(jobId: string, selectionId: string, guard: () => void): Promise<Job>;
+}
+const noPaidEvidence = (job: Job): boolean => !job.platformTaskId && !job.platformExecutionId
+  && !job.parameters.officialAttempt && !job.parameters.officialReceipt && !job.parameters.officialUploadPending;
+const pristine = (job: Job): boolean => (job.status === "queued" || job.status === "needs-human" && job.errorCode === "AI_SUBMISSION_PERMISSION_CHANGED")
+  && !job.submittedAt && noPaidEvidence(job);
+
+/** Native consent covers the remaining immutable takes, not heartbeat/result
+ * observations for already accepted takes. Keep every receipt, input, scope
+ * and permission in the token; normalize only their normal running/completed
+ * presentation. Unsent/unknown/cancelled/failed jobs remain fully compared. */
+function continuationJobIdentity(job: Job): unknown {
+  if (!hasConfirmedGenerationReceipt(job) || !["running", "completed"].includes(job.status)) return job;
+  const { status: _status, progress: _progress, progressLabel: _label, lastCheckedAt: _checked,
+    updatedAt: _updated, completedAt: _completed, automationStage: _stage,
+    outputPath: _outputPath, outputUrl: _outputUrl, ...identity } = job;
+  return { ...identity, accepted: true };
+}
+
+/** submittedAt records worker dispatch, not the paid click. The production
+ * web adapter synchronously persists pending-chat BEFORE that click. Only the
+ * first take of a durably owned, otherwise wholly unsent batch may recover a
+ * scope/editor preflight failure. An attempted/unknown paid request, incomplete
+ * session creation, legacy job or inconsistent sibling remains non-replayable.
+ * The caller still obtains fresh native consent and rechecks the frozen plan. */
+const ownedPreflightNotSent = (job: Job, batch: Job[]): boolean => {
+  if (job.kind !== "generation" || job.status !== "needs-human" || job.errorCode !== "GENERATION_TARGET_MISMATCH"
+    || job.parameters.takeNumber !== 1 || !noPaidEvidence(job)) return false;
+  const owned = webCompatibilitySession(job.parameters, generationRequestIdentity(job.parameters.platformUrl));
+  if (owned?.state !== "ready" || owned.ownerJobId !== job.id) return false;
+  return batch.every(sibling => sibling.kind === "generation" && sibling.projectId === job.projectId && noPaidEvidence(sibling)
+    && !sibling.parameters.conversationHistorySource && !sibling.parameters.reuseFromPlatformTaskId
+    && JSON.stringify(webCompatibilitySession(sibling.parameters, generationRequestIdentity(sibling.parameters.platformUrl))) === JSON.stringify(owned)
+    && (sibling.id === job.id || pristine(sibling)));
+};
+
+type GenerationConfirmation = (plan: AiGenerationPlan, signal: AbortSignal) => Promise<boolean>;
+
+/** Approval stays app-owned. A model may REQUEST the same native confirmation
+ * as the plan card, never approve it. Both use the existing director runner. */
+export class AiGenerationSubmissionService {
+  private readonly active = new Map<string, { abort: AbortController; done: Promise<void> }>();
+  private closing = false;
+  private receiptGateway?: AiGenerationReceiptGateway;
+  private readonly recovering = new Map<string, Promise<unknown>>();
+  private confirmation?: { confirm: GenerationConfirmation; abort: AbortController };
+  private pendingApproval?: Promise<AiGenerationSubmission>;
+  constructor(private readonly store: AiStore, private readonly workspace: AiWorkspaceService,
+    private readonly plans: AiGenerationPlanService, private readonly core: XinyingService,
+    private readonly options: ExecutionOptions, private readonly changed: (value: AiGenerationSubmission) => void = () => undefined) {}
+
+  configureReceipts(gateway: AiGenerationReceiptGateway): void { this.receiptGateway = gateway; }
+
+  setConfirmation(confirm: GenerationConfirmation): () => void {
+    this.confirmation?.abort.abort();
+    const registration = { confirm, abort: new AbortController() }; this.confirmation = registration;
+    return () => { registration.abort.abort(); if (this.confirmation === registration) this.confirmation = undefined; };
+  }
+  hasConfirmation(): boolean { return Boolean(this.confirmation && !this.confirmation.abort.signal.aborted && !this.closing); }
+
+  /** One cancel-default native dialog, shared by trusted IPC and the model's
+   * narrow request tool. No asynchronous gap between the final guard and start. */
+  async request(conversationId: string, revision: number, signal?: AbortSignal, assertOwner: () => void = () => undefined): Promise<AiGenerationSubmission> {
+    throwIfAiAborted(signal); assertOwner();
+    if (this.closing) throw new Error("APP 正在退出，不能申请生成");
+    const existing = this.existing(conversationId, revision);
+    if (existing) return existing;
+    if (this.pendingApproval) throw new Error("正在等待原生生成确认，请完成原请求，不重复申请");
+    const registration = this.confirmation;
+    if (!registration || registration.abort.signal.aborted) throw new Error("主窗口的原生生成确认尚未就绪，未上传或提交");
+    const combined = AbortSignal.any([registration.abort.signal, ...(signal ? [signal] : [])]);
+    const guard = () => {
+      throwIfAiAborted(combined); assertOwner();
+      if (this.closing || this.confirmation !== registration) throw new Error("原生生成确认已失效，未上传或提交");
+    };
+    const operation = Promise.resolve().then(async () => {
+      guard();
+      const plan = this.plans.assertCurrent(conversationId, revision); this.uploadPermission(plan);
+      const approved = await registration.confirm(plan, combined);
+      guard();
+      if (!approved) throw new Error("已取消生成，未上传或提交");
+      // start rechecks the revision, workbench, sources, grants and target.
+      return this.start(conversationId, revision, true);
+    });
+    this.pendingApproval = operation;
+    try { return await operation; }
+    finally { if (this.pendingApproval === operation) this.pendingApproval = undefined; }
+  }
+
+  /** Observe the existing executor promise once; no AI polling, no resubmit.
+   * Stopping the AI wait does not revoke a user-approved generation batch. */
+  async wait(id: string, signal?: AbortSignal): Promise<AiGenerationSubmission> {
+    throwIfAiAborted(signal);
+    const owner = this.active.get(id);
+    if (owner) {
+      let unwatch = () => undefined as void;
+      const stopped = new Promise<never>((_resolve, reject) => { unwatch = watchAiAbort(signal, reject); });
+      try { await Promise.race([owner.done, stopped]); } finally { unwatch(); }
+    }
+    throwIfAiAborted(signal); return this.refresh(id);
+  }
+
+  private uploadPermission(plan: AiGenerationPlan): void {
+    if (!plan.sources.length) return;
+    if (!this.store.getConversation(plan.conversationId).workspace?.platformUpload) throw new AppError("AI_UPLOAD_NOT_ALLOWED", "尚未允许向心影上传素材；云端模型分析权限不等于心影上传权限");
+    for (const source of plan.sources) {
+      const current = this.workspace.generationSource(plan.conversationId, source.path);
+      if (current.path !== source.path || current.stamp !== source.stamp) throw new AppError("AI_SOURCE_CHANGED", "生成源素材已变化，已停止后续上传与提交，请重新保存方案");
+    }
+  }
+  /** Rechecked by the worker at dispatch, including after a process restart.
+   * Immutable queued jobs do not follow later workbench edits. */
+  assertJobAllowed(job: Job): void {
+    for (const { submission, plan } of this.store.submissionsForJob(job.id)) {
+      try {
+        const owner = this.active.get(submission.id);
+        if (!owner || owner.abort.signal.aborted || this.closing || submission.status !== "running") throw new Error("本次授权执行已结束或 APP 已重启，须先核对原任务，不能自动恢复上传或付费提交");
+        if (this.jobs(submission).some(sibling => inspectGenerationReceiptTarget({ platformTaskId: sibling.platformTaskId,
+          officialReceipt: sibling.parameters.officialReceipt, parameters: sibling.parameters }, submission.target.platformUrl).status === "mismatched")) {
+          throw new Error("本批已收到的回执目标与批准项目或会话不一致，不能继续后续提交；原回执保留，不自动换会话或重复生成");
+        }
+        this.uploadPermission(plan);
+        if (job.projectId !== submission.target.localProjectId || job.parameters.platformUrl !== submission.target.platformUrl) throw new Error("任务项目或会话与批准的方案不一致");
+        if (job.kind === "generation" && (job.promptSnapshot !== plan.manifest.prompt || job.parameters.directorRunKey !== submission.requestId)) throw new Error("任务内容与批准的生成方案不一致");
+        if (job.kind === "generation" && JSON.stringify(job.parameters.generationExecution) !== JSON.stringify(plan.manifest.execution)) throw new Error("任务执行会话策略与批准的生成方案不一致");
+      } catch (error) {
+        throw new AppError("AI_SUBMISSION_PERMISSION_CHANGED", `AI 生成授权已变化：${redactAiError(error)}。未继续自动提交，请检查工作区权限和原任务。`);
+      }
+    }
+  }
+  existing(conversationId: string, revision: number): AiGenerationSubmission | null {
+    const plan = this.store.generationPlan(conversationId);
+    if (!plan || plan.revision !== revision) throw new Error("生成方案已更新，请重新查看后确认");
+    const existing = this.store.submissionForPlan(plan.id, revision);
+    return existing ? this.refresh(existing.id) : null;
+  }
+  start(conversationId: string, revision: number, confirm: true): AiGenerationSubmission {
+    if (confirm !== true) throw new Error("请先明确确认生成；可能产生心影费用");
+    if (this.closing) throw new Error("APP 正在退出，不能开始新的生成");
+    if (this.recovering.size) throw new Error("正在核对原提交，请等查询或确认结束，未开始新批次");
+    const existing = this.existing(conversationId, revision);
+    if (existing) return existing; // Double-click/reconnect NEVER restarts a run.
+    const plan = this.plans.assertCurrent(conversationId, revision);
+    this.uploadPermission(plan);
+    for (const previous of this.store.pendingSubmissions(plan.target.localProjectId)) {
+      const current = this.refresh(previous.id);
+      if (current.status === "running" || current.status === "attention") throw new Error("此项目仍有待确认的生成提交，请先核对原任务；未创建新批次，以免重复扣费");
+    }
+    const id = randomUUID(); const now = new Date().toISOString();
+    const submission = this.plans.workbench.withBackup(conversationId, "before-submission", backupId => {
+      const value: AiGenerationSubmission = { id, conversationId, planId: plan.id, planRevision: revision, requestId: `ai-plan:${id}`,
+        target: plan.target, count: plan.manifest.count, status: "running", stage: "preparing", authorizationJobIds: [], generationJobIds: [], jobs: [],
+        backupId, authorizedAt: now, updatedAt: now, successBoundary: null, error: null };
+      this.store.createSubmission(value, plan); return value;
+    });
+    const abort = new AbortController();
+    // Persist the approved snapshot and stable request ID BEFORE any await or
+    // upload. A crash before execution is attention, never permission to replay.
+    const done = Promise.resolve().then(() => this.execute(submission, plan, abort.signal));
+    this.active.set(id, { abort, done });
+    // Keep a rejected infrastructure promise observable to drain()/shutdown(),
+    // but never leave the detached UI-started operation unhandled.
+    void done.catch(error => process.stderr.write(`[ai-generation] ${redactAiError(error, [this.store.settings().apiKey])}\n`));
+    this.changed(submission); return submission;
+  }
+  latest(conversationId: string): AiGenerationSubmission | null {
+    const value = this.store.latestSubmission(conversationId);
+    return value ? this.refresh(value.id) : null;
+  }
+  private jobs(value: AiGenerationSubmission): Job[] {
+    // Indexed request lookup, not listJobs() over large prompt/media snapshots.
+    return this.store.database.rows.generationJobsByDirectorRun(value.requestId).map(row => this.store.database.mapJob(row));
+  }
+  refresh(id: string): AiGenerationSubmission {
+    const { submission: value } = this.store.submission(id);
+    const jobs = this.jobs(value);
+    const next: AiGenerationSubmission = { ...value, generationJobIds: jobs.map(job => job.id), jobs: jobs.map(job => ({
+      id: job.id, status: job.status, platformTaskId: job.platformTaskId, engine: String(job.parameters.executionEngine ?? "pending"),
+      routeReason: typeof job.parameters.executionRouteReason === "string" ? job.parameters.executionRouteReason : null,
+      error: job.errorMessage || job.requiresHumanReason || null,
+      progressLabel: redactAiError(job.progressLabel),
+      receiptConfirmed: hasConfirmedGenerationReceipt(job),
+      receiptTarget: inspectGenerationReceiptTarget({ platformTaskId: job.platformTaskId, officialReceipt: job.parameters.officialReceipt, parameters: job.parameters }, value.target.platformUrl),
+      canQueryOfficial: !this.active.has(id) && job.parameters.executionEngine === "official-mcp" && Boolean(job.parameters.officialAttempt) && !job.parameters.officialReceipt && job.status !== "submitting",
+      canRecoverOfficial: !this.active.has(id) && job.parameters.executionEngine === "official-mcp" && !job.parameters.officialReceipt
+        && ["needs-human", "needs-login", "failed"].includes(job.status)
+        && Number.isSafeInteger((job.parameters.officialAttempt as any)?.returnedIdEvidence?.taskId),
+    })) };
+    if (next.jobs.some(job => job.receiptTarget?.status === "mismatched")) {
+      // A real paid acceptance remains on the original Job. Failure here means
+      // destination fidelity failed, not that it is safe to resubmit the take.
+      next.status = "failed"; next.stage = "finished"; next.successBoundary = null;
+      next.error = "已收到心影回执，但实际项目或会话与批准目标不一致。原回执和方案均保留，本批不再继续；不要重复生成，请核对下方实际回执目标。";
+      for (const job of next.jobs) if (job.receiptTarget?.status === "mismatched") job.receiptConfirmed = false;
+    } else if (value.status !== "submitted") {
+      if (jobs.length === value.count && jobs.every(hasConfirmedGenerationReceipt)) {
+        next.status = "submitted"; next.stage = "finished"; next.successBoundary = "heart-generating"; next.error = null;
+      } else if (!this.active.has(id)) {
+        const reviews = value.authorizationJobIds.map(jobId => this.core.getJob(jobId));
+        next.status = jobs.length || reviews.some(job => pending.has(job.status)) ? "attention" : "failed";
+        next.error ||= "上次流程已中断或尚无完整提交回执；仅核对原任务，不自动重新上传或付费生成";
+      }
+    }
+    const unconfirmed = jobs.filter(job => !hasConfirmedGenerationReceipt(job));
+    next.continuationCount = next.status === "attention" && jobs.length === value.count && unconfirmed.length > 0
+      && unconfirmed.every(job => pristine(job) || ownedPreflightNotSent(job, jobs)) ? unconfirmed.length : 0;
+    if (JSON.stringify(next) !== JSON.stringify(value)) {
+      next.updatedAt = new Date().toISOString(); this.store.saveSubmission(next); this.changed(next);
+    }
+    return next;
+  }
+  private recoveryOwner(conversationId: string, submissionId: string, jobId?: string) {
+    if (this.closing) throw new Error("APP 正在退出，已停止核对");
+    const record = this.store.submission(submissionId);
+    if (record.submission.conversationId !== conversationId || this.store.latestSubmission(conversationId)?.id !== submissionId) throw new Error("原提交不属于当前对话或已经不是当前批次");
+    if (this.active.has(submissionId)) throw new Error("原执行仍在运行，请等原请求结束后核对");
+    if (jobId && !this.jobs(record.submission).some(job => job.id === jobId)) throw new Error("任务不属于本次批准的生成批次");
+    return record;
+  }
+  private recover<T>(submissionId: string, operation: () => Promise<T>): Promise<T> {
+    if (this.recovering.has(submissionId)) return Promise.reject(new Error("原提交正在核对，请等待回执，不重复操作"));
+    const done = Promise.resolve().then(operation).finally(() => { if (this.recovering.get(submissionId) === done) this.recovering.delete(submissionId); });
+    this.recovering.set(submissionId, done); return done;
+  }
+  candidates(conversationId: string, submissionId: string, jobId: string, cursor?: number): Promise<OfficialSubmissionCandidatePage> {
+    return this.recover(submissionId, async () => {
+      this.recoveryOwner(conversationId, submissionId, jobId);
+      if (!this.receiptGateway) throw new Error("官方回执查询尚未就绪");
+      return this.receiptGateway.candidates(jobId, cursor, () => { this.recoveryOwner(conversationId, submissionId, jobId); });
+    });
+  }
+  receiptSelection(conversationId: string, submissionId: string, jobId: string, selectionId: string): OfficialSubmissionCandidate {
+    this.recoveryOwner(conversationId, submissionId, jobId);
+    if (!this.receiptGateway) throw new Error("官方回执查询尚未就绪");
+    return this.receiptGateway.describe(jobId, selectionId);
+  }
+  reconcile(conversationId: string, submissionId: string, jobId: string, selectionId: string): Promise<AiGenerationSubmission> {
+    return this.recover(submissionId, async () => {
+      this.recoveryOwner(conversationId, submissionId, jobId);
+      if (!this.receiptGateway) throw new Error("官方回执查询尚未就绪");
+      await this.receiptGateway.bind(jobId, selectionId, () => { this.recoveryOwner(conversationId, submissionId, jobId); });
+      return this.refresh(submissionId);
+    });
+  }
+  continuationToken(conversationId: string, submissionId: string): { token: string; submission: AiGenerationSubmission; plan: AiGenerationPlan; count: number } {
+    if (this.recovering.size) throw new Error("原提交仍在核对，请等待查询结束后继续");
+    const { plan } = this.recoveryOwner(conversationId, submissionId);
+    const submission = this.refresh(submissionId), jobs = this.jobs(submission);
+    if (!submission.continuationCount) throw new Error("仍有已尝试或未知的提交，不能自动重提；只能继续从未发送的条目");
+    const conversation = pinnedGenerationConversation(this.store, this.core, conversationId);
+    if (!sameGenerationTarget(conversation.generationTarget ?? null, plan.target) || !sameGenerationTarget(projectGenerationTarget(this.core.getProject(plan.target.localProjectId)), plan.target)) throw new Error("当前项目或会话与原批准批次不一致，未继续生成");
+    this.uploadPermission(plan);
+    if (jobs.some(job => job.promptSnapshot !== plan.manifest.prompt || job.parameters.directorRunKey !== submission.requestId || job.parameters.platformUrl !== plan.target.platformUrl
+      || JSON.stringify(job.parameters.generationExecution) !== JSON.stringify(plan.manifest.execution))) throw new Error("原任务快照与批准方案不一致，未继续");
+    // refresh() derives labels/timestamps from background observations. They
+    // must not cancel a human fee dialog when a prior take simply finishes.
+    const { jobs: _observations, updatedAt: _updated, ...approval } = submission;
+    return { token: createHash("sha256").update(JSON.stringify({ submission: approval, jobs: jobs.map(continuationJobIdentity),
+      workspace: conversation.workspace, target: conversation.generationTarget })).digest("hex"), submission, plan, count: submission.continuationCount };
+  }
+  continue(conversationId: string, submissionId: string, token: string): AiGenerationSubmission {
+    const current = this.continuationToken(conversationId, submissionId);
+    if (current.token !== token) throw new Error("确认期间原任务或权限已变化，请重新核对后继续");
+    const jobs = this.jobs(current.submission);
+    const submission = this.store.database.transaction(() => {
+      for (const job of jobs.filter(job => !hasConfirmedGenerationReceipt(job))) this.core.updateJob(job.id, {
+        status: "queued", automationStage: "queued", recoveryState: "none", nextRetryAt: null, errorCode: null, errorMessage: null, requiresHumanReason: null,
+        progressLabel: "已确认继续原批次中从未发送的条目", lastRecoveryCode: null,
+      });
+      const next: AiGenerationSubmission = { ...current.submission, status: "running", stage: "submitting", continuationCount: 0, error: null, updatedAt: new Date().toISOString() };
+      this.store.saveSubmission(next); return next;
+    });
+    const abort = new AbortController();
+    const done = Promise.resolve().then(async () => {
+      try { await waitForDirectorGenerationReceipts(this.core, jobs.map(job => job.id), { ...this.options, signal: abort.signal }); }
+      catch (error) { const value = this.store.submission(submissionId).submission; this.store.saveSubmission({ ...value, status: "attention", error: redactAiError(error, [this.store.settings().apiKey]), updatedAt: new Date().toISOString() }); }
+      finally { this.active.delete(submissionId); this.changed(this.refresh(submissionId)); }
+    });
+    this.active.set(submissionId, { abort, done });
+    void done.catch(error => process.stderr.write(`[ai-generation] ${redactAiError(error, [this.store.settings().apiKey])}\n`));
+    this.changed(this.refresh(submissionId)); return this.refresh(submissionId);
+  }
+  private async execute(initial: AiGenerationSubmission, plan: AiGenerationPlan, signal: AbortSignal): Promise<void> {
+    let expectedWorkbench = plan.workbenchVersion;
+    try {
+      await runDirectorManifest(this.core, plan.manifest, { ...this.options, requestId: initial.requestId,
+        signal, preserveRemovedFiles: true,
+        beforeMutation: () => {
+          signal.throwIfAborted(); this.plans.assertCurrent(plan.conversationId, plan.revision, expectedWorkbench); this.uploadPermission(plan);
+        },
+        preparationTransaction: prepare => this.store.database.transaction(prepare),
+        onPrepared: prepared => {
+          prepared.project = this.core.recordStudioHandoff(prepared.project.id, { id: initial.backupId, kind: "submission", backupId: initial.backupId, count: initial.count });
+          expectedWorkbench = this.plans.workbenchVersion(prepared.project);
+        },
+        onProgress: (stage, jobs) => {
+          const { submission } = this.store.submission(initial.id);
+          this.store.linkSubmissionJobs(initial.id, jobs.map(job => job.id));
+          const next = { ...submission, stage, updatedAt: new Date().toISOString(),
+            ...(stage === "authorizing" ? { authorizationJobIds: jobs.map(job => job.id) } : {}),
+            ...(stage === "submitting" ? { generationJobIds: jobs.map(job => job.id) } : {}) };
+          this.store.saveSubmission(next); this.changed(this.refresh(initial.id));
+        },
+      });
+    } catch (error) {
+      const { submission } = this.store.submission(initial.id);
+      const jobs = this.jobs(submission);
+      const authorizationPending = submission.authorizationJobIds.some(id => pending.has(this.core.getJob(id).status));
+      this.store.saveSubmission({ ...submission, status: jobs.length || authorizationPending ? "attention" : "failed",
+        error: signal.aborted ? "APP 已停止本次执行；已有任务保留，重启后仅核对回执，不自动重提" : redactAiError(error, [this.store.settings().apiKey]), updatedAt: new Date().toISOString() });
+    } finally {
+      // Mark the owner inactive BEFORE reconciliation so a timed-out run can
+      // never remain displayed as active when no process owns it.
+      this.active.delete(initial.id); this.changed(this.refresh(initial.id));
+    }
+  }
+  async drain(): Promise<void> { await Promise.all([...this.active.values()].map(value => value.done)); }
+  async shutdown(): Promise<void> {
+    this.closing = true;
+    this.confirmation?.abort.abort();
+    for (const value of this.active.values()) value.abort.abort(new Error("APP 正在退出"));
+    await Promise.all([this.drain(), this.pendingApproval?.catch(() => undefined), ...[...this.recovering.values()].map(value => value.catch(() => undefined))]);
+  }
+}

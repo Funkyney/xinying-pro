@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "package": "@ideaswork/cli",
+  "version": "2026.1125.151229",
+  "channel": "release",
+  "sourceManifestSha256": "88152d32662fe992e7c0ae373ceab841f89b24a801b205df9f60bdd2007c81f3",
+  "platforms": {
+    "darwin-arm64": {
+      "url": "https://blueai-avp-agent-skills.tos-cn-beijing.volces.com/plugin-center/ideaswork-cli/native/release/2026.1125.151229/ideaswork-darwin-arm64",
+      "size": 7367346,
+      "sha256": "e830708aeb430ee65da54b9810a310b72e71ee8d79ecbd937f30af7414101dcc"
+    },
+    "darwin-amd64": {
+      "url": "https://blueai-avp-agent-skills.tos-cn-beijing.volces.com/plugin-center/ideaswork-cli/native/release/2026.1125.151229/ideaswork-darwin-amd64",
+      "size": 7978256,
+      "sha256": "180c1dea5d42a048994f43f2cbd85bd88aa6fe3a30ea964ae6770b499949e9a1"
+    },
+    "linux-arm64": {
+      "url": "https://blueai-avp-agent-skills.tos-cn-beijing.volces.com/plugin-center/ideaswork-cli/native/release/2026.1125.151229/ideaswork-linux-arm64",
+      "size": 7274658,
+      "sha256": "7fc3db37a91502f3806ad6b7108ae3b4b487b7d5313ab2c0c4748beef56952d7"
+    },
+    "linux-amd64": {
+      "url": "https://blueai-avp-agent-skills.tos-cn-beijing.volces.com/plugin-center/ideaswork-cli/native/release/2026.1125.151229/ideaswork-linux-amd64",
+      "size": 7835810,
+      "sha256": "de16723a9ae077dc9933e7673fea99ef53b2767053008961d1b8750ee4c4ae50"
+    },
+    "windows-arm64": {
+      "url": "https://blueai-avp-agent-skills.tos-cn-beijing.volces.com/plugin-center/ideaswork-cli/native/release/2026.1125.151229/ideaswork-windows-arm64.exe",
+      "size": 7321600,
+      "sha256": "9c022750b8f6dc2ca665b0e17f7276707833d93295fa43cc838a27f74f432ccb"
+    },
+    "windows-amd64": {
+      "url": "https://blueai-avp-agent-skills.tos-cn-beijing.volces.com/plugin-center/ideaswork-cli/native/release/2026.1125.151229/ideaswork-windows-amd64.exe",
+      "size": 8089600,
+      "sha256": "27c7018f5a84d0691286bfd63383bf148583414a6fcbc636a9a3c0eb4ab71725"
+    }
+  }
+}

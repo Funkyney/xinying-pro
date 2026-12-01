@@ -6,6 +6,7 @@ import {
   type ChoiceResponse,
 } from "@typesafe-ai/sdk";
 import type { XinyingService } from "./service";
+import { referenceMediaKindForPath } from "../shared/reference-formats";
 import type {
   DirectorFileMaterialInput,
   DirectorManifest,
@@ -214,12 +215,12 @@ export async function resolveDirectorMaterialRouting(
     .filter((entry): entry is { material: DirectorFileMaterialInput; index: number } => entry.material.kind === "file");
   const nativeImageAudit = service.directorUsesNativeImageAudit(manifest);
   const officialImages = nativeImageAudit
-    ? fileMaterials.filter(({ material }) => /\.(?:png|jpe?g)$/i.test(material.path)) : [];
+    ? fileMaterials.filter(({ material }) => referenceMediaKindForPath(material.path) === "image") : [];
   const officialPaths = new Set(officialImages.map(({ material }) => path.resolve(material.path).toLowerCase()));
   // Review routing needs neither image analysis nor audio hashes. Import still
   // validates every file and hashes it for identity/order and immutable snapshots.
   const routingFiles = fileMaterials.filter(({ material }) => !officialPaths.has(path.resolve(material.path).toLowerCase())
-    && !/\.(?:wav|mp3)$/i.test(material.path));
+    && referenceMediaKindForPath(material.path) !== "audio");
   const cacheEntries = routingFiles.length ? service.mediaAnalysisCache(routingFiles.map(({ material }) => material.path)) : [];
   const cacheByPath = new Map(cacheEntries.map((entry) => [path.resolve(entry.path).toLowerCase(), entry]));
   const materials = [...manifest.materials];

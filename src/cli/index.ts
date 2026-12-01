@@ -571,7 +571,7 @@ director.command("submit")
       );
     }
     const count = options.count === undefined ? manifest.count : Number(options.count);
-    const batch = service.submitGenerationBatch(manifest.projectId, count);
+    const batch = service.submitGenerationBatch(manifest.projectId, count, undefined, manifest.execution);
     output(options.full
       ? { preparation, batch }
       : { preparation: compactDirectorState(preparation), batch: compactBatch(batch) });

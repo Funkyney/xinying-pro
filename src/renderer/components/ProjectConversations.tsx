@@ -2,14 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, MessageSquare, Pin, Plus, RefreshCw, Search } from "lucide-react";
 import type { PlatformConversation, Project } from "../../shared/contracts";
 import { userFacingError } from "../interaction";
+import { mergeOfficialConversation } from "../../shared/conversation-list";
 
 export function conversationIdFromUrl(url?: string): string {
   try { return url ? new URL(url).searchParams.get("sessionId") ?? "" : ""; } catch { return ""; }
 }
 
 /** The same project-scoped conversation browser in the studio and project picker. */
-export function ProjectConversations({ projectId, projectName, selectedId, beforeOpen, onOpened, onBusyChange }: {
+export function ProjectConversations({ projectId, localProjectId, projectName, selectedId, beforeOpen, onOpened, onBusyChange }: {
   projectId: string;
+  localProjectId?: string;
   projectName: string;
   selectedId: string;
   beforeOpen?: () => Promise<unknown>;
@@ -17,6 +19,7 @@ export function ProjectConversations({ projectId, projectName, selectedId, befor
   onBusyChange?: (busy: boolean) => void;
 }) {
   const [items, setItems] = useState<PlatformConversation[]>([]);
+  const [officialConversation, setOfficialConversation] = useState<PlatformConversation | null>(null);
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -31,6 +34,11 @@ export function ProjectConversations({ projectId, projectName, selectedId, befor
     const request = ++sequence.current;
     setLoading(true);
     setError("");
+    // Resolve the confirmed local binding immediately, independently of a slow
+    // or incomplete webpage index. This does not call MCP or create a session.
+    const officialRead = window.xinying.officialMcp.boundConversation(projectId, localProjectId).then(next => {
+      if (mounted.current && request === sequence.current) setOfficialConversation(next);
+    }).catch(() => { if (mounted.current && request === sequence.current) setOfficialConversation(null); });
     try {
       const next = await window.xinying.platformProjects.conversations(projectId);
       if (mounted.current && request === sequence.current) setItems(next);
@@ -38,20 +46,23 @@ export function ProjectConversations({ projectId, projectName, selectedId, befor
       if (mounted.current && request === sequence.current) setError(userFacingError(cause));
     } finally {
       if (mounted.current && request === sequence.current) setLoading(false);
+      await officialRead;
     }
   };
 
   useEffect(() => {
     mounted.current = true;
     setItems([]);
+    setOfficialConversation(null);
     setQuery("");
     setNotice("");
     void load();
     return () => { mounted.current = false; sequence.current += 1; };
-  }, [projectId]);
+  }, [projectId, localProjectId]);
 
   const open = async (id?: string) => {
     if (openingRef.current) return;
+    if (id && id === selectedId && beforeOpen) { setNotice("正在使用这条对话，无需重复切换或新建"); return; }
     openingRef.current = true;
     setOpening(id ?? "new");
     setError("");
@@ -59,7 +70,7 @@ export function ProjectConversations({ projectId, projectName, selectedId, befor
     onBusyChange?.(true);
     try {
       await beforeOpen?.();
-      const opened = await window.xinying.platformProjects.open(projectId, id);
+      const opened = await window.xinying.platformProjects.open(projectId, id, localProjectId);
       const confirmedId = conversationIdFromUrl(opened.platformUrl);
       if (!confirmedId || (id && id !== confirmedId) || (!id && selectedId === confirmedId)) throw new Error("心影未确认所选对话编号，请刷新列表确认后再试");
       if (!mounted.current) return;
@@ -81,9 +92,10 @@ export function ProjectConversations({ projectId, projectName, selectedId, befor
     }
   };
 
+  const rows = mergeOfficialConversation(items, officialConversation, projectId);
   const normalized = query.trim().toLocaleLowerCase("zh-CN");
-  const filtered = items.filter((item) => !normalized || `${item.title} ${item.id}`.toLocaleLowerCase("zh-CN").includes(normalized));
-  const selected = items.find((item) => item.id === selectedId);
+  const filtered = rows.filter((item) => !normalized || `${item.title} ${item.id} ${item.source === "official-mcp" ? "官方 MCP" : ""}`.toLocaleLowerCase("zh-CN").includes(normalized));
+  const selected = rows.find((item) => item.id === selectedId);
   return <aside className="project-conversations" aria-label={`${projectName}的对话`} aria-busy={loading || opening !== null}>
     <div className="project-conversations-context"><small>当前项目</small><strong title={projectName}>{projectName}</strong></div>
     <label className="project-conversation-search"><Search size={15} /><input aria-label="搜索聊天" placeholder="搜索聊天" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
@@ -92,9 +104,9 @@ export function ProjectConversations({ projectId, projectName, selectedId, befor
       <div><button type="button" className="conversation-tool" aria-label="刷新对话" title="刷新官网对话列表" disabled={loading || opening !== null} onClick={() => void load()}><RefreshCw size={14} className={loading ? "spinning" : ""} /></button><button type="button" className="conversation-tool" aria-label="新建会话" title="在当前项目新建空白会话，不生成" disabled={opening !== null} onClick={() => void open()}><Plus size={17} /></button></div>
     </div>
     <div className="project-conversation-rows" hidden={collapsed}>
-      {loading && !items.length && <div className="project-conversation-state" role="status">正在读取官网对话…</div>}
+      {loading && !rows.length && <div className="project-conversation-state" role="status">正在读取官网对话…</div>}
       {filtered.map((item) => <button type="button" key={item.id} className={`project-conversation-item ${item.id === selectedId ? "selected" : ""}`} aria-current={item.id === selectedId ? "true" : undefined} title={`${item.title}\n${item.id}`} disabled={opening !== null} onClick={() => void open(item.id)}>
-        <MessageSquare size={16} /><span><strong>{item.title}</strong><small>{item.updatedAt && Number.isFinite(Date.parse(item.updatedAt)) ? new Date(item.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : item.id.slice(0, 8)}{item.id === selectedId ? " · 当前对话" : ""}</small></span>{opening === item.id ? <RefreshCw size={14} className="spinning" /> : item.id === selectedId ? <Check size={15} /> : item.isPinned ? <Pin size={13} /> : null}
+        <MessageSquare size={16} /><span><strong>{item.title}</strong><small>{item.source === "official-mcp" ? `官方 MCP · ${item.id === selectedId ? "当前对话" : "点击使用"}` : `${item.updatedAt && Number.isFinite(Date.parse(item.updatedAt)) ? new Date(item.updatedAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : item.id.slice(0, 8)}${item.id === selectedId ? " · 当前对话" : ""}`}</small></span>{opening === item.id ? <RefreshCw size={14} className="spinning" /> : item.id === selectedId ? <Check size={15} /> : item.isPinned ? <Pin size={13} /> : null}
       </button>)}
       {!loading && !error && !filtered.length && <div className="project-conversation-state">{query ? "没有匹配的聊天" : "暂无对话，点击右上角 ＋ 新建会话"}</div>}
       {selectedId && !selected && !loading && <div className="project-conversation-state">已绑定对话 {selectedId.slice(0, 8)}…<br />列表中暂未找到，不会自动改绑。</div>}

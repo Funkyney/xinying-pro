@@ -1,0 +1,53 @@
+import fs from "node:fs";
+import { runInNewContext } from "node:vm";
+import { describe, expect, it } from "vitest";
+describe("composed packaging integrity gates", () => {
+  for (const stage of ["before", "after"]) {
+    const file = "scripts/packaging/" + stage + "-pack.cjs";
+    const media = "../media/" + stage + "-pack.cjs", python = "../python/" + stage + "-pack.cjs", engine = "../ai-engine/" + stage + "-pack.cjs";
+    const load = (fail?: string) => {
+      const calls: string[] = [], context = { fixture: true }, module = { exports: undefined as unknown };
+      runInNewContext(fs.readFileSync(file, "utf8"), { module, require: (name: string) => async (received: unknown) => {
+        expect(received).toBe(context); calls.push(name);
+        if (name === fail) throw new Error("fixture integrity failure");
+      } });
+      return { calls, run: () => (module.exports as (context: unknown) => Promise<void>)(context) };
+    };
+    it(stage + " preserves media, Python and AI engine gates, in order", async () => {
+      const fixture = load(); await fixture.run(); expect(fixture.calls).toEqual([media, python, engine]);
+    });
+    it(stage + " fails closed on either gate, without swallowing integrity failures", async () => {
+      const first = load(media); await expect(first.run()).rejects.toThrow("integrity"); expect(first.calls).toEqual([media]);
+      const second = load(python); await expect(second.run()).rejects.toThrow("integrity"); expect(second.calls).toEqual([media, python]);
+      const third = load(engine); await expect(third.run()).rejects.toThrow("integrity"); expect(third.calls).toEqual([media, python, engine]);
+    });
+  }
+  it("ships Python outside ASAR without replacing existing media, Codex engine or Skill resources", () => {
+    const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+    expect(pkg.build.win.extraResources).toContainEqual({ from: "vendor/python-runtime/win32-x64", to: "python-runtime/win32-x64" });
+    // Keep the upstream-signed CPython files byte-for-byte; do not disable
+    // signing of the main app or installer in order to preserve their hashes.
+    expect(pkg.build.win.signExts).toEqual(["!python.exe", "!pythonw.exe"]);
+    expect(pkg.build.win.signExecutable).not.toBe(false);
+    expect(pkg.build.win.extraResources).toContainEqual({ from: "vendor/media-tools/win32-x64", to: "media-tools/win32-x64" });
+    expect(pkg.build.mac.extraResources).toContainEqual({ from: "vendor/media-tools/darwin-universal", to: "media-tools/darwin-universal" });
+    expect(pkg.build.mac.extraResources).toContainEqual({ from: "vendor/python-runtime-darwin/darwin-universal", to: "python-runtime-darwin" });
+    expect(pkg.build.mac.hardenedRuntime).toBe(true);
+    expect(pkg.build.mac.extraResources).toContainEqual({ from: "vendor/ai-engine/darwin-universal", to: "ai-engine" });
+    expect(pkg.build.mac.files).toContain("!node_modules/@openai/codex-darwin-{x64,arm64}{,/**/*}");
+    expect(pkg.build.extraResources.some((value: any) => value.to === "codex-skills")).toBe(true);
+    expect(pkg.build.asarUnpack).toContain("node_modules/@openai/codex*/**/*");
+  });
+  it("builds and verifies fixed Mac sources/resources before packaging, without enabling publication or changing signing", () => {
+    const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+    const command = pkg.scripts["pack:mac"];
+    expect(command.indexOf("prepare:ai-engine-mac")).toBeLessThan(command.indexOf("electron-builder"));
+    expect(command.indexOf("build:python-darwin-sources")).toBeLessThan(command.indexOf("build:python-darwin-bundle"));
+    expect(command.indexOf("verify:python-darwin-bundle")).toBeLessThan(command.indexOf("electron-builder"));
+    expect(command).not.toMatch(/publish always|identity=null|disable.*sign/i);
+    const workflow = fs.readFileSync(".github/workflows/release.yml", "utf8");
+    const mac = workflow.slice(workflow.indexOf("  macos:"), workflow.indexOf("  release:"));
+    expect(mac).toContain("npm run build:python-darwin-sources"); expect(mac).toContain("npm run verify:python-darwin-bundle");
+    expect(mac).toContain("npm run prepare:ai-engine-mac");
+  });
+});

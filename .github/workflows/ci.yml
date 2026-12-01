@@ -20,6 +20,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run build:python -- --target win32-x64
+      - run: npm run verify:python-bundle -- --target win32-x64
+      - run: npm run build:media
+      - run: npm run verify:media-bundle
       - run: npm test
       - run: npm run build
+      - run: node scripts/verify-ai-startup-isolation.mjs
+      - run: node scripts/verify-ai-official-results.mjs
 

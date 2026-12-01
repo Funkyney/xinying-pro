@@ -248,6 +248,7 @@ export class CodexExtensionManager {
     };
   }
 
+  /** Explicit maintenance only; ordinary app startup must not call this. */
   async updateManagedInstallation(): Promise<CodexExtensionInstallResult | null> {
     const current = await this.status();
     if (!current.available || !current.installed || current.conflict || !current.needsUpdate) return null;

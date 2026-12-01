@@ -21,6 +21,12 @@ describe("Windows update relaunch guardian", () => {
 
     expect(script).toContain('$installedVersion -eq $targetVersion -or $installedVersion.StartsWith("$targetVersion.")');
   });
+  it("does not reopen an unverified version or a process that failed to exit", () => {
+    const script = buildWindowsUpdateRelaunchScript("C:\\synthetic\\心影Pro.exe", "0.5.72", 4321);
+    expect(script).toContain("if (Get-Process -Id $previousPid -ErrorAction SilentlyContinue) { exit 1 }");
+    expect(script).toContain("$updated = $false"); expect(script).toContain("$updated = $true; break");
+    expect(script.indexOf("if (-not $updated) { exit 1 }")).toBeLessThan(script.indexOf("Start-Process -FilePath"));
+  });
 });
 
 describe("macOS update signing", () => {

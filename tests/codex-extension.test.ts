@@ -1,10 +1,25 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CodexExtensionManager } from "../src/main/codex-extension";
 
 const temporaryRoots: string[] = [];
+
+async function snapshot(root: string): Promise<unknown[]> {
+  if (!fs.existsSync(root)) return [];
+  const entries: unknown[] = [];
+  async function visit(directory: string): Promise<void> {
+    for (const name of (await fs.promises.readdir(directory)).sort()) {
+      const target = path.join(directory, name);
+      const stat = await fs.promises.lstat(target);
+      entries.push([path.relative(root, target), stat.isDirectory() ? "directory" : (await fs.promises.readFile(target)).toString("hex"), stat.mtimeMs]);
+      if (stat.isDirectory()) await visit(target);
+    }
+  }
+  await visit(root);
+  return entries;
+}
 
 async function fixture(version = "0.5.12", platform: NodeJS.Platform = "win32") {
   const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), "xinying-codex-extension-"));
@@ -31,6 +46,36 @@ afterEach(async () => {
 });
 
 describe("CodexExtensionManager", () => {
+  it("constructs and reports missing external integration without creating a Codex home", async () => {
+    const { manager, codexHome } = await fixture();
+    expect(fs.existsSync(codexHome)).toBe(false);
+    expect((await manager.status()).state).toBe("not-installed");
+    expect((await manager.status()).state).toBe("not-installed");
+    expect(fs.existsSync(codexHome)).toBe(false);
+  });
+
+  it("detects an old integration without updating or reading external account/history files", async () => {
+    const initial = await fixture("0.5.12");
+    await initial.manager.install();
+    await fs.promises.mkdir(path.join(initial.codexHome, "sessions"));
+    await fs.promises.mkdir(path.join(initial.manager.skillsRoot, "xinying-pro-generate.backup-legacy"));
+    await fs.promises.writeFile(path.join(initial.codexHome, "auth.json"), '{"fixture":"not-a-real-credential"}');
+    await fs.promises.writeFile(path.join(initial.codexHome, "sessions", "fixture.jsonl"), "synthetic history\n");
+    const before = await snapshot(initial.codexHome);
+    const read = vi.spyOn(fs.promises, "readFile");
+    let paths: unknown[];
+    try {
+      const updated = new CodexExtensionManager({ ...initial.manager.runtime, appVersion: "0.5.13" });
+      expect((await updated.status()).state).toBe("update-available");
+      expect((await updated.status()).installedVersion).toBe("0.5.12");
+      paths = read.mock.calls.map(call => call[0]);
+    } finally {
+      read.mockRestore();
+    }
+    expect(paths!.every(target => target === initial.manager.codexConfigPath || target === path.join(initial.manager.skillPath, ".xinying-pro-managed.json"))).toBe(true);
+    expect(await snapshot(initial.codexHome)).toEqual(before);
+  });
+
   it("installs a managed Skill and a packaged-app Windows launcher", async () => {
     const { manager } = await fixture();
     expect((await manager.status()).state).toBe("not-installed");
@@ -97,7 +142,7 @@ describe("CodexExtensionManager", () => {
     expect(config).not.toContain("OLD_VALUE");
   });
 
-  it("updates an older managed Skill automatically without touching unmanaged conflicts", async () => {
+  it("updates an older managed Skill only when explicitly requested", async () => {
     const initial = await fixture("0.5.12");
     await initial.manager.install();
     const updated = new CodexExtensionManager({ ...initial.manager.runtime, appVersion: "0.5.13" });
@@ -106,6 +151,15 @@ describe("CodexExtensionManager", () => {
 
     expect(result?.installedVersion).toBe("0.5.13");
     expect((await updated.status()).state).toBe("installed");
+  });
+
+  it("does not replace an unmanaged Skill through the managed-update helper", async () => {
+    const { manager, codexHome } = await fixture();
+    await fs.promises.mkdir(manager.skillPath, { recursive: true });
+    await fs.promises.writeFile(path.join(manager.skillPath, "SKILL.md"), "my own skill\n");
+    const before = await snapshot(codexHome);
+    expect(await manager.updateManagedInstallation()).toBeNull();
+    expect(await snapshot(codexHome)).toEqual(before);
   });
 
   it("preserves an unmanaged same-name Skill before confirmed replacement", async () => {

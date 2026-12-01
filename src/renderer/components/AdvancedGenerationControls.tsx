@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { GenerationCapabilities, GenerationOptions } from "../../shared/contracts";
 import { generationOptions } from "../../shared/generation-options";
+import { modelProfile } from "../../shared/model-profiles";
 
 export function AdvancedGenerationControls({ value, onChange, showInspiration = true }: {
   value: GenerationOptions & { modelName?: string };
@@ -17,7 +18,7 @@ export function AdvancedGenerationControls({ value, onChange, showInspiration = 
     ?? (/^Seedance 2\.(?:0|5)\s/.test(value.modelName ?? "") ? {
       autoPortraitAudit: true, promptOptimizer: false, draftMode: value.modelName?.includes("Seedance 2.5") === true,
       smartBalance: true, inspiration: true,
-    } : undefined);
+    } : modelProfile(value.modelName)?.outputKind === "image" ? { autoPortraitAudit: false, promptOptimizer: false, draftMode: false, smartBalance: false, inspiration: false } : undefined);
   const switches = [
     { key: "autoPortraitAudit", label: "自动图片人像审核", note: "图片直接交由心影自动审核，不再单独上传授权。MCP 自动生成时，含人物视频由 APP 后台完成角色库授权，无需逐项手点。" },
     { key: "promptOptimizer", label: "提示词优化", note: "由心影自动润色提示词；需要严格执行定稿提示词时请关闭。" },

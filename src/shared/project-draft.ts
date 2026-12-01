@@ -3,6 +3,24 @@ import { generationOptions } from "./generation-options";
 
 export type ProjectDraft = Partial<ProjectInput>;
 
+/** Resolve a partial edit without writing defaults back or losing explicit false. */
+export function resolveProjectDraft(project: Project, value: ProjectDraft): Project {
+  return { ...project, ...Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) };
+}
+
+/** Freeze generation controls, not project identity, permissions or references. */
+export function projectGenerationSettings(project: Project) {
+  return {
+    modelName: project.modelName, mode: project.mode, aspectRatio: project.aspectRatio,
+    duration: project.duration, resolution: project.resolution, audioEnabled: project.audioEnabled,
+    videoFormat: project.videoFormat, networkEnabled: project.networkEnabled,
+    // Omission means "inherit" to the save service; explicitly freeze the
+    // displayed model default so a later transparent/opaque draft cannot win.
+    imageBackground: project.imageBackground === undefined ? "default" as const : project.imageBackground,
+    ...generationOptions(project),
+  };
+}
+
 export function projectDraft(project: Project): ProjectDraft {
   return {
     name: project.name, description: project.description, prompt: project.prompt,
@@ -36,6 +54,9 @@ export interface DraftRecovery {
   version: 1;
   projectId: string;
   editId: string;
+  /** Fence a late save from an editor mounted before a plan/restore. */
+  handoffId?: string | null;
+  handoffSequence?: number;
   base: ProjectDraft;
   value: ProjectDraft;
 }
@@ -47,6 +68,7 @@ export function recoverProjectDraft(project: Project, stored: unknown): ProjectD
   if (record.version !== 1 || record.projectId !== project.id || !record.base || !record.value
     || typeof record.base !== "object" || typeof record.value !== "object"
     || Array.isArray(record.base) || Array.isArray(record.value)) return remote;
+  if ((record.handoffId ?? null) !== (project.studioHandoff?.id ?? null)) return remote;
   const recovered = mergeProjectDraft(record.base, record.value, remote);
   recovered.platformUrl = remote.platformUrl;
   recovered.platformWorkspaceId = remote.platformWorkspaceId;

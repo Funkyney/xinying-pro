@@ -297,6 +297,18 @@ body,
   animation: ios27-page-in .3s var(--ios27-ease-gentle) backwards;
 }
 
+/* The director is a viewport workspace, not a long document. Give its flex/grid
+   descendants a definite height so chat, history and inspectors scroll alone. */
+.page-content-director,
+:root[data-theme="light"] .page-content-director {
+  overflow: hidden;
+}
+
+.page-stage-director {
+  height: 100%;
+  min-height: 0;
+}
+
 .page-content-platform {
   overflow: hidden;
 }

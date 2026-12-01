@@ -6,6 +6,7 @@ import type {
   HumanCheckpoint,
   Job,
   GenerationCapabilities,
+  WebComposerInspection,
   ConversationHistoryPage,
   ConversationHistorySource,
   PlatformCatalogSnapshot,
@@ -26,6 +27,21 @@ import type {
 import type { AppPaths } from "../core/paths";
 import { AppError } from "../core/errors";
 import { setLocalInputFiles } from "./local-file-upload";
+import { namedPortraitUploadReceiptIds, portraitUploadFileNames, portraitUploadMetadataMatches, waitForPortraitUpload } from "./portrait-upload";
+import { portraitLibraryNavigation, selectPortraitSourceFilter } from "./portrait-source-filter";
+import { readRenderedPortraitCards, uniquePortraitCardIndex, type RenderedPortraitCard } from "./portrait-card-identity";
+import { acceptedWebGenerationScope, assertWebGenerationScope, requestedWebGenerationScope } from "./web-generation-scope";
+import { webGenerationUrl } from "./web-generation-url";
+import { enrichPortraitSyncIdentities } from "../core/portrait-sync-identity";
+import { inspectWebSessionMetadata, webSessionInspectionMessage } from "./web-session-inspection";
+import { assertBoundWebComposer } from "./web-composer-scope";
+import { createWebSessionAccessGuard } from "./web-session-access";
+import { confirmedWebExecutionId, confirmedWebSubmissionUrl, recoverableWebSubmission, unconfirmedWebSubmission } from "./web-submission-recovery";
+import { withSelectedConversationComposer } from "./web-composer-presentation";
+import { guardedWebGenerationRequest } from "./web-generation-request";
+import { prepareWebCompatibilitySession, type WebCompatibilitySessionStore } from "./web-compatibility-session";
+import { assertWebResultScopeUnchanged, webHistoryResultOutcomes } from "./web-generation-results";
+import { referenceUploadInput, waitForMaterialUpload } from "./reference-upload";
 import { generationOptions } from "../shared/generation-options";
 import { parseGenerationCapabilities } from "../shared/generation-capabilities";
 import { historyMaterialsMatch, historySourceMatches, parseConversationHistory } from "../shared/conversation-history";
@@ -282,7 +298,17 @@ async function waitForCollectionWithin(scope: Locator, selectors: string[], time
   })).catch(() => null);
 }
 
-async function waitForFirstVisible(page: Page, selectors: string[], timeoutMs: number): Promise<Locator | null> {
+async function waitForFirstVisible(page: Page, selectors: string[], timeoutMs: number, checkAccess?: () => Promise<void>): Promise<Locator | null> {
+  if (checkAccess) {
+    const deadline = Date.now() + timeoutMs;
+    do {
+      await checkAccess();
+      const found = await waitForFirstVisible(page, selectors, Math.max(1, Math.min(200, deadline - Date.now())));
+      await checkAccess();
+      if (found) return found;
+    } while (Date.now() < deadline);
+    return null;
+  }
   const immediate = await firstVisible(page, selectors);
   if (immediate) return immediate;
   const lookup = await selectorLookup(page, selectors, "visible");
@@ -321,24 +347,6 @@ async function waitForCollectionGrowth(
     lookup.remember(selector);
     return true;
   })).catch(() => false);
-}
-
-async function waitForReadyOrFailure(
-  ready: Locator,
-  failure: Locator,
-  timeoutMs: number,
-): Promise<"ready" | "failure" | "timeout"> {
-  if ((await failure.count()) > 0) return "failure";
-  if ((await ready.count()) > 0) return "ready";
-  const never = new Promise<never>(() => undefined);
-  return Promise.race([
-    ready.waitFor({ state: "visible", timeout: timeoutMs })
-      .then(() => "ready" as const)
-      .catch(() => "timeout" as const),
-    failure.waitFor({ state: "visible", timeout: timeoutMs })
-      .then(() => "failure" as const)
-      .catch(() => never),
-  ]);
 }
 
 async function clickDom(locator: Locator): Promise<void> {
@@ -446,9 +454,11 @@ function normalizedRemoteAssetUrl(value: string): string {
 }
 
 function platformPortraitCardMatches(
-  portrait: Pick<PlatformPortrait, "displayName" | "previewUrl" | "platformAssetId">,
-  card: { displayName: string; previewUrl: string },
+  portrait: Pick<PlatformPortrait, "displayName" | "previewUrl" | "platformAssetId" | "officialPortraitId">,
+  card: Pick<RenderedPortraitCard, "displayName" | "previewUrl"> & Partial<Pick<RenderedPortraitCard, "officialPortraitId" | "identityStatus">>,
 ): boolean {
+  if (card.identityStatus === "conflict" || card.identityStatus === "unavailable") return false;
+  if (portrait.officialPortraitId) return card.officialPortraitId === portrait.officialPortraitId;
   const cardIdentity = platformPortraitIdentity(card.displayName, card.previewUrl);
   const targetAssetId = portrait.platformAssetId.trim();
   if (targetAssetId && targetAssetId !== "unknown" && cardIdentity.platformAssetId === targetAssetId) return true;
@@ -459,9 +469,15 @@ function platformPortraitCardMatches(
 }
 
 function matchSyncedPlatformPortraitApiRecord(
-  portrait: Pick<PlatformPortrait, "displayName" | "previewUrl" | "platformAssetId">,
+  portrait: Pick<PlatformPortrait, "displayName" | "previewUrl" | "platformAssetId" | "officialPortraitId">,
   records: PlatformPortraitApiRecord[],
 ): { record: PlatformPortraitApiRecord | null; ambiguous: boolean } {
+  if (portrait.officialPortraitId) {
+    const exact = records.filter(record => record.portraitId === portrait.officialPortraitId);
+    // A name-filtered query cannot prove a missing known ID is deleted: it
+    // might have been renamed. Never substitute an identical-looking role.
+    return exact.length === 1 ? { record: exact[0], ambiguous: false } : { record: null, ambiguous: true };
+  }
   const targetAssetId = portrait.platformAssetId.trim();
   if (targetAssetId && targetAssetId !== "unknown") {
     const assetMatches = records.filter((record) => (
@@ -591,6 +607,20 @@ function matchPlatformPortraitApiRecord(
   return records.find((record) => fingerprint.size > 0
     && record.size === fingerprint.size
     && record.mediaKind === fingerprint.mediaKind) ?? null;
+}
+
+function matchStagedPortraitApiRecord(
+  records: PlatformPortraitApiRecord[],
+  displayName: string,
+  fingerprint: { md5: string; size: number; mediaKind: PlatformPortrait["mediaKind"] },
+): PlatformPortraitApiRecord | null {
+  // Unassociated batch IDs are deliberately not guessed. Require both the
+  // assigned name and source metadata, and never take the first size match.
+  const matches = records.filter(record => record.displayName === displayName
+    && record.mediaKind === fingerprint.mediaKind
+    && fingerprint.size > 0 && record.size === fingerprint.size
+    && (fingerprint.mediaKind === "video" || Boolean(fingerprint.md5 && record.md5 === fingerprint.md5)));
+  return matches.length === 1 ? matches[0] : null;
 }
 
 function platformPortraitPendingTotal(payload: unknown): number | null {
@@ -800,22 +830,7 @@ function classifyGenerationCard(text: string, className: string, hasOutputContro
 }
 
 function extractBaseTaskId(value: unknown): string | null {
-  if (!value || typeof value !== "object") return null;
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const found = extractBaseTaskId(item);
-      if (found) return found;
-    }
-    return null;
-  }
-  const record = value as Record<string, unknown>;
-  const direct = record.base_task_id;
-  if ((typeof direct === "string" && direct.trim()) || typeof direct === "number") return String(direct);
-  for (const nested of Object.values(record)) {
-    const found = extractBaseTaskId(nested);
-    if (found) return found;
-  }
-  return null;
+  return confirmedWebExecutionId(value);
 }
 
 function taskListRecords(value: unknown): PlatformGenerationTaskRecord[] {
@@ -884,9 +899,11 @@ export class PlaywrightXinyingAdapter {
     private readonly paths: AppPaths,
     private readonly captureDownload?: (prefix: string, timeoutMs: number) => Promise<string>,
     private readonly cancelDownloadCapture?: (prefix: string, reason?: string) => boolean,
-    private readonly persistPendingTaskRef?: (jobId: string, platformTaskId: string) => void,
+    private readonly persistPendingTaskRef?: (jobId: string, platformTaskId: string, platformExecutionId?: string) => void,
     private readonly persistPlatformPortraitMediaKind?: (portraitId: string, mediaKind: PlatformPortrait["mediaKind"]) => void,
     private readonly pageRecoveryAdvisor?: () => PageRecoveryAdvisor | null,
+    private readonly reportGenerationProgress?: (jobId: string, stage: Job["automationStage"], detail: string, current?: number, total?: number) => void,
+    private readonly webCompatibilitySessionStore?: WebCompatibilitySessionStore,
   ) {
     this.fastPaths = new AutomationFastPathCache(path.join(paths.dataDir, "automation-fast-paths.json"));
     this.recoveryPaths = new PageControlRecoveryCache(path.join(paths.dataDir, "automation-control-recovery.json"));
@@ -1086,21 +1103,16 @@ export class PlaywrightXinyingAdapter {
         const item = local[cursor], before = await historyComposerMaterials(page);
         let input: Locator | null;
         const slot: HistoryMaterialSlot = firstLast ? planned.indexOf(item) === 0 ? "firstFrame" : "tailFrame" : item.kind as "image" | "video" | "audio";
-        if (firstLast) {
-          const label = slot === "firstFrame" ? "首帧" : "尾帧";
-          const tile = page.locator(".ContentChatInput .material-list .ContentChatUploadItem").filter({ hasText: label }).first();
-          const trigger = tile.locator("[aria-haspopup='menu']").first();
-          if (await trigger.count()) await clickDom(trigger);
-          input = page.locator("input[type='file'][accept*='.png']").last();
-        } else input = await this.referenceUploadInput(page, item.reference!.mimeType);
+        input = await this.referenceUploadInput(page, item.reference!.mimeType, firstLast ? slot === "firstFrame" ? "首帧" : "尾帧" : undefined);
         if (!input || !(await input.count())) return { reason: "page-changed", message: `找不到 ${item.label} 的本地上传入口` };
         const run = [item];
         if (!firstLast && await input.getAttribute("multiple") !== null) {
           while (cursor + run.length < local.length && local[cursor + run.length].kind === item.kind) run.push(local[cursor + run.length]);
         }
+        this.reportGenerationProgress?.(job.id, "preparing", `正在上传历史编辑的新素材：${run.length} 项`);
         await setLocalInputFiles(page, input, run.map((selection) => selection.reference!.filePath));
         const expected = historyMaterialSlots.reduce((sum, key) => sum + before[key].length, 0) + run.length;
-        if (!await this.waitForMaterialCount(page, expected)) return { reason: "approval", message: `新素材上传未完成或被心影拒绝：${run.map((selection) => selection.name).join("、")}` };
+        if (!await this.waitForMaterialCount(page, expected, job)) return { reason: "approval", message: `新素材上传未完成或被心影拒绝：${run.map((selection) => selection.name).join("、")}` };
         // The website renders a deletable upload placeholder before it commits
         // the parsed cloud record to its controlled config. DOM count alone is
         // not proof that a new material is ready to reuse/reorder.
@@ -1134,6 +1146,7 @@ export class PlaywrightXinyingAdapter {
       });
       return { materials: accepted, promptForPlatform: remapPromptLabels(job.promptSnapshot, new Map(planned.map((item, index) => [item.label, actualLabels[index]]))) };
     } catch (error) {
+      if (error instanceof AppError) throw error;
       return { reason: "page-changed", message: error instanceof Error ? error.message : "官网素材编辑失败，已停止提交" };
     }
   }
@@ -1950,14 +1963,30 @@ export class PlaywrightXinyingAdapter {
     const originalUrl = page.url();
     const target = targetUrl ? safeGenerationUrl(targetUrl) : safeGenerationUrl(originalUrl);
     if (!target) throw new AppError("GENERATION_PAGE_REQUIRED", "请先绑定或打开一个心影内容生成会话，再同步虚拟人像库");
-    if (safeGenerationUrl(page.url())?.toString() !== target.toString()) {
-      await page.goto(target.toString(), { waitUntil: "domcontentloaded", timeout: 30_000 });
+    const libraryNavigation = portraitLibraryNavigation(target.toString(), originalUrl);
+    if (libraryNavigation) {
+      await page.goto(libraryNavigation.toString(), { waitUntil: "domcontentloaded", timeout: 30_000 });
     }
     this.requireAuthenticatedPage(page);
     const composer = await this.waitForVisible(page, this.selectors.generation.composer, 20_000);
     if (!composer) throw new AppError("GENERATION_PAGE_NOT_READY", "心影内容生成页未完成加载");
     const modelToggle = await firstVisible(page, this.selectors.generation.modelToggle);
     const originalModel = (await modelToggle?.innerText().catch(() => ""))?.trim() ?? "";
+    // Capture only business rows already requested by the visible picker. No
+    // headers/cookies are read and no extra management request is sent.
+    const confirmed = new Map<string, PlatformPortraitApiRecord>();
+    const pendingReads: Promise<void>[] = [];
+    const readPortraitResponse = (response: Response) => {
+      try {
+        const url = new URL(response.url());
+        if (!response.ok() || url.origin !== target.origin || url.pathname !== "/api/portraits/list" || response.request().method() !== "POST" || pendingReads.length >= 200) return;
+        if (String(recordValue(response.request().postDataJSON()).project_id ?? "") !== target.searchParams.get("projectId")) return;
+        pendingReads.push(response.json().then(payload => {
+          if (!platformMutationResult(payload, true).ok) return;
+          for (const record of platformPortraitApiRecords(payload)) if (record.portraitId) confirmed.set(record.portraitId, record);
+        }).catch(() => undefined));
+      } catch { /* Missing business metadata must not block the existing picker. */ }
+    };
     const modelCheckpoint = await this.configureModel(page, modelName);
     if (modelCheckpoint) throw new AppError("PORTRAIT_MODEL_UNAVAILABLE", modelCheckpoint.message);
     const entry = await this.findVisibleWithRecovery(page, this.selectors.generation.portraitEntry, "打开心影认证虚拟人像选择器", "click", ["button", "link"]);
@@ -1965,6 +1994,7 @@ export class PlaywrightXinyingAdapter {
 
     let dialog: Locator | null = null;
     try {
+      page.on("response", readPortraitResponse);
       await clickDom(entry);
       dialog = await this.waitForVisible(page, this.selectors.generation.portraitDialog, 8_000);
       if (!dialog) throw new AppError("PORTRAIT_PICKER_NOT_FOUND", "心影认证角色库未打开");
@@ -1989,7 +2019,7 @@ export class PlaywrightXinyingAdapter {
           mediaKind: portraitMediaKindFromPreviewUrl(item.previewUrl),
           sortOrder: index,
           deleteSortOrder: null,
-          canDelete: item.canDelete,
+          canDelete: item.canDelete && (unique.get(identity.id)?.canDelete ?? true),
           available: true,
           lastSeenAt: syncedAt,
         });
@@ -2011,14 +2041,21 @@ export class PlaywrightXinyingAdapter {
           mediaKind: existing?.mediaKind ?? portraitMediaKindFromPreviewUrl(item.previewUrl),
           sortOrder: existing?.sortOrder ?? unique.size,
           deleteSortOrder: index,
-          canDelete: item.canDelete,
+          canDelete: item.canDelete && (existing?.canDelete ?? true),
           available: true,
           lastSeenAt: syncedAt,
         });
       }
       await this.setPortraitSourceFilter(page, dialog, "全部");
-      return [...unique.values()];
+      // Identity enrichment is optional; a slow response body must not stall
+      // the existing library sync or delay the user's next submission.
+      let identityTimeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([Promise.all(pendingReads), new Promise<void>(resolve => { identityTimeout = setTimeout(resolve, 1_500); })]);
+      } finally { if (identityTimeout) clearTimeout(identityTimeout); }
+      return enrichPortraitSyncIdentities([...unique.values()], [...confirmed.values()]);
     } finally {
+      page.off("response", readPortraitResponse);
       if (dialog && (await dialog.isVisible().catch(() => false))) {
         const cancel = dialog.getByText("取消", { exact: true }).filter({ visible: true }).first();
         if ((await cancel.count()) > 0) await clickDom(cancel).catch(() => undefined);
@@ -2040,28 +2077,7 @@ export class PlaywrightXinyingAdapter {
   }
 
   private async setPortraitSourceFilter(page: Page, dialog: Locator, label: "全部" | "上传人像"): Promise<void> {
-    const trigger = dialog.locator(".filter-trigger").filter({ visible: true }).first();
-    if ((await trigger.count()) === 0) throw new AppError("PORTRAIT_FILTER_NOT_FOUND", "找不到心影角色来源筛选入口");
-    await clickDom(trigger);
-    await page.waitForTimeout(150);
-    const options = page.locator(".filter-tag").filter({ visible: true });
-    let target: Locator | null = null;
-    for (let index = 0; index < await options.count(); index += 1) {
-      const candidate = options.nth(index);
-      const text = (await candidate.innerText().catch(() => "")).trim();
-      const className = (await candidate.getAttribute("class")) ?? "";
-      if (text === label && !className.includes("disabled")) {
-        target = candidate;
-        break;
-      }
-    }
-    if (!target) throw new AppError("PORTRAIT_FILTER_CHANGED", `心影角色筛选中找不到“${label}”`);
-    const className = (await target.getAttribute("class")) ?? "";
-    if (!className.includes("active")) await clickDom(target);
-    const confirm = page.locator(".confirm-btn").filter({ visible: true }).first();
-    if ((await confirm.count()) === 0) throw new AppError("PORTRAIT_FILTER_CHANGED", "心影角色筛选确认按钮不存在");
-    await clickDom(confirm);
-    await page.waitForTimeout(650);
+    return selectPortraitSourceFilter(page, dialog, label);
   }
 
   private async readPortraitCardEntries(cards: Locator): Promise<Array<{ displayName: string; previewUrl: string; canDelete: boolean }>> {
@@ -2095,14 +2111,9 @@ export class PlaywrightXinyingAdapter {
   }
 
   private async findPlatformPortraitCard(cards: Locator, portrait: PlatformPortrait): Promise<Locator | null> {
-    const entries = await cards.evaluateAll((elements) => elements.map((card) => ({
-      displayName: (card.querySelector(".face-name-text")?.textContent ?? card.textContent ?? "").replace(/\s+/g, " ").trim(),
-      previewUrl: card.querySelector<HTMLImageElement>("img:not(.previewBg)")?.src
-        ?? card.querySelector<HTMLImageElement>("img")?.src
-        ?? "",
-    })));
-    const index = entries.findIndex((entry) => platformPortraitCardMatches(portrait, entry));
-    return index >= 0 ? cards.nth(index) : null;
+    const entries = await cards.evaluateAll(readRenderedPortraitCards);
+    const index = uniquePortraitCardIndex(entries, entry => platformPortraitCardMatches(portrait, entry));
+    return index !== null ? cards.nth(index) : null;
   }
 
   private async openPortraitApiSession(page: Page, target: URL, modelName: string): Promise<PortraitApiSession> {
@@ -2263,7 +2274,9 @@ export class PlaywrightXinyingAdapter {
         if (matched.ambiguous) {
           throw new AppError(
             "PLATFORM_PORTRAIT_DELETE_AMBIGUOUS",
-            `心影角色库中有多个同名的“${portrait.displayName}”，且素材地址无法唯一对应；为避免误删，本地记录已保留`,
+            portrait.officialPortraitId
+              ? `无法按已同步的官方编号唯一确认“${portrait.displayName}”；为避免误删，本地记录已保留，请重新同步`
+              : `心影角色库中有多个同名的“${portrait.displayName}”，且素材地址无法唯一对应；为避免误删，本地记录已保留`,
           );
         }
         if (!matched.record) {
@@ -2379,6 +2392,7 @@ export class PlaywrightXinyingAdapter {
 
   private async ensureGenerationPage(job: Job): Promise<Page | AdapterOutcome> {
     const page = await this.page();
+    const executionScope = requestedWebGenerationScope(job);
     const targetValue = stringParameter(job, "platformUrl");
     if (targetValue) {
       const target = safeGenerationUrl(targetValue);
@@ -2388,19 +2402,17 @@ export class PlaywrightXinyingAdapter {
           checkpoint: { reason: "page-changed", message: "项目绑定的心影生成链接无效，请重新选择该项目" },
         };
       }
-      target.pathname = "/agentlab";
-      target.searchParams.delete("view");
-      target.searchParams.delete("homeView");
-      target.searchParams.set("tab", "generation");
+      const entry = webGenerationUrl(target.toString());
+      if (job.parameters.webCompatibilitySession !== undefined) entry.searchParams.set("sessionId", executionScope.sessionId);
       const recordedRef = decodeChatTaskRef(job.platformTaskId) ?? decodePendingTaskRef(job.platformTaskId);
       const recordedSessionId = recordedRef?.sessionId && recordedRef.sessionId !== "uninitialized" ? recordedRef.sessionId : "";
-      if (!target.searchParams.get("sessionId") && recordedSessionId) target.searchParams.set("sessionId", recordedSessionId);
+      if (!entry.searchParams.get("sessionId") && recordedSessionId) entry.searchParams.set("sessionId", recordedSessionId);
       const current = safeGenerationUrl(page.url());
-      const sameProject = current?.searchParams.get("projectId") === target.searchParams.get("projectId");
-      const sameSession = !target.searchParams.get("sessionId") || current?.searchParams.get("sessionId") === target.searchParams.get("sessionId");
+      const sameProject = current?.searchParams.get("projectId") === entry.searchParams.get("projectId");
+      const sameSession = (current?.searchParams.get("sessionId") ?? "") === (entry.searchParams.get("sessionId") ?? "");
       const generationTab = current?.pathname === "/agentlab" && current.searchParams.get("tab") === "generation" && !current.searchParams.get("view") && !current.searchParams.get("homeView");
       if (!sameProject || !sameSession || !generationTab) {
-        await page.goto(target.toString(), { waitUntil: "domcontentloaded", timeout: 30_000 });
+        await page.goto(entry.toString(), { waitUntil: "domcontentloaded", timeout: 30_000 });
       }
     }
     const checkpoint = await this.checkpoint(page);
@@ -2415,7 +2427,10 @@ export class PlaywrightXinyingAdapter {
         checkpoint: { reason: "page-changed", message: "请为项目绑定心影 avpAgent 会话链接，或在原网页模式中打开内容生成会话" },
       };
     }
-    const composer = await this.waitForVisible(page, this.selectors.generation.composer, 20_000);
+    const checkAccess = createWebSessionAccessGuard(job, page);
+    await checkAccess();
+    const composer = await this.waitForVisible(page, this.selectors.generation.composer, 20_000, checkAccess);
+    await checkAccess();
     if (!composer) {
       const delayedCheckpoint = await this.checkpoint(page);
       if (delayedCheckpoint) {
@@ -2578,27 +2593,8 @@ export class PlaywrightXinyingAdapter {
     return { promptForPlatform: job.promptSnapshot };
   }
 
-  private async referenceUploadInput(page: Page, mimeType: string): Promise<Locator | null> {
-    const kind = mediaKindFromMime(mimeType);
-    const extension = kind === "audio" ? ".wav" : kind === "video" ? ".mp4" : ".png";
-    const locateInput = (): Locator => page.locator(`input[type='file'][accept*='${extension}']`).first();
-    let input = locateInput();
-    if ((await input.count()) > 0) return input;
-
-    // Heart now lazy-mounts its local file inputs after the matching 图片 / 视频 /
-    // 音频 tile is opened. Keep the old direct lookup as the fast path and only
-    // reveal the current media menu when the page has not mounted an input yet.
-    const triggerSelectors = kind === "audio"
-      ? this.selectors.generation.audioUploadTrigger
-      : kind === "video"
-        ? this.selectors.generation.videoUploadTrigger
-        : this.selectors.generation.imageUploadTrigger;
-    const trigger = await firstVisible(page, triggerSelectors);
-    if (!trigger) return null;
-    await clickDom(trigger);
-    input = locateInput();
-    await input.waitFor({ state: "attached", timeout: 5_000 }).catch(() => undefined);
-    return (await input.count()) > 0 ? input : null;
+  private async referenceUploadInput(page: Page, mimeType: string, frame?: "首帧" | "尾帧"): Promise<Locator> {
+    return referenceUploadInput(page, this.selectors.generation, mediaKindFromMime(mimeType), frame);
   }
 
   private mediaKindFromPlatformLabel(label: string): PlatformPortrait["mediaKind"] | "audio" {
@@ -2607,22 +2603,26 @@ export class PlaywrightXinyingAdapter {
     return "image";
   }
 
-  private async waitForMaterialCount(page: Page, expected: number): Promise<boolean> {
-    if ((await this.uploadedMaterialCount(page)) >= expected) return true;
-    const list = await this.waitForVisible(page, this.selectors.generation.materialList, 5_000);
-    if (!list) return false;
-    const materials = await this.uploadedMaterialTiles(page);
-    if (!materials) return false;
-    const failure = page.getByText(/上传失败|素材解析失败|文件不支持/).filter({ visible: true }).first();
-    const state = await waitForReadyOrFailure(materials.nth(Math.max(0, expected - 1)), failure, 90_000);
-    return state === "ready" && (await this.uploadedMaterialCount(page)) >= expected;
+  private async waitForMaterialCount(page: Page, expected: number, job?: Job): Promise<boolean> {
+    await waitForMaterialUpload(async () => {
+      const list = await firstVisible(page, this.selectors.generation.materialList);
+      const pending = list ? await list.locator(".upload-progress, .is-uploading, [aria-busy='true']").filter({ visible: true }).count() > 0 : false;
+      const error = page.locator(".el-message--error, .el-notification--error, .ContentChatInput .upload-error, .ContentChatInput .error-message, [role='alert']")
+        .filter({ visible: true, hasText: /上传失败|素材解析失败|文件不支持|格式不支持|文件过大|文件太大|审核未通过|审核失败|超出.*限制/ }).first();
+      return { count: await this.uploadedMaterialCount(page), pending, failure: await error.count() ? (await error.innerText()).trim().slice(0, 240) : undefined };
+    }, expected, { onProgress: (count, pending) => {
+      if (job) this.reportGenerationProgress?.(job.id, "preparing", `心影参考素材 ${Math.min(count, expected)}/${expected}：${pending ? "正在上传/解析" : count >= expected ? "已进入生成槽位" : "正在等待进入生成槽位"}`, Math.min(count, expected), expected);
+    } });
+    return true;
   }
 
   private async configureModel(page: Page, modelName: string): Promise<HumanCheckpoint | null> {
     if (!modelName) return null;
     const toggle = await this.findVisibleWithRecovery(page, this.selectors.generation.modelToggle, "打开视频生成模型选择器", "click", ["button", "combobox"]);
     if (!toggle) return { reason: "page-changed", message: "找不到心影模型选择入口" };
-    if ((await toggle.innerText().catch(() => "")).trim().includes(modelName)) return null;
+    // A domestic name is a prefix of the overseas name: substring matching
+    // would silently keep the overseas model when switching back to domestic.
+    if ((await toggle.innerText().catch(() => "")).trim() === modelName) return null;
     await clickDom(toggle);
     const dialog = await this.waitForVisible(page, this.selectors.generation.modelDialog, 5_000);
     if (!dialog) return { reason: "page-changed", message: "心影模型选择面板未打开" };
@@ -2632,8 +2632,9 @@ export class PlaywrightXinyingAdapter {
     }
     await clickDom(option);
     await dialog.waitFor({ state: "hidden", timeout: 10_000 }).catch(() => undefined);
-    await toggle.filter({ hasText: modelName }).waitFor({ state: "visible", timeout: 3_000 }).catch(() => undefined);
-    if (!(await toggle.innerText()).trim().includes(modelName)) {
+    const exactModel = new RegExp(`^\\s*${modelName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`);
+    await toggle.filter({ hasText: exactModel }).waitFor({ state: "visible", timeout: 3_000 }).catch(() => undefined);
+    if ((await toggle.innerText()).trim() !== modelName) {
       return { reason: "page-changed", message: `心影未确认切换到模型：${modelName}` };
     }
     return null;
@@ -2847,9 +2848,13 @@ export class PlaywrightXinyingAdapter {
       await this.setPortraitSourceFilter(page, dialog, portraitFilter).catch(() => undefined);
     }
 
+    const expectedOfficialIds: string[] = [];
     for (const portrait of portraits) {
       let collection = await waitForCollectionWithin(dialog, this.selectors.generation.portraitCards, 20_000);
       if (!collection) return { reason: "page-changed", message: "心影认证角色库没有可选择的人像卡片" };
+      // An old cache without a real official ID must not choose the first
+      // identical-looking card before the remaining collection is rendered.
+      if (!portrait.officialPortraitId) await this.loadPortraitCards(collection, 80, 4, 300);
       let matched = await this.findPlatformPortraitCard(collection, portrait);
       if (!matched) {
         // Heart lazy-loads the role library and may rewrite CDN query strings after
@@ -2874,6 +2879,15 @@ export class PlaywrightXinyingAdapter {
         return { reason: "approval", message: `心影认证角色库中找不到已选虚拟人像：${portrait.displayName}，请重新同步` };
       }
       await matched.scrollIntoViewIfNeeded().catch(() => undefined);
+      const [identity] = await matched.evaluateAll(readRenderedPortraitCards);
+      if (!identity || identity.identityStatus !== "confirmed" || !identity.officialPortraitId
+        || portrait.officialPortraitId && identity.officialPortraitId !== portrait.officialPortraitId
+        || expectedOfficialIds.includes(identity.officialPortraitId)) {
+        const cancel = dialog.getByText("取消", { exact: true }).filter({ visible: true }).first();
+        if ((await cancel.count()) > 0) await clickDom(cancel).catch(() => undefined);
+        return { reason: "page-changed", message: `心影虚拟人像身份不唯一或已变化：${portrait.displayName}，已停止选择，请重新同步` };
+      }
+      expectedOfficialIds.push(identity.officialPortraitId);
       const checkbox = await firstVisibleWithin(matched, this.selectors.generation.portraitCheckbox);
       if (!checkbox) return { reason: "page-changed", message: `虚拟人像不可选择：${portrait.displayName}` };
       const selectionMarker = checkbox.locator(".check-inner, .checkbox-input.is-checked, .check-icon").filter({ visible: true });
@@ -2909,6 +2923,20 @@ export class PlaywrightXinyingAdapter {
         message: `心影角色库显示已选 ${selectedCount ?? "未知"} 项，但 APP 需要 ${portraits.length} 项；已停止提交，请重新同步后再试`,
       };
     }
+    // Count alone cannot distinguish an identical-cover role, a stale
+    // selection, or a card replaced while clicking. Recheck the actual
+    // selected official IDs immediately before confirming this picker.
+    const selectedCards = dialog.locator(".faceCard").filter({
+      has: page.locator(".check-inner, .checkbox-input.is-checked, .check-icon").filter({ visible: true }),
+    });
+    const selectedIdentities = await selectedCards.evaluateAll(readRenderedPortraitCards);
+    if (selectedIdentities.length !== expectedOfficialIds.length
+      || selectedIdentities.some(card => card.identityStatus !== "confirmed" || !card.officialPortraitId || !expectedOfficialIds.includes(card.officialPortraitId))
+      || new Set(selectedIdentities.map(card => card.officialPortraitId)).size !== expectedOfficialIds.length) {
+      const cancel = dialog.getByText("取消", { exact: true }).filter({ visible: true }).first();
+      if ((await cancel.count()) > 0) await clickDom(cancel).catch(() => undefined);
+      return { reason: "page-changed", message: "心影已选虚拟人像的官方编号与方案不一致，已停止确认，请重新同步" };
+    }
     const confirm = dialog.getByText("确定", { exact: true }).filter({ visible: true }).first();
     if ((await confirm.count()) === 0 || !(await confirm.isEnabled())) return { reason: "page-changed", message: "心影虚拟人像确认按钮不可用" };
     await clickDom(confirm);
@@ -2919,38 +2947,72 @@ export class PlaywrightXinyingAdapter {
     return null;
   }
 
+  /** Explicit, no-cost editor check. Inspect only the already-open selected
+   * conversation; never navigate, fill, upload, alter review or submit. */
+  async inspectWebComposer(project: Pick<Project, "platformUrl">): Promise<WebComposerInspection> {
+    webGenerationUrl(project.platformUrl);
+    const target = { parameters: { platformUrl: project.platformUrl } };
+    const expected = requestedWebGenerationScope(target);
+    if (!expected.sessionId) throw new AppError("GENERATION_TARGET_MISMATCH", "请先选择已有心影会话；此检查不会新建会话");
+    const page = await this.page();
+    const checkAccess = createWebSessionAccessGuard(target, page);
+    try { await checkAccess(); assertWebGenerationScope(target, page.url()); }
+    catch (error) {
+      if (!(error instanceof AppError) || error.code !== "GENERATION_TARGET_MISMATCH") throw error;
+      const metadata = await inspectWebSessionMetadata(expected, () => page.url(), query => this.authenticatedGet(page, query));
+      throw metadata ? new AppError(error.code, `${error.message}。${webSessionInspectionMessage(metadata)}`) : error;
+    }
+    return withSelectedConversationComposer(target, page, async presentation => {
+      const prompt = await firstVisible(page, this.selectors.generation.prompt);
+      if (!prompt) throw new AppError("GENERATION_TARGET_MISMATCH", "所选会话没有可见原生编辑器；未上传或生成");
+      await assertBoundWebComposer(target, prompt);
+      assertWebGenerationScope(target, page.url());
+      return { ...expected, presentation, checkedAt: new Date().toISOString() };
+    }, checkAccess);
+  }
+
   async submitGeneration(job: Job, reuseFromPlatformTaskId?: string): Promise<AdapterOutcome> {
+    if (job.platformTaskId || job.platformExecutionId) {
+      this.reportGenerationProgress?.(job.id, "recovering", "正在按正式任务编号核验原提交，只读查询，不会重新生成");
+      const recoverable = recoverableWebSubmission(job);
+      if (!recoverable) throw unconfirmedWebSubmission();
+      const outcome = (await this.inspectGenerationReceipts([recoverable], true)).get(job.id);
+      if (!outcome) throw unconfirmedWebSubmission();
+      return outcome;
+    }
+    // Detect an unavailable/login page before recording a creation intent:
+    // no native creation request has been attempted at this point.
+    const compatibilityPage = job.parameters.generationExecution ? await this.page() : undefined;
+    if (compatibilityPage) {
+      const checkpoint = await this.checkpoint(compatibilityPage);
+      if (checkpoint) return checkpoint.reason === "login" ? { status: "needs-login", message: checkpoint.message } : { status: "needs-human", checkpoint };
+      this.requireAuthenticatedPage(compatibilityPage);
+    }
+    job = await prepareWebCompatibilitySession(job, this.webCompatibilitySessionStore, async projectId => {
+      this.reportGenerationProgress?.(job.id, "preparing", "网页兼容：正在创建本批独立执行会话，原官方上下文保持不变");
+      return this.openGenerationSession(compatibilityPage!, projectId);
+    });
+    this.reportGenerationProgress?.(job.id, "preparing", "网页通道：正在定位当前项目对话和生成编辑器");
     const ensured = await this.ensureGenerationPage(job);
     if (!(ensured instanceof Object) || !("locator" in ensured)) return ensured as AdapterOutcome;
     const page = ensured as Page;
+    const checkAccess = createWebSessionAccessGuard(job, page);
+    await checkAccess();
+    // Navigation can finish on another session after a stale/official-only URL
+    // hydrates. Verify the actual target before touching the existing composer.
+    assertWebGenerationScope(job, page.url());
 
-    const pendingRef = decodePendingTaskRef(job.platformTaskId);
-    if (pendingRef) {
-      const nativeReview = generationOptions({ ...job.parameters, modelName: stringParameter(job, "modelName") }).autoPortraitAudit
-        && (job.references.some((item) => mediaKindFromMime(item.mimeType) === "image") || job.parameters.reuseUnknownMaterials === true);
-      if (nativeReview) {
-        // Discard transient optimistic chat bubbles before recovering an
-        // unacknowledged submission. Only persisted conversation history counts.
-        await page.reload({ waitUntil: "domcontentloaded", timeout: 30_000 });
-        const resumed = await this.ensureGenerationPage(job);
-        if (!(resumed instanceof Object) || !("locator" in resumed)) return resumed as AdapterOutcome;
-        const persisted = await this.responseForTask(page, pendingRef, job.promptSnapshot);
-        if (!persisted) return {
-          status: "needs-human", platformTaskId: job.platformTaskId ?? undefined,
-          checkpoint: { reason: "unknown", message: "本次自动图片审核提交尚无可核验的正式记录；已保留原检查点，不会再次点击生成。请确认原网页任务状态后处理" },
-        };
-        return this.inspectRunningJob({ ...job, platformTaskId: encodeChatTaskRef({ ...pendingRef, userIndex: persisted.userIndex }) });
-      }
-      const submittedUser = await this.userForTask(page, pendingRef, job.promptSnapshot);
-      if (submittedUser) {
-        return this.inspectRunningJob({ ...job, platformTaskId: encodeChatTaskRef(pendingRef) });
-      }
-    }
+    return withSelectedConversationComposer(job, page, (_presentation, checkSelected) => this.submitGenerationInSelectedComposer(job, page, reuseFromPlatformTaskId, checkSelected), checkAccess);
+  }
 
+  private async submitGenerationInSelectedComposer(job: Job, page: Page, reuseFromPlatformTaskId?: string, checkAccess = createWebSessionAccessGuard(job, page)): Promise<AdapterOutcome> {
+    await checkAccess();
     const prompt = await this.findVisibleWithRecovery(page, this.selectors.generation.prompt, "定位用于填写视频生成提示词的编辑框", "observe", ["textbox"]);
+    await checkAccess();
     if (!prompt) {
       return { status: "needs-human", checkpoint: { reason: "page-changed", message: "找不到心影提示词输入框，请在兼容模式中确认页面" } };
     }
+    await assertBoundWebComposer(job, prompt);
 
     const selectedPortraits = platformPortraitsParameter(job);
     const portraitsById = new Map(selectedPortraits.map((portrait) => [portrait.id, portrait]));
@@ -2987,6 +3049,7 @@ export class PlaywrightXinyingAdapter {
       if (existingMaterialCount > 0) await this.clearUploadedMaterials(page);
     }
 
+    this.reportGenerationProgress?.(job.id, "preparing", "正在核对生成模型、参数和自动图片审核开关");
     const modelCheckpoint = await this.configureModel(page, stringParameter(job, "modelName"));
     if (modelCheckpoint) return { status: "needs-human", checkpoint: modelCheckpoint };
     const parameterCheckpoint = await this.configureParameters(page, job);
@@ -3007,15 +3070,11 @@ export class PlaywrightXinyingAdapter {
 
     if (!reusedDraft && firstLastMode) {
       for (let index = 0; index < orderedReferences.length; index += 1) {
-        let inputs = await firstCollection(page, this.selectors.generation.imageInput);
-        if (!inputs || (await inputs.count()) <= index) {
-          await this.referenceUploadInput(page, "image/png");
-          inputs = await firstCollection(page, this.selectors.generation.imageInput);
-        }
-        const input = inputs && (await inputs.count()) > index ? inputs.nth(index) : inputs?.first();
+        const input = await this.referenceUploadInput(page, orderedReferences[index].mimeType, index === 0 ? "首帧" : "尾帧");
         if (!input || (await input.count()) === 0) {
           return { status: "needs-human", checkpoint: { reason: "page-changed", message: `找不到心影参考图上传入口；尚未上传 @图${index + 1}` } };
         }
+        this.reportGenerationProgress?.(job.id, "preparing", `正在上传${index === 0 ? "首帧" : "尾帧"}参考图`, index, orderedReferences.length);
         await setLocalInputFiles(page, input, orderedReferences[index].filePath);
         await page.waitForTimeout(1_000);
         const failure = page.getByText(/上传失败|素材解析失败|文件不支持/).filter({ visible: true }).first();
@@ -3094,9 +3153,10 @@ export class PlaywrightXinyingAdapter {
         }
         const supportsMultiple = (await input.getAttribute("multiple")) !== null;
         const uploadRun = supportsMultiple ? compatibleRun : compatibleRun.slice(0, 1);
+        this.reportGenerationProgress?.(job.id, "preparing", `正在上传${expectedKind === "image" ? "图片" : expectedKind === "video" ? "视频" : "音频"}参考素材：${uploadRun.length} 项`, materialCount, materialOrder.length);
         await setLocalInputFiles(page, input, uploadRun.map((entry) => entry.reference.filePath));
         materialCount += uploadRun.length;
-        if (!(await this.waitForMaterialCount(page, materialCount))) {
+        if (!(await this.waitForMaterialCount(page, materialCount, job))) {
           await this.clearUploadedMaterials(page).catch(() => undefined);
           return { status: "needs-human", checkpoint: { reason: "approval", message: `参考素材“${uploadRun.map((entry) => entry.reference.name).join("、")}”上传未完成或被心影拒绝` } };
         }
@@ -3139,6 +3199,7 @@ export class PlaywrightXinyingAdapter {
       return { status: "needs-human", checkpoint: { reason: "page-changed", message: "心影素材槽位数量与本地参考顺序不一致，已暂停提交" } };
     }
 
+    this.reportGenerationProgress?.(job.id, "preparing", "素材已确认，正在填写提示词并校验实际素材编号");
     await prompt.fill(promptForPlatform);
     const userMessages = await firstCollection(page, this.selectors.generation.userMessages);
     const beforeUserCount = userMessages ? await userMessages.count() : 0;
@@ -3148,6 +3209,7 @@ export class PlaywrightXinyingAdapter {
       sessionId: currentUrl?.searchParams.get("sessionId") ?? "uninitialized",
       userIndex: beforeUserCount,
     };
+    await checkAccess();
     const submit = await this.findVisibleWithRecovery(page, this.selectors.generation.submitButtons, "提交当前提示词、素材和参数并开始本次心影生成", "click", ["button"]);
     if (!submit) {
       return { status: "needs-human", checkpoint: { reason: "page-changed", message: "心影发送按钮不可用，请检查提示词、素材或当前额度" } };
@@ -3161,106 +3223,64 @@ export class PlaywrightXinyingAdapter {
       }
     }
 
+    // Recheck after model/material work and immediately before the paid click.
+    // Do not let reuse editing or a late redirect silently change the target.
+    assertWebGenerationScope(job, page.url());
+    await assertBoundWebComposer(job, submit);
+    await checkAccess();
     const pendingTaskId = encodePendingTaskRef(taskRef);
-    this.persistPendingTaskRef?.(job.id, pendingTaskId);
     const awaitOfficialImageReview = generationOptions({ ...job.parameters, modelName: stringParameter(job, "modelName") }).autoPortraitAudit
       && (job.references.some((item) => mediaKindFromMime(item.mimeType) === "image") || job.parameters.reuseUnknownMaterials === true);
-    const creationResponsePromise = page.waitForResponse(
-      (response) => (new URL(response.url()).pathname === "/api/generation_invoke" || response.url().includes("contentChat/createGenerationTask")) && response.request().method() === "POST",
-      { timeout: awaitOfficialImageReview ? 90_000 : 5_000 },
-    ).catch(() => null);
-    const nextUserMessagePromise = waitForCollectionGrowth(
-      page,
-      this.selectors.generation.userMessages,
-      beforeUserCount,
-      15_000,
-    );
-    await clickDom(submit);
-    const firstSignal = await Promise.race([
-      creationResponsePromise.then((response) => ({ kind: "response" as const, response })),
-      nextUserMessagePromise.then((found) => ({ kind: "message" as const, found })),
-    ]);
-    let creationResponse = firstSignal.kind === "response" ? firstSignal.response : null;
-    let creationPayload: unknown = null;
-    let submitted = firstSignal.kind === "message" && firstSignal.found;
-    // The new UI may show a temporary user bubble before generation_invoke
-    // finishes automatic image review. That bubble is not acceptance.
-    if (awaitOfficialImageReview && !creationResponse) {
-      creationResponse = await creationResponsePromise;
-      if (!creationResponse) return {
-        status: "needs-human", platformTaskId: pendingTaskId,
-        checkpoint: { reason: "unknown", message: "心影自动图片审核/提交回执尚未确认，已保留本次提交检查点；请先确认原任务状态，不能重复提交" },
-      };
-    }
-    if (creationResponse) {
-      creationPayload = await creationResponse.json().catch(() => null) as unknown;
-      const mutation = platformMutationResult(creationPayload, creationResponse.ok());
-      if (!mutation.ok) {
-        return {
-          status: "needs-human",
-          platformTaskId: pendingTaskId,
-          checkpoint: { reason: "approval", message: mutation.message || "心影拒绝了本次生成提交" },
-        };
-      }
-      submitted = true;
-    } else if (!submitted) {
-      submitted = await nextUserMessagePromise;
-    }
-    if (awaitOfficialImageReview && !extractBaseTaskId(creationPayload)) return {
-      status: "needs-human", platformTaskId: pendingTaskId,
-      checkpoint: { reason: "unknown", message: "心影返回的提交回执缺少正式任务编号，尚不能确认生成成功；已保留原检查点，不能重复提交" },
-    };
-    if (!submitted) {
-      const checkpoint = await this.checkpoint(page);
-      if (checkpoint) return { status: "needs-human", platformTaskId: pendingTaskId, checkpoint };
-      return {
-        status: "needs-human",
-        platformTaskId: pendingTaskId,
-        checkpoint: { reason: "unknown", message: "发送后未检测到新的心影对话记录。请在原网页模式确认是否已提交，再恢复任务" },
-      };
-    }
-    if (!creationResponse) {
-      creationResponse = await Promise.race([
-        creationResponsePromise,
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 300)),
-      ]);
+    return guardedWebGenerationRequest<AdapterOutcome>(job, page, async () => {
+      this.persistPendingTaskRef?.(job.id, pendingTaskId);
+      this.reportGenerationProgress?.(job.id, awaitOfficialImageReview ? "authorizing" : "submitting", awaitOfficialImageReview ? "素材已就绪，正在提交并等待官网自动图片审核和正式任务回执" : "正在提交，等待心影返回正式任务回执");
+      await clickDom(submit);
+    }, awaitOfficialImageReview ? 90_000 : 5_000, async (creation) => {
+      const creationResponse = creation?.response;
+      let creationPayload: unknown = null;
       if (creationResponse) {
         creationPayload = await creationResponse.json().catch(() => null) as unknown;
         const mutation = platformMutationResult(creationPayload, creationResponse.ok());
-        if (!mutation.ok) return { status: "needs-human", platformTaskId: pendingTaskId,
-          checkpoint: { reason: "approval", message: mutation.message || "心影拒绝了本次生成提交" } };
+        if (!mutation.ok) {
+          throw new AppError("WEB_GENERATION_REJECTED", mutation.message || "心影拒绝了本次生成提交，未自动重试，请核对官网提示");
+        }
       }
-    }
-    await page.waitForURL((url) => Boolean(url.searchParams.get("sessionId")), { timeout: 1_200 }).catch(() => undefined);
-    let submittedUrl = safeGenerationUrl(page.url());
-    if (!submittedUrl?.searchParams.get("sessionId")) {
-      const activeConversation = page.locator(".session-panel .session.active").filter({ visible: true }).first();
-      await activeConversation.waitFor({ state: "visible", timeout: 2_500 }).catch(() => undefined);
-      if ((await activeConversation.count()) > 0) {
-        await clickDom(activeConversation).catch(() => undefined);
-        await page.waitForURL((url) => Boolean(url.searchParams.get("sessionId")), { timeout: 2_500 }).catch(() => undefined);
-        submittedUrl = safeGenerationUrl(page.url());
+      if (!creationResponse) {
+        const checkpoint = await this.checkpoint(page);
+        if (checkpoint) return { status: "needs-human", platformTaskId: pendingTaskId, checkpoint };
+        throw unconfirmedWebSubmission();
       }
-    }
-    const platformTaskId = encodeChatTaskRef({
-      ...taskRef,
-      sessionId: submittedUrl?.searchParams.get("sessionId") ?? taskRef.sessionId,
+      const platformExecutionId = extractBaseTaskId(creationPayload);
+      if (!platformExecutionId) throw unconfirmedWebSubmission();
+      // Persist the confirmed numeric ID before any further await/navigation.
+      // An interrupted presentation/readback must not reopen the paid form.
+      this.persistPendingTaskRef?.(job.id, pendingTaskId, platformExecutionId);
+      await page.waitForURL((url) => Boolean(url.searchParams.get("sessionId")), {
+        timeout: requestedWebGenerationScope(job).sessionId ? 1_200 : 5_000,
+      }).catch(() => undefined);
+      // Never click an arbitrary active conversation to manufacture a location,
+      // or adopt a redirected session after the official response was accepted.
+      const submittedUrl = confirmedWebSubmissionUrl(job, page.url());
+      if (creation?.scope.sessionId && submittedUrl.searchParams.get("sessionId") !== creation.scope.sessionId) {
+        throw new AppError("GENERATION_TARGET_MISMATCH", "已保存正式任务编号，但页面会话与实际发出的生成请求不一致；不会改绑或再次生成");
+      }
+      const platformTaskId = encodeChatTaskRef({
+        ...taskRef,
+        sessionId: submittedUrl.searchParams.get("sessionId")!,
+      });
+      return {
+        status: "running",
+        platformTaskId,
+        platformExecutionId,
+        progress: 0,
+        progressLabel: "已提交到心影，等待生成",
+        generationUrl: submittedUrl.toString(),
+        message: reusedDraft
+          ? "已通过心影“重新编辑”复用上一条的提示词、素材与参数并再次提交生成"
+          : awaitOfficialImageReview ? "已确认官网自动图片审核开关和生成回执，并按 APP 顺序映射素材编号后提交生成"
+            : "已核验虚拟人像并按 APP 顺序映射心影实际编号后提交生成",
+      };
     });
-    const platformExecutionId = creationResponse
-      ? extractBaseTaskId(creationPayload) ?? undefined
-      : undefined;
-    return {
-      status: "running",
-      platformTaskId,
-      platformExecutionId,
-      progress: 0,
-      progressLabel: "已提交到心影，等待生成",
-      generationUrl: submittedUrl?.toString(),
-      message: reusedDraft
-        ? "已通过心影“重新编辑”复用上一条的提示词、素材与参数并再次提交生成"
-        : awaitOfficialImageReview ? "已确认官网自动图片审核开关和生成回执，并按 APP 顺序映射素材编号后提交生成"
-          : "已核验虚拟人像并按 APP 顺序映射心影实际编号后提交生成",
-    };
   }
 
   private async discardOpenPortraitUploadDialog(page: Page): Promise<void> {
@@ -3325,22 +3345,18 @@ export class PlaywrightXinyingAdapter {
     if (!dialog) return { status: "needs-human", checkpoint: { reason: "page-changed", message: "新建虚拟人像表单未打开" } };
 
     const formRows = dialog.locator(".image_card_wrapper").filter({ visible: true });
-    const beforeRowCount = await formRows.count();
+    if ((await formRows.count()) > 0 || !portraitUploadFileNames([portrait.filePath])) {
+      return { status: "failed", code: "PORTRAIT_UPLOAD_IDENTITY_UNCONFIRMED", message: "新建人像表单含有其他素材或文件名无法唯一核对，未上传或提交" };
+    }
     const input = await firstExistingWithin(dialog, ["input[type='file']"])
       ?? await firstExisting(page, this.selectors.portrait.uploadInput);
     if (!input) return { status: "needs-human", checkpoint: { reason: "page-changed", message: "找不到虚拟人像图片/视频上传控件" } };
     await setLocalInputFiles(page, input, portrait.filePath);
     const uploadTimeoutMs = portrait.mimeType.startsWith("video/") ? 180_000 : 90_000;
-    const failure = dialog.getByText(/上传失败|文件不支持|素材解析失败|图片校验失败|视频校验失败/).filter({ visible: true }).first();
-    const targetRow = formRows.nth(beforeRowCount);
+    const uploadState = await waitForPortraitUpload(dialog, [portrait.filePath], uploadTimeoutMs);
+    if (uploadState.status === "failed") return uploadState;
+    const targetRow = formRows.nth(uploadState.order[0]);
     const nameInput = targetRow.locator("input[placeholder*='人像名称'], input[type='text']:not([role='combobox'])").filter({ visible: true }).first();
-    const uploadState = await waitForReadyOrFailure(nameInput, failure, uploadTimeoutMs);
-    if (uploadState === "failure") {
-      return { status: "failed", code: "PORTRAIT_UPLOAD_REJECTED", message: (await failure.innerText()).trim() };
-    }
-    if (uploadState !== "ready") {
-      return { status: "failed", code: "PORTRAIT_UPLOAD_TIMEOUT", message: `心影未在规定时间内完成“${portrait.displayName}”的素材上传或解析` };
-    }
     if ((await nameInput.count()) === 0) {
       return { status: "needs-human", checkpoint: { reason: "page-changed", message: "心影已接收人像素材，但新素材行缺少名称输入框" } };
     }
@@ -3362,6 +3378,9 @@ export class PlaywrightXinyingAdapter {
     const submit = await this.findVisibleWithRecovery(page, this.selectors.portrait.submitButtons, "提交当前虚拟人像授权表单", "click", ["button"]);
     if (!submit || !(await submit.isEnabled())) {
       return { status: "needs-human", checkpoint: { reason: "approval", message: "心影虚拟人像表单尚未满足提交条件，请在原网页模式检查素材与合规承诺" } };
+    }
+    if (!(await portraitUploadMetadataMatches(dialog, [portrait]))) {
+      return { status: "failed", code: "PORTRAIT_UPLOAD_IDENTITY_UNCONFIRMED", message: "授权前人像素材或名称发生变化，已停止，未提交" };
     }
     const submitResponsePromise = page.waitForResponse((response) => {
       try {
@@ -3448,7 +3467,9 @@ export class PlaywrightXinyingAdapter {
     if (!dialog) return finishAll({ status: "needs-human", checkpoint: { reason: "page-changed", message: "新建虚拟人像表单未打开" } });
 
     const formRows = dialog.locator(".image_card_wrapper").filter({ visible: true });
-    const beforeRowCount = await formRows.count();
+    if ((await formRows.count()) > 0 || !portraitUploadFileNames(entries.map(({ portrait }) => portrait.filePath))) {
+      return finishAll({ status: "failed", code: "PORTRAIT_UPLOAD_IDENTITY_UNCONFIRMED", message: "新建人像表单含有其他素材或本批文件名无法唯一核对，未上传或提交" });
+    }
     const input = await firstExistingWithin(dialog, ["input[type='file']"])
       ?? await firstExisting(page, this.selectors.portrait.uploadInput);
     if (!input) return finishAll({ status: "needs-human", checkpoint: { reason: "page-changed", message: "找不到虚拟人像图片/视频上传控件" } });
@@ -3456,26 +3477,12 @@ export class PlaywrightXinyingAdapter {
     await setLocalInputFiles(page, input, entries.map(({ portrait }) => portrait.filePath));
     const hasVideo = entries.some(({ portrait }) => portrait.mimeType.startsWith("video/"));
     const uploadTimeoutMs = hasVideo ? 240_000 : 120_000;
-    const failure = dialog.getByText(/上传失败|文件不支持|素材解析失败|图片校验失败|视频校验失败/).filter({ visible: true }).first();
-    const addedRows = entries.map((_, index) => formRows.nth(beforeRowCount + index));
-    const finalNameInput = addedRows.at(-1)!
-      .locator("input[placeholder*='人像名称'], input[type='text']:not([role='combobox'])")
-      .filter({ visible: true })
-      .first();
-    const uploadState = await waitForReadyOrFailure(finalNameInput, failure, uploadTimeoutMs);
-    if (uploadState === "failure") {
-      return finishAll({ status: "failed", code: "PORTRAIT_UPLOAD_REJECTED", message: (await failure.innerText()).trim() });
-    }
-    const ready = uploadState === "ready" && (await Promise.all(addedRows.map(async (row) => (
-      await row.locator("input[placeholder*='人像名称'], input[type='text']:not([role='combobox'])").filter({ visible: true }).first().count()
-    ) > 0))).every(Boolean);
-    if (!ready) {
-      return finishAll({ status: "failed", code: "PORTRAIT_UPLOAD_TIMEOUT", message: `心影未在规定时间内完成 ${entries.length} 项虚拟人像素材的上传或解析` });
-    }
+    const uploadState = await waitForPortraitUpload(dialog, entries.map(({ portrait }) => portrait.filePath), uploadTimeoutMs);
+    if (uploadState.status === "failed") return finishAll(uploadState);
 
     for (let index = 0; index < entries.length; index += 1) {
       const { portrait } = entries[index];
-      const row = addedRows[index];
+      const row = formRows.nth(uploadState.order[index]);
       const nameInput = row.locator("input[placeholder*='人像名称'], input[type='text']:not([role='combobox'])").filter({ visible: true }).first();
       if ((await nameInput.count()) === 0) {
         return finishAll({ status: "needs-human", checkpoint: { reason: "page-changed", message: `心影已接收“${portrait.displayName}”，但新素材行缺少名称输入框` } });
@@ -3502,6 +3509,9 @@ export class PlaywrightXinyingAdapter {
     if (!submit || !(await submit.isEnabled())) {
       return finishAll({ status: "needs-human", checkpoint: { reason: "approval", message: "心影虚拟人像批量表单尚未满足提交条件，请检查素材与合规承诺" } });
     }
+    if (!(await portraitUploadMetadataMatches(dialog, entries.map(({ portrait }) => portrait)))) {
+      return finishAll({ status: "failed", code: "PORTRAIT_UPLOAD_IDENTITY_UNCONFIRMED", message: "授权前批量人像素材或名称发生变化，已停止，未提交" });
+    }
     const submitResponsePromise = page.waitForResponse((response) => {
       try {
         return response.request().method() === "POST" && new URL(response.url()).pathname === "/api/v2/portraits/upload";
@@ -3517,10 +3527,10 @@ export class PlaywrightXinyingAdapter {
       if (!mutation.ok) {
         return finishAll({ status: "failed", code: "PORTRAIT_UPLOAD_REJECTED", message: mutation.message || "心影拒绝了批量虚拟人像提交" });
       }
-      const portraitIds = submittedPortraitIds(payload);
+      const portraitIds = namedPortraitUploadReceiptIds(payload, entries.map(({ portrait }) => portrait.displayName));
       for (let index = 0; index < entries.length; index += 1) {
         const { job, portrait } = entries[index];
-        const portraitId = portraitIds[index];
+        const portraitId = portraitIds.get(portrait.displayName);
         outcomes.set(job.id, {
           status: "running",
           platformTaskId: portraitId ? `portrait:${portraitId}` : `portrait-staged:${job.id}`,
@@ -3613,9 +3623,13 @@ export class PlaywrightXinyingAdapter {
       ? job.platformTaskId.slice("portrait:".length)
       : "";
     const exactNameMatches = snapshot.records.filter((record) => record.displayName === portrait.displayName);
-    const matched = (submittedId ? snapshot.records.find((record) => record.portraitId === submittedId) : null)
-      ?? matchPlatformPortraitApiRecord(snapshot.records, fingerprint)
-      ?? (exactNameMatches.length === 1 ? exactNameMatches[0] : null);
+    const submittedMatches = submittedId ? snapshot.records.filter(record => record.portraitId === submittedId) : [];
+    const matched = submittedId
+      ? (submittedMatches.length === 1 ? submittedMatches[0] : null)
+      : job.platformTaskId?.startsWith("portrait-staged:")
+        ? matchStagedPortraitApiRecord(snapshot.records, portrait.displayName, fingerprint)
+        : matchPlatformPortraitApiRecord(snapshot.records, fingerprint)
+          ?? (exactNameMatches.length === 1 ? exactNameMatches[0] : null);
     if (matched) {
       const workspaceId = stringParameter(job, "platformWorkspaceId");
       const identity = platformPortraitIdentity(matched.displayName, matched.previewUrl, workspaceId);
@@ -3624,6 +3638,7 @@ export class PlaywrightXinyingAdapter {
         platformTaskId: job.platformTaskId ?? undefined,
         platformPortrait: {
           ...identity,
+          officialPortraitId: matched.portraitId,
           displayName: matched.displayName,
           previewUrl: matched.previewUrl,
           workspaceId,
@@ -3635,7 +3650,7 @@ export class PlaywrightXinyingAdapter {
           available: true,
           lastSeenAt: new Date().toISOString(),
         },
-        message: `虚拟人像“${portrait.displayName}”已通过素材指纹确认出现在心影角色库`,
+        message: `虚拟人像“${portrait.displayName}”已通过提交编号或名称及源文件信息确认出现在心影角色库`,
       };
     }
     const submittedAt = Date.parse(job.submittedAt ?? job.createdAt);
@@ -3675,6 +3690,38 @@ export class PlaywrightXinyingAdapter {
     for (const entry of entries) {
       const remaining = Math.max(1_000, deadline - Date.now());
       outcomes.set(entry.job.id, await this.inspectPortraitReview(entry.job, entry.portrait, { timeoutMs: remaining }));
+    }
+    return outcomes;
+  }
+
+  /** Silent, bounded result refresh. This path must never navigate, click task
+   * manager, restore a composer, upload, or fall through to paid submission. */
+  async inspectGenerationReceipts(jobs: Job[], submissionOnly = false): Promise<Map<string, AdapterOutcome>> {
+    const groups = new Map<string, { scope: { projectId: string; sessionId: string }; jobs: Job[] }>();
+    for (const job of jobs) {
+      const scope = acceptedWebGenerationScope(job);
+      if (!scope || !/^[1-9]\d*$/.test(job.platformExecutionId ?? "")) continue;
+      const key = JSON.stringify(scope);
+      const group = groups.get(key) ?? { scope, jobs: [] };
+      group.jobs.push(job); groups.set(key, group);
+    }
+    const outcomes = new Map<string, AdapterOutcome>();
+    if (!groups.size) return outcomes;
+    const page = await this.page();
+    this.requireAuthenticatedPage(page);
+    for (const { scope, jobs: group } of groups.values()) {
+      assertWebResultScopeUnchanged(group, scope);
+      let cursor: string | undefined;
+      for (let index = 0; index < 3; index += 1) {
+        const query = new URLSearchParams({ project_id: scope.projectId, avp_session_id: scope.sessionId });
+        if (cursor) query.set("event_id", cursor);
+        const payload = await this.authenticatedGet(page, `/api/generation_history?${query}`);
+        for (const [key, value] of webHistoryResultOutcomes(group, payload, scope, submissionOnly)) outcomes.set(key, value);
+        if (group.every(job => outcomes.has(job.id))) break;
+        const history = parseConversationHistory(payload, scope.projectId, scope.sessionId);
+        if (!history.hasMore || !history.beforeEventId || cursor && Number(history.beforeEventId) >= Number(cursor)) break;
+        cursor = history.beforeEventId;
+      }
     }
     return outcomes;
   }
@@ -4219,17 +4266,21 @@ export class PlaywrightXinyingAdapter {
     return remaining > 0 ? waitForExactText(page, texts, remaining) : null;
   }
 
-  private async waitForVisible(page: Page, selectors: string[], timeout: number): Promise<Locator | null> {
+  private async waitForVisible(page: Page, selectors: string[], timeout: number, checkAccess?: () => Promise<void>): Promise<Locator | null> {
     const recovery = this.selectorRecoveryIntent(selectors);
-    if (!recovery) return waitForFirstVisible(page, selectors, timeout);
+    if (!recovery) return waitForFirstVisible(page, selectors, timeout, checkAccess);
     const startedAt = Date.now();
-    const firstWait = Math.min(timeout, 1_200);
-    const deterministic = await waitForFirstVisible(page, selectors, firstWait);
+    // A selected conversation may still be loading its permissions. Observe
+    // native controls/toasts before spending an advisor call on a denied page.
+    const firstWait = checkAccess ? timeout : Math.min(timeout, 1_200);
+    const deterministic = await waitForFirstVisible(page, selectors, firstWait, checkAccess);
     if (deterministic) return deterministic;
+    await checkAccess?.();
     const recovered = await this.recoverPageControl(page, recovery.intent, recovery.action, recovery.roles);
+    await checkAccess?.();
     if (recovered) return recovered;
     const remaining = timeout - (Date.now() - startedAt);
-    return remaining > 0 ? waitForFirstVisible(page, selectors, remaining) : null;
+    return remaining > 0 ? waitForFirstVisible(page, selectors, remaining, checkAccess) : null;
   }
 
   private async choosePortraitOption(page: Page, row: Locator, index: number, value: string): Promise<boolean> {
@@ -4357,5 +4408,6 @@ export const adapterInternals = {
   submittedPortraitId,
   platformPortraitApiRecords,
   matchPlatformPortraitApiRecord,
+  matchStagedPortraitApiRecord,
   platformPortraitPendingTotal,
 };

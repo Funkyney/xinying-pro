@@ -63,6 +63,99 @@ it("places all six advanced switches together and preserves draft-mode constrain
   expect(field("视频格式").disabled).toBe(true); expect(field("视频格式").value).toBe("mp4");
 });
 
+it("resolves inherited advanced flags from the same project as the primary menus without changing a partial draft", () => {
+  const inherited = { ...project, autoPortraitAudit: true, promptOptimizer: true, smartBalance: true };
+  act(() => root.render(createElement(StudioParameters, { value: { duration: 12 }, project: inherited, onChange: change, onModelChange: chooseModel })));
+  expect(field("时长").value).toBe("12"); expect(field("画面比例").value).toBe(inherited.aspectRatio);
+  act(() => tab("高级选项").click());
+  expect(checkbox("自动图片人像审核").checked).toBe(true); expect(checkbox("提示词优化").checked).toBe(true);
+  expect(checkbox("智能均衡模式").checked).toBe(true); expect(checkbox("联网搜索").checked).toBe(true);
+  expect(checkbox("生成声音").checked).toBe(true); expect(sync).not.toHaveBeenCalled(); expect(change).not.toHaveBeenCalled();
+});
+
+it("keeps inherited draft-mode restrictions visible when the local draft changes only duration", () => {
+  const inherited = { ...project, draftMode: true, resolution: "480p", videoFormat: "mp4" as const, smartBalance: false };
+  act(() => root.render(createElement(StudioParameters, { value: { duration: 12 }, project: inherited, onChange: change, onModelChange: chooseModel })));
+  expect(field("分辨率").value).toBe("480p"); expect(field("分辨率").disabled).toBe(true);
+  expect(field("视频格式").value).toBe("mp4"); expect(field("视频格式").disabled).toBe(true);
+  act(() => tab("高级选项").click());
+  expect(checkbox("样片模式").checked).toBe(true); expect(checkbox("智能均衡模式").disabled).toBe(true);
+  expect(change).not.toHaveBeenCalled();
+});
+
+it("preserves explicit false overrides and emits only the user's changed field", () => {
+  const inherited = { ...project, autoPortraitAudit: true, promptOptimizer: true, smartBalance: true, draftMode: true };
+  const value = { autoPortraitAudit: false, promptOptimizer: false, smartBalance: false, draftMode: false, networkEnabled: false, audioEnabled: false };
+  act(() => root.render(createElement(StudioParameters, { value, project: inherited, onChange: change, onModelChange: chooseModel })));
+  expect(field("分辨率").disabled).toBe(false); expect(field("视频格式").disabled).toBe(false);
+  act(() => tab("高级选项").click());
+  for (const title of ["自动图片人像审核", "提示词优化", "智能均衡模式", "样片模式", "联网搜索", "生成声音"]) expect(checkbox(title).checked).toBe(false);
+  act(() => checkbox("联网搜索").click()); expect(change).toHaveBeenCalledExactlyOnceWith({ networkEnabled: true });
+});
+
+it("treats undefined patch entries as absent and follows a newer base without emitting a save", () => {
+  const value = { duration: 12, modelName: undefined, networkEnabled: undefined, autoPortraitAudit: undefined, draftMode: undefined };
+  const inherited = { ...project, autoPortraitAudit: false, draftMode: true, resolution: "480p", videoFormat: "mp4" as const };
+  const render = (base: Project) => act(() => root.render(createElement(StudioParameters, { value, project: base, onChange: change, onModelChange: chooseModel })));
+  render(inherited);
+  expect(field("时长").value).toBe("12"); expect(field("分辨率").disabled).toBe(true);
+  act(() => tab("高级选项").click());
+  expect(checkbox("自动图片人像审核").checked).toBe(false); expect(checkbox("样片模式").checked).toBe(true);
+  expect(checkbox("联网搜索").checked).toBe(true);
+  render({ ...inherited, draftMode: false, autoPortraitAudit: true, networkEnabled: false });
+  expect(checkbox("自动图片人像审核").checked).toBe(true); expect(checkbox("样片模式").checked).toBe(false);
+  expect(checkbox("联网搜索").checked).toBe(false);
+  act(() => tab("模型").click()); expect(field("分辨率").disabled).toBe(false); expect(field("时长").value).toBe("12");
+  expect(change).not.toHaveBeenCalled(); expect(sync).not.toHaveBeenCalled(); expect(chooseModel).not.toHaveBeenCalled();
+  expect(value).toEqual({ duration: 12, modelName: undefined, networkEnabled: undefined, autoPortraitAudit: undefined, draftMode: undefined });
+});
+
+it("lets users switch off an inherited unsupported network flag instead of disabling a checked control", () => {
+  const inherited = { ...project, modelName: "GPT Image 2 稳定版", mode: "image-generation" as const, resolution: "2K", networkEnabled: true };
+  act(() => root.render(createElement(StudioParameters, { value: {}, project: inherited, onChange: change, onModelChange: chooseModel })));
+  act(() => tab("高级选项").click());
+  expect(checkbox("联网搜索").checked).toBe(true); expect(checkbox("联网搜索").disabled).toBe(false);
+  act(() => checkbox("联网搜索").click()); expect(change).toHaveBeenCalledExactlyOnceWith({ networkEnabled: false });
+});
+
+it("matches synced capability flags to the inherited model, not an absent partial-draft model", async () => {
+  sync.mockResolvedValue({ models: [{ name: project.modelName, autoPortraitAudit: false, promptOptimizer: false, draftMode: false, smartBalance: false, inspiration: false }], inspirations: {} });
+  act(() => root.render(createElement(StudioParameters, { value: { duration: 12 }, project: { ...project, autoPortraitAudit: false }, onChange: change, onModelChange: chooseModel })));
+  act(() => tab("高级选项").click());
+  await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === "同步官网选项")!.click());
+  expect(checkbox("自动图片人像审核").disabled).toBe(true); expect(checkbox("样片模式").disabled).toBe(true);
+  expect(checkbox("智能均衡模式").disabled).toBe(true); expect(sync).toHaveBeenCalledOnce(); expect(change).not.toHaveBeenCalled();
+});
+
+it("switches Seedance 2.5 editions without resetting prompt, material order or advanced parameters", () => {
+  act(() => root.render(createElement(Harness)));
+  const select = field("模型版本");
+  expect([...select.options].map(option => option.text)).toEqual(["国内版", "海外版"]);
+  expect(select.value).toBe("Seedance 2.5 全能参考");
+  act(() => { select.value = "Seedance 2.5 全能参考(海外版)"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(change).toHaveBeenCalledExactlyOnceWith({ modelName: "Seedance 2.5 全能参考(海外版)" });
+  expect(host.querySelectorAll(".model-choice")).toHaveLength(2);
+  expect(host.querySelector(".model-choice")?.getAttribute("aria-pressed")).toBe("true");
+  expect(field("视频格式").value).toBe("mov"); expect(field("时长").value).toBe("5");
+  expect(checkbox("自动图片人像审核").checked).toBe(true); expect(checkbox("联网搜索").checked).toBe(true);
+  act(() => tab("高级选项").click()); act(() => tab("模型").click());
+  expect(field("模型版本").value).toBe("Seedance 2.5 全能参考(海外版)");
+  act(() => host.querySelector<HTMLButtonElement>(".model-choice")!.click());
+  expect(chooseModel).not.toHaveBeenCalled();
+  act(() => { select.value = "Seedance 2.5 全能参考"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(change).toHaveBeenLastCalledWith({ modelName: "Seedance 2.5 全能参考" });
+});
+
+it("restores an overseas draft as Seedance 2.5 and does not show editions for 2.0", () => {
+  const value = projectDraft({ ...project, modelName: "Seedance 2.5 全能参考(海外版)" });
+  act(() => root.render(createElement(StudioParameters, { value, project, onChange: change, onModelChange: chooseModel })));
+  expect(field("模型版本").value).toBe(value.modelName);
+  expect(field("时长").options).toHaveLength(27); expect(field("视频格式").options).toHaveLength(2);
+  expect(host.querySelector(".model-choice")?.getAttribute("aria-pressed")).toBe("true");
+  act(() => root.render(createElement(StudioParameters, { value: { ...value, modelName: "Seedance 2.0 全能参考" }, project, onChange: change, onModelChange: chooseModel })));
+  expect(host.querySelector(".studio-model-edition")).toBeNull();
+});
+
 it("supports arrow, Home and End navigation with one tab stop", () => {
   act(() => root.render(createElement(Harness)));
   act(() => { tab("模型").focus(); tab("模型").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
@@ -79,6 +172,67 @@ it("uses a single disabled MP4 menu and caps duration for Seedance 2.0", () => {
   expect(field("时长").options).toHaveLength(12);
   expect(field("视频格式").disabled).toBe(true); expect(field("视频格式").value).toBe("mp4");
   expect(checkbox("样片模式").disabled).toBe(true);
+});
+
+it("shows image presets as a compact menu and hides inapplicable video fields without changing the draft", () => {
+  const imageProject = { ...project, modelName: "GPT Image 2 稳定版", mode: "image-generation" as const, resolution: "2K" };
+  const value = projectDraft(imageProject);
+  act(() => root.render(createElement(StudioParameters, { value, project: imageProject, onChange: change, onModelChange: chooseModel })));
+  expect(field("图片模型").value).toBe(imageProject.modelName);
+  expect(field("生成模式").value).toBe("image-generation");
+  expect(field("分辨率").value).toBe("2K");
+  expect(host.querySelectorAll(".studio-model-options select")).toHaveLength(3);
+  expect(host.querySelectorAll(".model-choice")).toHaveLength(2);
+  expect(host.querySelectorAll(".model-choice[aria-pressed=true]")).toHaveLength(0);
+  expect(host.textContent).not.toContain("生成声音");
+  expect([...host.querySelectorAll("label")].some(label => ["时长", "视频格式"].includes(label.firstChild?.textContent ?? ""))).toBe(false);
+  expect(host.querySelector(".studio-parameters-heading")?.textContent).toContain("2K");
+  expect(host.textContent).toContain("数量按独立任务计算");
+  expect(value.prompt).toBe(project.prompt); expect(value.duration).toBe(5); expect(value.videoFormat).toBe("mov");
+  expect(change).not.toHaveBeenCalled(); expect(sync).not.toHaveBeenCalled();
+  const select = field("图片模型");
+  act(() => { select.value = "Seedream 5.5"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(chooseModel).toHaveBeenCalledExactlyOnceWith("Seedream 5.5");
+});
+
+it("preserves unsupported image audit/network settings and lets users explicitly turn them off", () => {
+  const imageProject = { ...project, modelName: "GPT Image 2 稳定版", mode: "image-generation" as const, resolution: "2K", autoPortraitAudit: true, promptOptimizer: true, smartBalance: true };
+  const value = projectDraft(imageProject);
+  act(() => root.render(createElement(StudioParameters, { value, project: imageProject, onChange: change, onModelChange: chooseModel })));
+  act(() => tab("高级选项").click());
+  for (const name of ["自动图片人像审核", "联网搜索", "提示词优化", "智能均衡模式"]) {
+    expect(checkbox(name).checked).toBe(true); expect(checkbox(name).disabled).toBe(false);
+  }
+  expect(checkbox("样片模式").disabled).toBe(true);
+  expect(change).not.toHaveBeenCalled(); expect(sync).not.toHaveBeenCalled();
+  act(() => checkbox("自动图片人像审核").click());
+  expect(change).toHaveBeenLastCalledWith({ autoPortraitAudit: false });
+  act(() => checkbox("联网搜索").click());
+  expect(change).toHaveBeenLastCalledWith({ networkEnabled: false });
+});
+
+it("offers verified transparent backgrounds and retains incompatible selections without silently resetting", () => {
+  const value = { ...projectDraft(project), modelName: "GPT Image 2.5 Sunburst", mode: "image-generation" as const, resolution: "2K" };
+  act(() => root.render(createElement(StudioParameters, { value, project, onChange: change, onModelChange: chooseModel })));
+  const select = field("图片背景");
+  expect(select.value).toBe("default"); expect([...select.options].map(option => option.value)).toEqual(["default", "opaque", "transparent"]);
+  act(() => { select.value = "transparent"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(change).toHaveBeenCalledExactlyOnceWith({ imageBackground: "transparent" });
+  act(() => root.render(createElement(StudioParameters, { value: { ...value, modelName: "GPT Image 2 稳定版", imageBackground: "transparent" }, project, onChange: change, onModelChange: chooseModel })));
+  expect(field("图片背景").value).toBe("transparent"); expect(field("图片背景").selectedOptions[0].disabled).toBe(true);
+  expect(host.textContent).toContain("不会自动关闭透明背景"); expect(change).toHaveBeenCalledTimes(1);
+  act(() => { const current = field("图片背景"); current.value = "default"; current.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(change).toHaveBeenLastCalledWith({ imageBackground: "default" });
+});
+
+it("does not substitute an unsupported image resolution, and makes returning to video an explicit choice", () => {
+  const value = { ...projectDraft(project), modelName: "GPT Image 2 稳定版", mode: "image-generation" as const, resolution: "720p" };
+  act(() => root.render(createElement(StudioParameters, { value, project, onChange: change, onModelChange: chooseModel })));
+  const select = field("分辨率");
+  expect(select.value).toBe("720p"); expect(select.selectedOptions[0].disabled).toBe(true);
+  expect(select.selectedOptions[0].text).toContain("不支持"); expect(change).not.toHaveBeenCalled();
+  act(() => host.querySelector<HTMLButtonElement>(".model-choice")!.click());
+  expect(chooseModel).toHaveBeenCalledExactlyOnceWith("Seedance 2.5 全能参考");
 });
 
 it("does not mount shared media until expanded and remembers the user's disclosure preference", () => {

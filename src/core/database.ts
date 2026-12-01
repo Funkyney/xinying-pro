@@ -1,6 +1,9 @@
 import Database from "better-sqlite3";
 import type { Database as DatabaseType } from "better-sqlite3";
+import { DatabaseMigrationGuard, type DatabaseMigrationCheckpoint } from "./database-migration";
+import { assertNoManagedRecoveryHold } from "./recovery-hold";
 import { generationOptions } from "../shared/generation-options";
+import { proLocalExecutionPolicy } from "../shared/web-compatibility-session";
 import type { GenerationOptions } from "../shared/contracts";
 import type {
   Job,
@@ -33,6 +36,7 @@ interface ProjectRow {
   network_enabled: number;
   generation_options_json: string;
   history_source_json: string;
+  studio_handoff_json: string;
   portrait_ids_json: string;
   material_order_json: string;
   status: Project["status"];
@@ -86,6 +90,7 @@ interface PortraitRow {
 
 interface PlatformPortraitRow {
   id: string;
+  official_portrait_id: string;
   display_name: string;
   preview_url: string;
   platform_asset_id: string;
@@ -170,21 +175,64 @@ function parseJson<T>(value: string, fallback: T): T {
 
 export class XinyingDatabase {
   readonly db: DatabaseType;
+  private readonly migrations: DatabaseMigrationGuard;
+  private readonly commitNotifications: Array<Array<() => void>> = [];
 
   constructor(databasePath: string) {
+    assertNoManagedRecoveryHold(databasePath);
     this.db = new Database(databasePath);
-    this.db.pragma("busy_timeout = 5000");
-    this.db.pragma("journal_mode = WAL");
-    this.db.pragma("foreign_keys = ON");
-    this.migrate();
+    this.migrations = new DatabaseMigrationGuard(this.db);
+    try {
+      this.db.pragma("busy_timeout = 5000");
+      this.db.pragma("journal_mode = WAL");
+      this.db.pragma("foreign_keys = ON");
+      this.migrateSchema("core", () => this.migrate());
+    } catch (error) { this.db.close(); throw error; }
   }
+
+  get migrationCheckpoint(): DatabaseMigrationCheckpoint | null { return this.migrations.checkpoint; }
+
+  /** SQL only; failed migrations roll back before application workers start. */
+  migrateSchema<T>(scope: string, operation: () => T): T { return this.migrations.run(scope, operation); }
 
   close(): void {
     this.db.close();
   }
 
   transaction<T>(fn: () => T): T {
-    return this.db.transaction(fn)();
+    const notifications: Array<() => void> = [];
+    this.commitNotifications.push(notifications);
+    let result: T;
+    try {
+      result = this.db.transaction(fn)();
+    } catch (error) {
+      this.commitNotifications.pop();
+      throw error;
+    }
+    this.commitNotifications.pop();
+    const parent = this.commitNotifications.at(-1);
+    if (parent) parent.push(...notifications);
+    else if (!this.db.inTransaction) for (const notify of notifications) this.deliverCommitNotification(notify);
+    return result;
+  }
+
+  /** Hints only: nested savepoint effects wait for the outer commit and are
+   * discarded on rollback. Unmanaged raw SQLite transactions deliberately use
+   * periodic reconciliation instead of exposing uncommitted state. */
+  afterCommit(notify: () => void): void {
+    if (!this.db.open) return;
+    const pending = this.commitNotifications.at(-1);
+    if (pending) pending.push(notify);
+    else if (!this.db.inTransaction) this.deliverCommitNotification(notify);
+  }
+
+  private deliverCommitNotification(notify: () => void): void {
+    if (!this.db.open) return;
+    try { notify(); } catch {
+      // A notification failure must never turn a successful commit into a
+      // reported transaction failure that could induce a paid-operation retry.
+      process.stderr.write("[database] post-commit notification failed\n");
+    }
   }
 
   private migrate(): void {
@@ -211,6 +259,24 @@ export class XinyingDatabase {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS studio_handoffs (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        sequence INTEGER NOT NULL,
+        id TEXT NOT NULL UNIQUE,
+        data_json TEXT NOT NULL,
+        PRIMARY KEY(project_id, sequence)
+      );
+
+      CREATE TABLE IF NOT EXISTS result_reuse_imports (
+        id TEXT PRIMARY KEY,
+        request_id TEXT NOT NULL,
+        result_id TEXT NOT NULL,
+        source_job_id TEXT NOT NULL,
+        data_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_result_reuse_import_scope ON result_reuse_imports(request_id);
 
       CREATE TABLE IF NOT EXISTS shared_media_assets (
         id TEXT PRIMARY KEY,
@@ -271,6 +337,7 @@ export class XinyingDatabase {
 
       CREATE TABLE IF NOT EXISTS platform_portraits (
         id TEXT PRIMARY KEY,
+        official_portrait_id TEXT NOT NULL DEFAULT '',
         display_name TEXT NOT NULL,
         preview_url TEXT NOT NULL,
         platform_asset_id TEXT NOT NULL,
@@ -388,6 +455,9 @@ export class XinyingDatabase {
     if (!projectColumns.has("history_source_json")) {
       this.db.exec("ALTER TABLE projects ADD COLUMN history_source_json TEXT NOT NULL DEFAULT 'null'");
     }
+    if (!projectColumns.has("studio_handoff_json")) {
+      this.db.exec("ALTER TABLE projects ADD COLUMN studio_handoff_json TEXT NOT NULL DEFAULT 'null'");
+    }
 
     const referenceColumns = new Set(
       (this.db.prepare("PRAGMA table_info(reference_assets)").all() as Array<{ name: string }>).map((column) => column.name),
@@ -400,6 +470,9 @@ export class XinyingDatabase {
     const platformPortraitColumns = new Set(
       (this.db.prepare("PRAGMA table_info(platform_portraits)").all() as Array<{ name: string }>).map((column) => column.name),
     );
+    if (!platformPortraitColumns.has("official_portrait_id")) {
+      this.db.exec("ALTER TABLE platform_portraits ADD COLUMN official_portrait_id TEXT NOT NULL DEFAULT ''");
+    }
     if (!platformPortraitColumns.has("workspace_id")) {
       this.db.exec("ALTER TABLE platform_portraits ADD COLUMN workspace_id TEXT NOT NULL DEFAULT ''");
     }
@@ -435,7 +508,7 @@ export class XinyingDatabase {
     if (!portraitColumns.has("application_scope")) this.db.exec("ALTER TABLE portrait_assets ADD COLUMN application_scope TEXT NOT NULL DEFAULT 'domestic'");
     if (!portraitColumns.has("source_reference_id")) this.db.exec("ALTER TABLE portrait_assets ADD COLUMN source_reference_id TEXT");
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_portrait_source_reference ON portrait_assets(source_reference_id)");
-    this.db.exec("UPDATE portrait_assets SET display_name = name WHERE display_name = ''");
+    this.db.exec("UPDATE portrait_assets SET display_name = name WHERE display_name = '' AND name <> ''");
     this.db.exec("UPDATE portrait_assets SET gender = '其他' WHERE gender = ''");
     this.db.exec("UPDATE portrait_assets SET age_group = '其他' WHERE age_group = ''");
     this.db.exec("UPDATE portrait_assets SET ethnicity = '其他' WHERE ethnicity = ''");
@@ -501,6 +574,8 @@ export class XinyingDatabase {
   }
 
   mapProject(row: ProjectRow): Project {
+    const storedOptions = parseJson<GenerationOptions & { generationExecution?: unknown }>(row.generation_options_json, {});
+    if (storedOptions.generationExecution !== undefined && !proLocalExecutionPolicy(storedOptions.generationExecution)) throw new Error("工作台执行策略已损坏，请先恢复已确认草稿；未推断新会话权限");
     return {
       id: row.id,
       name: row.name,
@@ -517,8 +592,10 @@ export class XinyingDatabase {
       audioEnabled: Boolean(row.audio_enabled),
       videoFormat: row.video_format === "mov" ? "mov" : "mp4",
       networkEnabled: Boolean(row.network_enabled),
-      ...generationOptions({ modelName: row.model_name, ...parseJson<GenerationOptions>(row.generation_options_json, {}) }),
+      ...generationOptions({ modelName: row.model_name, ...storedOptions }),
+      ...(storedOptions.generationExecution ? { generationExecution: storedOptions.generationExecution } : {}),
       historySource: parseJson(row.history_source_json, null),
+      ...(row.studio_handoff_json && row.studio_handoff_json !== "null" ? { studioHandoff: parseJson(row.studio_handoff_json, null) } : {}),
       portraitIds: parseJson(row.portrait_ids_json, []),
       materialOrder: parseJson(row.material_order_json, []),
       status: row.status,
@@ -582,6 +659,7 @@ export class XinyingDatabase {
   mapPlatformPortrait(row: PlatformPortraitRow): PlatformPortrait {
     return {
       id: row.id,
+      ...(row.official_portrait_id ? { officialPortraitId: row.official_portrait_id } : {}),
       displayName: row.display_name,
       previewUrl: row.preview_url,
       platformAssetId: row.platform_asset_id,
@@ -704,6 +782,9 @@ export class XinyingDatabase {
         AND json_extract(parameters_json, '$.batchId') = ?
         AND json_extract(parameters_json, '$.takeNumber') = ?
       LIMIT 1`).get(batchId, takeNumber) as JobRow | undefined,
+    generationJobsByBatch: (batchId: string) => this.db.prepare(`SELECT * FROM jobs
+      WHERE kind = 'generation' AND json_extract(parameters_json, '$.batchId') = ?
+      ORDER BY CAST(json_extract(parameters_json, '$.takeNumber') AS INTEGER) ASC, created_at ASC`).all(batchId) as JobRow[],
     generationJobsByDirectorRun: (directorRunKey: string) => this.db.prepare(`SELECT * FROM jobs
       WHERE kind = 'generation'
         AND json_extract(parameters_json, '$.directorRunKey') = ?

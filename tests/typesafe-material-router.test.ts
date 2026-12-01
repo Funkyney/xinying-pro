@@ -152,6 +152,7 @@ describe("TypeSafe material routing", () => {
     const input = manifest([
       { kind: "file", path: fixture("actor.JPG"), role: "character", containsPerson: true, authorizeAsPortrait: true },
       { kind: "file", path: fixture("scene.png") },
+      { kind: "file", path: fixture("person.WEBP"), role: "character", containsPerson: true },
       { kind: "file", path: fixture("voice.wav") },
     ]);
     input.settings = { autoPortraitAudit: true };
@@ -159,7 +160,7 @@ describe("TypeSafe material routing", () => {
     const advisor = { assess: vi.fn(async () => []) };
     const result = await resolveDirectorMaterialRouting(service, input, advisor);
     expect(cache).not.toHaveBeenCalled(); expect(advisor.assess).not.toHaveBeenCalled();
-    expect(result.summary).toMatchObject({ officialImages: 2, nonAudio: 2, unresolved: 0 });
+    expect(result.summary).toMatchObject({ officialImages: 3, nonAudio: 3, unresolved: 0 });
     const prepared = service.prepareDirectorRun(result.manifest);
     expect(prepared.authorizationReferenceIds).toEqual([]);
     expect(prepared.materials.every(m => m.authorizationState === "not-needed")).toBe(true);

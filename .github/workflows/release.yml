@@ -5,6 +5,14 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: Release Windows only, or both platforms after macOS acceptance
+        type: choice
+        options:
+          - windows
+          - all
+        default: windows
 
 permissions:
   contents: write
@@ -37,8 +45,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run build:python -- --target win32-x64
+      - run: npm run verify:python-bundle -- --target win32-x64
+      - run: npm run build:media
+      - run: npm run verify:media-bundle
       - run: npm test
       - run: npm run build
+      - run: node scripts/verify-ai-startup-isolation.mjs
+      - run: node scripts/verify-ai-official-results.mjs
 
   windows:
     needs: [prepare, verify]
@@ -55,7 +69,13 @@ jobs:
       - shell: pwsh
         run: npm version $env:RELEASE_VERSION --no-git-tag-version
       - run: npm run build
+      - run: npm run build:media
+      - run: npm run verify:media-bundle
+      - run: npm run build:python
+      - run: npm run verify:python-bundle
       - run: npx electron-builder --win nsis --x64 --publish never
+      - run: npm run verify:media-packaged -- release/win-unpacked
+      - run: npm run verify:python-packaged -- release/win-unpacked
       - run: npm run verify:codex-e2e
       - uses: actions/upload-artifact@v4
         with:
@@ -67,6 +87,9 @@ jobs:
             release/latest.yml
 
   macos:
+    # Main pushes publish the accepted Windows candidate only. macOS requires
+    # an explicit dispatch; never treat a Windows release as Mac acceptance.
+    if: github.event_name == 'workflow_dispatch' && inputs.platforms == 'all'
     needs: [prepare, verify]
     runs-on: macos-15-intel
     env:
@@ -81,6 +104,12 @@ jobs:
       - run: npm ci
       - run: npm version "$RELEASE_VERSION" --no-git-tag-version
       - run: npm run build
+      - run: npm run prepare:ai-engine-mac
+      - run: npm run build:media
+      - run: npm run verify:media-bundle
+      - run: npm run build:python-darwin-sources
+      - run: npm run build:python-darwin-bundle
+      - run: npm run verify:python-darwin-bundle
       - name: Build unsigned macOS package
         if: env.HAS_MAC_CERTIFICATE != 'true'
         env:
@@ -101,6 +130,7 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npx electron-builder --mac dmg zip --universal --publish never
+      - run: npm run verify:media-packaged -- "release/mac-universal/心影Pro.app"
       - run: npm run verify:codex-e2e
       - uses: actions/upload-artifact@v4
         with:
@@ -114,19 +144,42 @@ jobs:
 
   release:
     needs: [prepare, windows, macos]
+    if: >-
+      ${{ !cancelled() && needs.prepare.result == 'success' &&
+          needs.windows.result == 'success' &&
+          (needs.macos.result == 'success' || needs.macos.result == 'skipped') }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
+      - uses: actions/checkout@v6
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
+      - name: Preserve the existing Mac update channel unchanged
+        if: needs.macos.result == 'skipped'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREVIOUS_TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq '.tagName')
+          gh release download "$PREVIOUS_TAG" --repo "$GITHUB_REPOSITORY" --dir artifacts \
+            --pattern 'latest-mac.yml' \
+            --pattern '*-mac-*.dmg' --pattern '*-mac-*.dmg.blockmap' \
+            --pattern '*-mac-*.zip' --pattern '*-mac-*.zip.blockmap'
+          test -s artifacts/latest-mac.yml
+          compgen -G 'artifacts/*-mac-*.dmg' >/dev/null
+          compgen -G 'artifacts/*-mac-*.zip' >/dev/null
+          echo "Carried forward existing Mac assets from $PREVIOUS_TAG; no new Mac build or update."
       - shell: bash
         run: |
+          set -euo pipefail
           gh release create "v${RELEASE_VERSION}" artifacts/* \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${GITHUB_SHA}" \
             --title "心影Pro ${RELEASE_VERSION}" \
+            --draft \
+            --notes-file docs/releases/windows-ai-client.md \
             --generate-notes
+          gh release edit "v${RELEASE_VERSION}" --repo "$GITHUB_REPOSITORY" --draft=false --latest

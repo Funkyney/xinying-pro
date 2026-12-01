@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { app, autoUpdater as nativeAutoUpdater, type BrowserWindow, ipcMain, shell } from "electron";
+import { app, type BrowserWindow, ipcMain, shell } from "electron";
 import { autoUpdater } from "electron-updater";
 import type { AppUpdateState } from "../shared/contracts";
 import { IPC } from "../shared/ipc";
@@ -14,6 +14,11 @@ let state: AppUpdateState = {
 };
 
 const RELEASES_URL = "https://github.com/Funkyney/xinying-pro/releases/latest";
+
+/** Local AI previews must never replace themselves with the public stable app. */
+export function isLocalAiPreviewVersion(version: string): boolean {
+  return /^\d+\.\d+\.\d+-local\.ai-client\.\d+$/.test(version);
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -32,14 +37,17 @@ export function buildWindowsUpdateRelaunchScript(executablePath: string, targetV
     `$executable = ${executable}`,
     `$targetVersion = ${version}`,
     "Wait-Process -Id $previousPid -Timeout 60",
+    "if (Get-Process -Id $previousPid -ErrorAction SilentlyContinue) { exit 1 }",
     "$deadline = (Get-Date).AddMinutes(3)",
+    "$updated = $false",
     "while ((Get-Date) -lt $deadline) {",
     "  if (Test-Path -LiteralPath $executable) {",
     "    $installedVersion = (Get-Item -LiteralPath $executable).VersionInfo.ProductVersion",
-    "    if ($installedVersion -eq $targetVersion -or $installedVersion.StartsWith(\"$targetVersion.\")) { break }",
+    "    if ($installedVersion -eq $targetVersion -or $installedVersion.StartsWith(\"$targetVersion.\")) { $updated = $true; break }",
     "  }",
     "  Start-Sleep -Milliseconds 750",
     "}",
+    "if (-not $updated) { exit 1 }",
     "Start-Sleep -Seconds 2",
     "if (Test-Path -LiteralPath $executable) {",
     "  Start-Process -FilePath $executable -ArgumentList '--updated'",
@@ -115,9 +123,20 @@ function startWindowsRelaunchGuardian(targetVersion: string): void {
   guardian.unref();
 }
 
-export function registerAppUpdater(getWindow: () => BrowserWindow | null): void {
+export function registerAppUpdater(getWindow: () => BrowserWindow | null, handoff?: (install: () => void) => Promise<boolean>): void {
   if (registered) return;
   registered = true;
+  if (isLocalAiPreviewVersion(app.getVersion())) {
+    state = { status: "unsupported", currentVersion: app.getVersion(), installMode: "manual",
+      message: "本地 AI 预览版不检查、下载或安装正式渠道更新；体验版请手动安装经确认的本地新包。" };
+    // Also block explicit renderer actions. Suppressing only the startup timer
+    // or autoDownload still leaves a route back to the public stable channel.
+    for (const channel of [IPC.updateState, IPC.updateCheck, IPC.updateDownload, IPC.updateInstall]) {
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, () => ({ ...state }));
+    }
+    return;
+  }
   configureUpdaterLog();
   const automaticMacUpdates = supportsAutomaticMacUpdates();
   const manualMacUpdate = app.isPackaged && process.platform === "darwin" && !automaticMacUpdates;
@@ -140,10 +159,9 @@ export function registerAppUpdater(getWindow: () => BrowserWindow | null): void 
     return state;
   };
 
-  let forcedExitTimer: NodeJS.Timeout | null = null;
   let installAfterDownload = false;
   let installTriggered = false;
-  const installDownloadedUpdate = (): AppUpdateState => {
+  const installDownloadedUpdate = async (): Promise<AppUpdateState> => {
     if (state.status !== "downloaded" || installTriggered) return state;
     if (manualMacUpdate) {
       void shell.openExternal(RELEASES_URL);
@@ -152,27 +170,31 @@ export function registerAppUpdater(getWindow: () => BrowserWindow | null): void 
     installTriggered = true;
     installAfterDownload = false;
     const targetVersion = state.availableVersion ?? app.getVersion();
-    const next = publish({ status: "installing", message: "正在关闭旧版、安装更新并重新打开…" });
-    // electron-updater normally relaunches after a silent NSIS install. Keep a
-    // detached Windows guardian as a second path because the embedded Heart
-    // page or the single-instance hand-off can make that relaunch disappear.
-    startWindowsRelaunchGuardian(targetVersion);
-    setTimeout(() => autoUpdater.quitAndInstall(true, true), 150);
-    return next;
+    publish({ status: "installing", message: "正在保存草稿并等待后台安全结束，随后安装更新…" });
+    try {
+      if (!handoff) throw Error("尚未连接安全退出检查，未启动安装器");
+      const installed = await handoff(() => {
+        // Both the guardian and installer are external effects: do not launch
+        // either until drafts, owned resources and admitted IPCs are drained.
+        startWindowsRelaunchGuardian(targetVersion);
+        autoUpdater.quitAndInstall(true, true);
+      });
+      if (!installed) {
+        installTriggered = false;
+        publish({ status: "downloaded", message: "尚未完成安全退出，未启动更新；请处理保存提示后再次点击重启安装。" });
+      }
+    } catch (error) {
+      installTriggered = false;
+      publish({ status: "downloaded", message: `未启动更新：${errorMessage(error)}；下载文件已保留。若后台已停止，请关闭并重新打开 APP 后重试。` });
+    }
+    return state;
   };
-  nativeAutoUpdater.on("before-quit-for-update", () => {
-    const window = getWindow();
-    if (window && !window.isDestroyed()) window.hide();
-    if (forcedExitTimer) clearTimeout(forcedExitTimer);
-    // A loaded Heart page can keep an embedded webContents alive during a
-    // normal app.quit(). The installer is already detached at this point, so
-    // force the old process down if it has not exited by itself.
-    forcedExitTimer = setTimeout(() => app.exit(0), 5_000);
-    forcedExitTimer.unref();
-  });
 
   autoUpdater.autoDownload = false;
-  autoUpdater.autoInstallOnAppQuit = !manualMacUpdate;
+  // Keep all installation initiation behind the host's explicit safe handoff.
+  // On Mac this flag also starts native Squirrel fetching during download;
+  // instead let quitAndInstall start it after draft/resource checks complete.
+  autoUpdater.autoInstallOnAppQuit = false;
   autoUpdater.allowPrerelease = false;
   autoUpdater.on("checking-for-update", () => publish({ status: "checking", message: "正在检查 GitHub Releases…" }));
   autoUpdater.on("update-available", (info) => {
@@ -195,18 +217,15 @@ export function registerAppUpdater(getWindow: () => BrowserWindow | null): void 
       progress: 100,
       message: installAfterDownload ? "新版已下载，正在自动重启安装…" : "新版已下载，点击即可重启安装",
     });
-    if (installAfterDownload) setTimeout(() => installDownloadedUpdate(), 200);
+    if (installAfterDownload) setTimeout(() => { void installDownloadedUpdate(); }, 200);
   });
   autoUpdater.on("error", (error) => {
+    const duringInstall = installTriggered;
     installAfterDownload = false;
     installTriggered = false;
-    if (forcedExitTimer) {
-      clearTimeout(forcedExitTimer);
-      forcedExitTimer = null;
-    }
     const window = getWindow();
     if (window && !window.isDestroyed() && !window.isVisible()) window.show();
-    publish({ status: "error", progress: undefined, message: `更新失败：${errorMessage(error)}` });
+    publish({ status: "error", progress: undefined, message: `更新失败：${errorMessage(error)}${duringInstall ? "；后台可能已安全停止，请关闭并重新打开 APP 后重试。" : ""}` });
   });
 
   const handle = (channel: string, listener: () => unknown) => {

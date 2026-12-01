@@ -1,6 +1,9 @@
-export type ProjectMode = "text-to-video" | "image-to-video" | "reference-to-video" | "first-last-frame";
+export type ProjectMode = "text-to-video" | "image-to-video" | "reference-to-video" | "first-last-frame" | "image-generation";
 export type VideoFormat = "mp4" | "mov";
+export type ImageBackground = "default" | "opaque" | "transparent";
 export interface GenerationOptions {
+  /** Image-only. Omitted/default preserves the model's original default. */
+  imageBackground?: ImageBackground;
   autoPortraitAudit?: boolean;
   promptOptimizer?: boolean;
   draftMode?: boolean;
@@ -19,6 +22,12 @@ export interface GenerationCapabilities {
     inspiration: boolean;
   }>;
   inspirations: Record<string, string[]>;
+}
+export interface WebComposerInspection {
+  projectId: string;
+  sessionId: string;
+  presentation: "unchanged" | "revealed";
+  checkedAt: string;
 }
 export type ReferenceRole = "first-frame" | "last-frame" | "character" | "scene" | "product" | "style" | "motion" | "other";
 export type ProjectStatus = "draft" | "ready" | "archived";
@@ -99,6 +108,7 @@ export interface PlatformConversation {
   isCurrent: boolean;
   isPinned?: boolean;
   pinnedAt?: string;
+  source?: "official-mcp";
 }
 
 export interface ConversationHistoryMaterial {
@@ -165,7 +175,22 @@ export interface PlatformProjectBinding {
   generationUrl: string;
 }
 
+/** Durable local workbench/cache transition, never a platform receipt. */
+export interface StudioHandoff {
+  id: string;
+  sequence: number;
+  kind: "plan" | "submission" | "restore";
+  backupId: string;
+  restoredBackupId?: string;
+  count?: number;
+}
+export interface StudioHandoffPage { items: StudioHandoff[]; head: number }
+export interface ProjectUpdateGuard { studioHandoffId: string | null }
+
 export interface Project extends GenerationOptions {
+  /** Internal plan provenance. Ordinary draft patches cannot opt in. */
+  generationExecution?: GenerationExecutionPolicy;
+  studioHandoff?: StudioHandoff | null;
   historySource?: ConversationHistorySource | null;
   id: string;
   name: string;
@@ -231,12 +256,19 @@ export interface DirectorPlatformPortraitMaterialInput {
 
 export type DirectorMaterialInput = DirectorFileMaterialInput | DirectorPlatformPortraitMaterialInput;
 
+/** Explicitly approved execution ownership; never inferred for legacy jobs. */
+export interface GenerationExecutionPolicy {
+  conversationScope: "pro-local";
+  webCompatibility: "new-owned-session";
+}
+
 export interface DirectorManifest {
   version: 1;
   projectId: string;
   prompt: string;
   count: number;
   replaceMaterials: boolean;
+  execution?: GenerationExecutionPolicy;
   settings?: GenerationOptions & {
     name?: string;
     description?: string;
@@ -296,6 +328,10 @@ export interface GenerationBatch {
 }
 
 export interface ResultReuseInput extends GenerationOptions {
+  /** One explicit image reuse action; retrying it must not create another batch. */
+  requestId?: string;
+  /** Image-result editor only: exact selected order; [] explicitly means no references. */
+  referenceIds?: string[];
   prompt: string;
   modelName: string;
   mode: ProjectMode;
@@ -355,6 +391,8 @@ export interface PortraitAsset {
 
 export interface PlatformPortrait {
   id: string;
+  /** Only a real portrait_id read from the platform response; never a filename-derived identity. */
+  officialPortraitId?: string;
   displayName: string;
   previewUrl: string;
   platformAssetId: string;
@@ -589,13 +627,163 @@ export interface TypeSafeConnectionResult extends TypeSafeSettingsStatus {
   availableModelCount: number;
 }
 
+/** Diagnostic constants only. No schema paths, user-defined keys, values or
+ * upstream/compiler error messages may cross the main/renderer boundary. */
+export interface OfficialRequestProjectionIssue {
+  reason: "invalid-schema" | "unsupported-dialect" | "unsupported-keyword" | "unsupported-format"
+    | "unsupported-reference" | "reference-cycle" | "resource-limit" | "opaque-property"
+    | "conflicting-declaration" | "unsatisfiable-root";
+  keyword?: "pattern" | "patternProperties" | "$anchor" | "$dynamicAnchor" | "$dynamicRef"
+    | "$recursiveAnchor" | "$recursiveRef" | "$vocabulary" | "$async";
+  /** Fixed public request fields only; never an arbitrary upstream key/path. */
+  field?: "model_variant" | "prompt" | "aspect" | "duration" | "resolution" | "generateAudio" | "is_draft"
+    | "image" | "video" | "audio" | "firstFrame" | "tailFrame" | "auto_portrait_audit" | "web_search"
+    | "output_format" | "background_color" | "image_generation_numbers" | "prompt_optimizer" | "enhance_video_hd";
+  construct?: "conditional" | "allOf-scope" | "tuple-scope" | "anyOf-cardinality" | "oneOf-cardinality"
+    | "anyOf-branches" | "oneOf-branches";
+}
+
+export interface OfficialMcpContractInspection {
+  checkedAt: string;
+  projectId: string;
+  sessionId: string;
+  /** Top-level field declarations only; NOT model/value support or permission. */
+  declaredFields: Array<"auto_portrait_audit" | "web_search" | "output_format" | "prompt_optimizer" | "enhance_video_hd" | "is_draft">;
+  /** Same bounded unconditional field projection used by planning; never a
+   * support/preflight verdict. Absent only for legacy observations. */
+  requestProjection?: { status: "resolved"; declaredFields: OfficialMcpContractInspection["declaredFields"] }
+    | { status: "unresolved"; issue?: OfficialRequestProjectionIssue };
+  /** Read-only occurrences of fixed public names in reachable schema positions.
+   * Locations are categories, NEVER paths, values, support or mapping verdicts. */
+  declarationSurvey?: { status: "inspected"; fields: Array<{
+    field: OfficialMcpContractInspection["declaredFields"][number] | "tools";
+    locations: Array<"root" | "nested" | "branch" | "negated">;
+  }> } | { status: "unresolved"; issue: OfficialRequestProjectionIssue };
+  /** Optional read-only model observation, NOT a submission approval or preflight. */
+  model?: {
+    localProjectId: string;
+    modelName: string;
+    mode: Project["mode"];
+    modelVariant: string | null;
+    unavailableReason?: string;
+    features: Array<{
+      field: OfficialMcpContractInspection["declaredFields"][number];
+      supported: boolean | null;
+      defaultValue?: boolean | string;
+      options?: string[];
+    }>;
+  };
+}
+
+/** Read-only identity projection. Never contains an opaque context reference,
+ * OAuth data, upstream metadata or an actionable replacement binding. */
+export interface OfficialMcpContextMismatch {
+  checkedAt: string;
+  stage: "check" | "restore" | "adopt";
+  expected: { projectId: string; sessionId: string; mode: string | null };
+  actual: { projectId: string; sessionId: string; mode: string | null } | null;
+  differences: Array<"project" | "session" | "mode" | "missing">;
+}
+
+export interface OfficialMcpStatus {
+  connected: boolean;
+  connecting: boolean;
+  enabled: boolean;
+  secureStorageAvailable: boolean;
+  runtimeAvailable: boolean;
+  busy: boolean;
+  accountLabel: string;
+  projectName: string;
+  remoteProjectId: string;
+  sessionId: string;
+  lastRoute: string;
+  contractInspection?: OfficialMcpContractInspection;
+  contextMismatch?: OfficialMcpContextMismatch;
+}
+
+/** Explicit, ephemeral metadata discovery. Not a platform-wide registry,
+ * supported-route declaration, permission grant or executable API handle. */
+export interface OfficialMcpCapabilityCatalog {
+  checkedAt: string;
+  expiresAt: string;
+  projectId: string;
+  sessionId: string;
+  items: Array<{ selectionId: string; apiCode: string }>;
+}
+export interface OfficialMcpCapabilityContract {
+  checkedAt: string;
+  projectId: string;
+  sessionId: string;
+  apiCode: string;
+  operation: "create" | "query" | "other";
+  requestProjection: { status: "resolved"; fields: string[]; omittedFieldCount: number }
+    | { status: "unresolved"; issue?: OfficialRequestProjectionIssue };
+  mediaDeclarations?: { request: OfficialMcpMediaDeclarationSurvey; response: OfficialMcpMediaDeclarationSurvey };
+}
+
+/** Fixed public schema paths only, not values, defaults or a support verdict.
+ * `types` lists explicit observations, not their effective intersection. */
+export type OfficialMcpMediaDeclarationSurvey = { status: "inspected"; fields: Array<{
+  path: string; locations: Array<"root" | "nested" | "branch" | "negated">;
+  types: Array<"null" | "boolean" | "object" | "array" | "number" | "integer" | "string">;
+  booleanSchemas: boolean[];
+}> } | { status: "not-declared" } | { status: "unresolved"; issue?: OfficialRequestProjectionIssue };
+
+export interface OfficialMcpContextRecoveryResult extends OfficialMcpStatus {
+  contextRestored: boolean;
+}
+
+export interface OfficialMcpContextAdoptionResult extends OfficialMcpStatus {
+  contextAdopted: boolean;
+}
+
+export interface OfficialMcpProject {
+  contextRef: string;
+  projectId: string;
+  projectName: string;
+  groupId: string;
+  groupName: string;
+  teamId: string;
+  teamName: string;
+  spaceType: string;
+}
+
+export interface OfficialMcpProjectPage {
+  items: OfficialMcpProject[];
+  total: number;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+}
+
 export interface XinyingApi {
+  backup: import("./managed-backup").ManagedBackupApi;
+  lifecycle: import("./app-lifecycle").AppLifecycleApi;
+  ai: import("./ai-contracts").AiApi;
+  officialMcp: {
+    status(): Promise<OfficialMcpStatus>;
+    connect(): Promise<OfficialMcpStatus>;
+    disconnect(): Promise<OfficialMcpStatus>;
+    test(projectId?: string): Promise<OfficialMcpStatus>;
+    capabilities(): Promise<OfficialMcpCapabilityCatalog>;
+    inspectCapability(selectionId: string): Promise<OfficialMcpCapabilityContract>;
+    restoreContext(confirm: true): Promise<OfficialMcpContextRecoveryResult>;
+    adoptContext(projectId: string, sessionId: string, confirm: true): Promise<OfficialMcpContextAdoptionResult>;
+    configure(enabled: boolean): Promise<OfficialMcpStatus>;
+    installRuntime(): Promise<OfficialMcpStatus>;
+    createConversation(projectId: string): Promise<OfficialMcpStatus>;
+    projects(query?: string, page?: number): Promise<OfficialMcpProjectPage>;
+    createDirectoryConversation(contextRef: string): Promise<OfficialMcpStatus>;
+    boundConversation(projectId: string, localProjectId?: string): Promise<PlatformConversation | null>;
+  };
   generationCapabilities(): Promise<GenerationCapabilities>;
+  inspectWebComposer(projectId: string, expectedPlatformUrl: string): Promise<WebComposerInspection>;
   dashboard(options?: { includeLibraries?: boolean }): Promise<DashboardSnapshot>;
   projects: {
     list(): Promise<Project[]>;
     create(input: ProjectInput): Promise<Project>;
-    update(id: string, input: Partial<ProjectInput>): Promise<Project>;
+    update(id: string, input: Partial<ProjectInput>, guard?: ProjectUpdateGuard): Promise<Project>;
+    studioHandoffs(id: string, afterSequence: number): Promise<StudioHandoffPage>;
     remove(id: string): Promise<void>;
   };
   platformProjects: {
@@ -603,7 +791,7 @@ export interface XinyingApi {
     sync(): Promise<PlatformCatalogSnapshot>;
     conversations(projectId: string): Promise<PlatformConversation[]>;
     history(projectId: string, sessionId: string, beforeEventId?: string): Promise<ConversationHistoryPage>;
-    open(projectId: string, conversationId?: string): Promise<Project>;
+    open(projectId: string, conversationId?: string, localProjectId?: string): Promise<Project>;
     create(input: PlatformProjectCreateInput): Promise<Project>;
   };
   references: {
@@ -645,6 +833,7 @@ export interface XinyingApi {
     resume(id: string): Promise<Job>;
     cancel(id: string): Promise<Job>;
     refresh(ids?: string[]): Promise<Job[]>;
+    refreshReceipts(ids: string[]): Promise<Job[]>;
     remove(id: string): Promise<JobDeleteResult>;
     removeMany(ids: string[]): Promise<JobDeleteResult>;
     download(id: string): Promise<Job>;
@@ -658,6 +847,10 @@ export interface XinyingApi {
     download(id: string): Promise<PlatformResult>;
     batchDownload(ids: string[]): Promise<PlatformResult[]>;
     reuse(id: string, input: ResultReuseInput): Promise<GenerationBatch>;
+    editReferences(id: string, requestId: string): Promise<ReferenceAsset[]>;
+    importEditReferences(id: string, requestId: string, replace?: boolean): Promise<ReferenceAsset[]>;
+    discardEditReferences(id: string, requestId: string): Promise<void>;
+    reuseState(id: string, requestId: string): Promise<{ batch: GenerationBatch | null; pending: boolean }>;
   };
   session: {
     status(): Promise<SessionState>;

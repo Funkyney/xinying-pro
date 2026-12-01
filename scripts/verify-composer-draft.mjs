@@ -59,7 +59,8 @@ try {
       return route.fulfill({ contentType: "application/json", body: JSON.stringify({ code: 0, data: { base_task_id: "fixture-new-session-task" } }) });
     }
     return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<meta charset="utf-8">${html('<div class="ContentChatUploadItem" data-material-key="image:old"><div class="content-preview"></div>图1/1<div class="content-delete" onclick="const card=this.parentElement;setTimeout(()=>card.remove(),350)"></div></div>')}
-      <input type="file" multiple accept=".png,.jpg"><button id="send">发送</button><script>
+      <button id="send">发送</button><script>
+      document.querySelector('.ContentChatInput').insertAdjacentHTML('beforeend','<input type="file" multiple accept=".png,.jpg">');
       document.querySelector('input[accept]').addEventListener('change',e=>{
         window.recordFixtureUpload();
         for(const file of e.target.files){const card=document.createElement('div');card.className='ContentChatUploadItem';card.dataset.materialKey='image:new';card.innerHTML='<div class="content-preview"></div>图1/1<div class="content-delete" onclick="this.parentElement.remove()"></div>';document.querySelector('.material-list').append(card);}

@@ -4,6 +4,8 @@
 
 普通使用者请直接阅读 [心影Pro 使用手册](docs/USER_GUIDE.md)。
 
+Windows 新版已加入内置 AI 导演：使用自己的模型 API，在 Pro 内分析授权的本地资料、加载完整 Skill、编写提示词并提交心影任务。首次配置与权限说明见 [Windows AI 导演](docs/WINDOWS_AI_DIRECTOR.md)。官方 MCP 优先，不能等效传递参数时保留明确标注的网页兼容；新 Mac 客户端仍待实机验收。
+
 ## 已实现能力
 
 - 在 Electron 内嵌心影官方页面，通过飞书二维码扫码登录，并使用独立持久会话。

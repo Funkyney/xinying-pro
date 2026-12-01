@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "builder": {
+    "url": "https://codeload.github.com/astral-sh/python-build-standalone/tar.gz/48d61fcd7d85d7013b95576f62f779008c316a63",
+    "archiveBytes": 418075,
+    "archiveSha256": "ca344c08ea7717d1b81fc915f4545098e0c60483137dbc47ce3c3588389e53dc"
+  },
+  "catalog": {
+    "url": "https://raw.githubusercontent.com/astral-sh/python-build-standalone/48d61fcd7d85d7013b95576f62f779008c316a63/pythonbuild/downloads.json",
+    "archiveBytes": 18434,
+    "archiveSha256": "3426fe4fcdf148f25fae6ecd8d15b5990f9521959e8428eb929a87baf291117c"
+  },
+  "sourceKeys": ["cpython-3.14", "bzip2", "expat", "libffi", "mpdecimal", "openssl-3.5", "sqlite", "tcl", "tk", "uuid", "xz", "zstd", "pip"],
+  "staticLibrarySources": {
+    "bz2": "bzip2", "expat": "expat", "ffi": "libffi", "mpdec": "mpdecimal",
+    "crypto": "openssl-3.5", "ssl": "openssl-3.5", "sqlite3": "sqlite",
+    "tclstub": "tcl", "tkstub": "tk", "uuid": "uuid", "lzma": "xz", "zstd": "zstd"
+  },
+  "systemLibraries": ["dl", "m", "pthread", "z", "edit", "ncurses", "panel", "tcl9.0", "tcl9tk9.0"],
+  "frameworks": ["CoreFoundation", "SystemConfiguration"],
+  "bundledDynamicNames": ["libtcl9.0.dylib", "libtcl9tk9.0.dylib"],
+  "bundledDynamicSources": {"tcl9.0": "tcl", "tcl9tk9.0": "tk"}
+}

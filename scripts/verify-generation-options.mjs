@@ -53,6 +53,22 @@ try {
   app = await electron.launch({ args: [`--user-data-dir=${path.join(temp, "profile")}`, path.join(root, "scripts/fixtures/generation-options-main.cjs")], timeout: 20_000 });
   const page = await app.firstWindow();
   const cases = [];
+  // Both editions share a name prefix; switching overseas -> domestic must
+  // actually select the domestic model, not pass a substring check.
+  const modelFixture = (locked = false) => `<div class="ContentChatInput"><button class="ContentChatOptionItem _model" id="selectedModel" onclick="models.hidden=false">Seedance 2.5 全能参考</button></div>
+    <div class="ContentChatOptionItemDialog" id="models" hidden>${["Seedance 2.5 全能参考", "Seedance 2.5 全能参考(海外版)"].map(name => `<button onclick="window.modelClicks++;models.hidden=true;${locked ? "" : "const value=this.textContent;setTimeout(()=>selectedModel.textContent=value,30)"}">${name}</button>`).join("")}</div><script>window.modelClicks=0</script>`;
+  await page.setContent(modelFixture());
+  for (const name of ["Seedance 2.5 全能参考(海外版)", "Seedance 2.5 全能参考"]) {
+    assert.equal(await adapter.configureModel(page, name), null);
+    assert.equal(await page.locator("#selectedModel").innerText(), name);
+  }
+  assert.equal(await page.evaluate(() => window.modelClicks), 2);
+  assert.equal(await adapter.configureModel(page, "Seedance 2.5 全能参考"), null);
+  assert.equal(await page.evaluate(() => window.modelClicks), 2);
+  await page.setContent(modelFixture(true));
+  await page.locator("#selectedModel").evaluate(node => node.textContent = "Seedance 2.5 全能参考(海外版)");
+  assert.match((await adapter.configureModel(page, "Seedance 2.5 全能参考")).message, /未确认切换/);
+  cases.push("both editions switch exactly, wait for acknowledgement, and stop on an unconfirmed switch");
   await page.setContent(html());
   assert.equal(await adapter.configureParameters(page, job), null);
   assert.equal(await page.locator("[aria-label='自动图片人像审核']").getAttribute("aria-checked"), "true");

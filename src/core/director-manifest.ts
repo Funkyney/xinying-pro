@@ -20,6 +20,7 @@ const projectModeSchema = z.enum([
   "image-to-video",
   "reference-to-video",
   "first-last-frame",
+  "image-generation",
 ]);
 
 const fileMaterialSchema = z.object({
@@ -42,12 +43,13 @@ const platformPortraitMaterialSchema = z.object({
   portraitId: z.string().trim().min(1),
 }).strict();
 
-const manifestSchema = z.object({
+export const directorManifestSchema = z.object({
   version: z.literal(1),
   projectId: z.string().trim().min(1),
   prompt: z.string().min(1),
   count: z.number().int().min(1).max(20).optional().default(1),
   replaceMaterials: z.boolean().optional().default(true),
+  execution: z.object({ conversationScope: z.literal("pro-local"), webCompatibility: z.literal("new-owned-session") }).strict().optional(),
   settings: z.object({
     name: z.string().trim().min(1).optional(),
     description: z.string().optional(),
@@ -59,6 +61,7 @@ const manifestSchema = z.object({
     audioEnabled: z.boolean().optional(),
     videoFormat: z.enum(["mp4", "mov"]).optional(),
     networkEnabled: z.boolean().optional(),
+    imageBackground: z.enum(["default", "opaque", "transparent"]).optional(),
     autoPortraitAudit: z.boolean().optional(),
     promptOptimizer: z.boolean().optional(),
     draftMode: z.boolean().optional(),
@@ -69,7 +72,7 @@ const manifestSchema = z.object({
 }).strict();
 
 export function parseDirectorManifest(value: unknown, baseDir = process.cwd()): DirectorManifest {
-  const parsed = manifestSchema.safeParse(value);
+  const parsed = directorManifestSchema.safeParse(value);
   if (!parsed.success) {
     throw new AppError("INVALID_DIRECTOR_MANIFEST", "导演任务清单格式无效", parsed.error.issues);
   }

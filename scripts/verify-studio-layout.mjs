@@ -71,6 +71,12 @@ try {
   assert.ok(Math.abs(boardBox.width - promptBox.width) < 2 && Math.abs(boardBox.x - promptBox.x) < 2);
   assert.ok((await rect(".studio-model-picker")).right <= (await rect(".studio-model-options")).x);
   assert.equal(await page.locator(".studio-model-options select").count(), 5);
+  const edition = page.getByLabel("模型版本", { exact: true });
+  assert.equal(await edition.inputValue(), "Seedance 2.5 全能参考");
+  await edition.selectOption({ label: "海外版" });
+  assert.ok((await edition.boundingBox()).height >= 44);
+  assert.equal(await page.locator(".model-choice.active strong").innerText(), "SEEDANCE 2.5");
+  assert.equal(await prompt.inputValue(), initialPrompt);
   const status = page.locator(".studio-draft-actions .studio-submission-status");
   assert.equal(await status.count(), 1);
   assert.equal(await page.locator(".studio-page > .studio-submission-status, .studio-submission-status.warning-box, .studio-submission-status .status-pill").count(), 0);
@@ -94,6 +100,7 @@ try {
   await page.screenshot({ path: path.join(root, "test-results", "studio-layout-advanced.png") });
   await page.getByRole("tab", { name: "模型", exact: true }).click();
   assert.equal(await prompt.inputValue(), initialPrompt);
+  assert.equal(await edition.inputValue(), "Seedance 2.5 全能参考(海外版)");
   const longPrompt = Array.from({ length: 160 }, (_, i) => `镜头 ${i + 1}：参考 @图1，保持人物身份和空间关系，镜头随可见动作缓缓向前。背景沿用参考图中的材质和光线，不引入多余人物，动作结束后停留片刻再切换下一个镜头。`).join("\n");
   await prompt.fill(longPrompt);
   const measurements = [];
@@ -143,6 +150,7 @@ try {
   await page.getByRole("button", { name: "保存草稿", exact: true }).click();
   assert.equal((await page.evaluate(id => window.xinying.projects.list().then(rows => rows.find(row => row.id === id)), local.id)).prompt, initialPrompt);
   await page.reload(); await page.getByRole("button", { name: "生成工作台", exact: true }).click(); await prompt.waitFor();
+  assert.equal(await edition.inputValue(), "Seedance 2.5 全能参考(海外版)");
   assert.equal(await history.locator(".studio-disclosure-toggle").getAttribute("aria-expanded"), "false");
   assert.equal(await library.locator(".studio-disclosure-toggle").getAttribute("aria-expanded"), "false");
   assert.equal(await prompt.inputValue(), initialPrompt);

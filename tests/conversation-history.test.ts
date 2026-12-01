@@ -11,6 +11,12 @@ function payload(overrides = {}) { return { code: 0, data: { project_id: "remote
   grouped_records: [{ event_id: 123, task_status: "SUCCESS", task_create_parmas: params, img2video_result: { create_time: "2026-11-24T03:00:00Z", result: { videos: [{ post_cdn_url: "https://example.com/cover.jpg", cdn_url: "https://example.com/output.mp4" }] } } }], ...overrides } }; }
 
 describe("official generation history", () => {
+  it("keeps overseas generations editable without converting them to domestic", () => {
+    const history = parseConversationHistory(payload({ grouped_records: [{ event_id: 124, task_status: "SUCCESS",
+      task_create_parmas: { ...params, model_name: "Seedance 2.5 全能参考(海外版)", model_variant: "dreamina-seedance-2-5-260628:reference2video" } }] }), "remote", "session");
+    expect(history.entries[0].settings).toMatchObject({ modelName: "Seedance 2.5 全能参考(海外版)", autoPortraitAudit: true });
+    expect(history.entries[0].editUnavailableReason).toBe("");
+  });
   it("maps original parameters, mixed references, portrait position and stable identity", () => {
     const history = parseConversationHistory(payload(), "remote", "session");
     expect(history).toMatchObject({ sessionId: "session", hasMore: true, beforeEventId: "123" });

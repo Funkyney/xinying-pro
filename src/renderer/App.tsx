@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useProjectDraft } from "./hooks/use-project-draft";
+import { reconcileStudioHandoffs, rememberStudioGenerationCount, studioGenerationCount } from "./studio-handoff";
 import {
   Activity,
   Bot,
@@ -71,9 +72,14 @@ import type {
 } from "../shared/contracts";
 import { modelProfile, resolutionLabel, XINYING_MODEL_PROFILES } from "../shared/model-profiles";
 import { generationOptions, nativeImageAuditEnabled } from "../shared/generation-options";
+import { imageBackgroundLabel } from "../shared/image-background";
 import { AdvancedGenerationControls } from "./components/AdvancedGenerationControls";
 import { StudioParameters } from "./components/StudioParameters";
 import { StudioSubmissionStatus } from "./components/StudioSubmissionStatus";
+import { WebComposerCheck } from "./components/WebComposerCheck";
+import { OfficialMcpSettings } from "./OfficialMcpSettings";
+import { AiSettings } from "./AiSettings";
+import { AiDirectorPage } from "./AiDirectorPage";
 import { ProjectConversations } from "./components/ProjectConversations";
 import { ConversationHistory } from "./components/ConversationHistory";
 import { HistoryMaterialEditor } from "./components/HistoryMaterialEditor";
@@ -87,6 +93,8 @@ import {
 import { assignMediaLabels, mediaKindFromMime } from "../shared/media";
 import { platformPlaybackVideoUrl, resultMediaExtension } from "../shared/platform-results";
 import { resultAnnotationGroups } from "../shared/result-annotations";
+import { imageResultReuseIssue } from "../shared/result-reuse";
+import { ImageResultEditor } from "./components/ImageResultEditor";
 
 type ResultAnnotationUpdate = Pick<PlatformResult, "id" | "marked" | "clipMarkersMs">;
 import { ReferenceBoard, type ReferenceAuthorizationState } from "./components/ReferenceBoard";
@@ -99,7 +107,7 @@ import dashboardDirector from "./assets/dashboard-director.webp";
 import dashboardDirectorDark from "./assets/dashboard-director-dark.jpg";
 import xinyingLogo from "./assets/xinying-logo.svg";
 
-type PageKey = "dashboard" | "projects" | "studio" | "portraits" | "jobs" | "results" | "codex" | "settings" | "platform";
+type PageKey = "dashboard" | "projects" | "studio" | "portraits" | "jobs" | "results" | "codex" | "settings" | "platform" | "director";
 
 const navigation: Array<{ key: PageKey; label: string; icon: typeof LayoutDashboard }> = [
   { key: "dashboard", label: "总览", icon: LayoutDashboard },
@@ -109,6 +117,7 @@ const navigation: Array<{ key: PageKey; label: string; icon: typeof LayoutDashbo
   { key: "jobs", label: "任务队列", icon: Activity },
   { key: "results", label: "结果库", icon: Film },
   { key: "codex", label: "Codex扩展", icon: Bot },
+  { key: "director", label: "AI 导演", icon: Sparkles },
   { key: "settings", label: "设置", icon: Settings2 },
   { key: "platform", label: "原网页模式", icon: ExternalLink },
 ];
@@ -127,6 +136,7 @@ const statusLabels: Record<JobStatus, string> = {
 
 const modeLabels: Record<Project["mode"], string> = {
   "text-to-video": "文生视频",
+  "image-generation": "图片生成",
   "image-to-video": "图生视频",
   "reference-to-video": "多模态参考",
   "first-last-frame": "首尾帧",
@@ -150,7 +160,7 @@ function AppLogo() {
 }
 
 const primaryNavigation = navigation.filter((item) => ["dashboard", "studio", "portraits", "results"].includes(item.key));
-const secondaryNavigation = navigation.filter((item) => ["projects", "jobs", "codex", "settings", "platform"].includes(item.key));
+const secondaryNavigation = navigation.filter((item) => ["projects", "jobs", "director", "codex", "settings", "platform"].includes(item.key));
 
 function GlobalTabBar({ page, compact, moreOpen, theme, updateState, busy, onNavigate, onExpand, onToggleMore, onToggleTheme, onUpdate, onRefresh }: {
   page: PageKey;
@@ -257,6 +267,7 @@ export function App() {
   const [selectedProjectId, setSelectedProjectId] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>("");
+  const [studioRecoveryErrors, setStudioRecoveryErrors] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<string>("");
   const [updateState, setUpdateState] = useState<AppUpdateState>({ status: "idle", currentVersion: "…" });
   const [platformAutomation, setPlatformAutomation] = useState<PlatformAutomationState>({
@@ -305,16 +316,36 @@ export function App() {
     return () => content.removeEventListener("scroll", onScroll);
   }, [page]);
 
-  const refresh = useCallback(async (clearPreviousError = false) => {
+  const refresh = useCallback(async (clearPreviousError = false, requiredProjectId?: string) => {
     const sequence = ++refreshSequenceRef.current;
     try {
-      const next = await window.xinying.dashboard({ includeLibraries: false });
-      if (sequence !== refreshSequenceRef.current) return;
+      let next = await window.xinying.dashboard({ includeLibraries: false });
+      if (sequence !== refreshSequenceRef.current) return false;
+      // Replay committed local transitions before mounting or refreshing an
+      // editor. A stale browser recovery must never overwrite a restored draft.
+      let recoveryErrors: Record<string, string> = {};
+      for (let attempt = 0; ; attempt++) {
+        const outcomes = await Promise.all(next.projects.map(async project => {
+          try { return { id: project.id, ready: await reconcileStudioHandoffs(project, after => window.xinying.projects.studioHandoffs(project.id, after)), error: "" }; }
+          catch (cause) { return { id: project.id, ready: true, error: userFacingError(cause) }; }
+        }));
+        if (sequence !== refreshSequenceRef.current) return false;
+        if (outcomes.every(item => item.ready)) {
+          recoveryErrors = Object.fromEntries(outcomes.filter(item => item.error).map(item => [item.id, item.error])); break;
+        }
+        if (attempt >= 2) throw new Error("工作台内容正在更新，已保留草稿，请稍后刷新");
+        next = await window.xinying.dashboard({ includeLibraries: false });
+      }
+      setStudioRecoveryErrors(recoveryErrors);
       setSnapshot(next);
       setSelectedProjectId((current) => next.projects.some((project) => project.id === current) ? current : next.projects[0]?.id || "");
-      if (clearPreviousError) setError("");
+      const messages = Object.values(recoveryErrors);
+      if (messages.length) setError(`工作台缓存核对未完成：${messages[0]}。其他项目、设置和结果库仍可使用。`);
+      else if (clearPreviousError) setError("");
+      return requiredProjectId ? !recoveryErrors[requiredProjectId] : messages.length === 0;
     } catch (cause) {
       if (sequence === refreshSequenceRef.current) setError(userFacingError(cause));
+      return false;
     }
   }, []);
 
@@ -481,17 +512,28 @@ export function App() {
         {error && <div className="error-banner"><ShieldAlert size={17} /><span>{error}</span><button onClick={() => setError("")}>×</button></div>}
         {toast && <div className="toast"><CheckCircle2 size={17} />{toast}</div>}
 
-        <div className={`page-content ${page === "platform" ? "page-content-platform" : ""}`} ref={pageContentRef}>
+        <div className={`page-content ${page === "platform" ? "page-content-platform" : page === "director" ? "page-content-director" : ""}`} ref={pageContentRef}>
           {!snapshot ? <div className="loading-screen"><div className="loader" /><span>正在载入本地工作台…</span></div> : (
             <div key={page} className={`page-stage page-stage-${page}`}>
               {page === "dashboard" && <DashboardPage snapshot={snapshot} results={results} activeProject={selectedProject} theme={theme} onNavigate={navigate} onOpenProject={(projectId) => { setSelectedProjectId(projectId); navigate("studio"); }} />}
               {page === "projects" && <PlatformProjectsPage snapshot={snapshot} run={run} onOpened={async (project) => { await refresh(); setSelectedProjectId(project.id); navigate("studio"); }} />}
-              {page === "studio" && <StudioPage key={selectedProject?.id ?? "unbound"} project={selectedProject} platformProjectName={selectedPlatformProject?.name} onConversationOpened={async () => { await refresh(); }} projects={snapshot.projects} portraits={snapshot.portraits} platformPortraits={platformPortraits} jobs={snapshot.jobs} onSelect={setSelectedProjectId} onNavigate={navigate} run={run} onOpenPlatform={(url) => run(async () => { await window.xinying.session.openUrl(url); navigate("platform"); })} onDelete={(id) => run(async () => { await window.xinying.projects.remove(id); setSelectedProjectId(""); navigate("dashboard"); }, "项目及其本地素材已删除")} />}
+              {page === "studio" && (studioRecoveryErrors[selectedProjectId]
+                ? <EmptyState title="工作台草稿待核对" description={studioRecoveryErrors[selectedProjectId]} action={<button type="button" className="button ghost" onClick={() => void refresh(true)}>重新核对本机草稿</button>} />
+                : <StudioPage key={`${selectedProject?.id ?? "unbound"}:${selectedProject?.studioHandoff?.id ?? "legacy"}`} project={selectedProject} platformProjectName={selectedPlatformProject?.name} onConversationOpened={async () => { await refresh(); }} projects={snapshot.projects} portraits={snapshot.portraits} platformPortraits={platformPortraits} jobs={snapshot.jobs} onSelect={setSelectedProjectId} onNavigate={navigate} run={run} onOpenPlatform={(url) => run(async () => { await window.xinying.session.openUrl(url); navigate("platform"); })} onDelete={(id) => run(async () => { await window.xinying.projects.remove(id); setSelectedProjectId(""); navigate("dashboard"); }, "项目及其本地素材已删除")} />)}
               {page === "portraits" && <PortraitsPage portraits={snapshot.portraits} platformPortraits={platformPortraits} projects={snapshot.projects} selectedProject={selectedProject} workspaceName={selectedPlatformWorkspace?.name ?? "当前心影空间"} onSelectProject={setSelectedProjectId} run={run} onNavigate={navigate} />}
               {page === "jobs" && <JobsPage jobs={snapshot.jobs} projects={snapshot.projects} portraits={snapshot.portraits} run={run} />}
               {page === "results" && <ResultsPage results={results} projects={snapshot.projects} selectedProject={selectedProject} onSelectProject={setSelectedProjectId} run={run} changeClipMarker={changeClipMarker} onAnnotationsChanged={updateResultAnnotations} />}
               {page === "codex" && <CodexExtensionPage />}
-              {page === "settings" && <TypeSafeSettingsPage />}
+              {page === "director" && <AiDirectorPage projectId={selectedProject?.id} projectName={selectedProject?.name} onSettings={() => navigate("settings")} onPlanApplied={async result => {
+                if (!await refresh(false, result.project.id)) throw new Error("生成方案已保存，界面交接尚未完成；请刷新或重启 APP，勿清理本机缓存");
+                setSelectedProjectId(result.project.id); navigate("studio"); setToast("生成方案已填入工作台，尚未上传或提交生成");
+              }} onWorkbenchRestored={async result => {
+                if (!await refresh(false, result.project.id)) throw new Error("工作台已恢复，界面缓存交接尚未完成；请刷新或重启 APP，勿清理本机缓存");
+                setSelectedProjectId(result.project.id); navigate("studio"); setToast("工作台已恢复，恢复前草稿另有备份；未上传或生成");
+              }} onGenerationStarted={async submission => {
+                await refresh();
+              }} />}
+              {page === "settings" && <div className="connection-settings"><AiSettings /><OfficialMcpSettings projects={snapshot.projects} selectedProjectId={selectedProject?.id ?? ""} onChanged={() => refresh()} /><TypeSafeSettingsPage /></div>}
               {page === "platform" && <PlatformPanel />}
             </div>
           )}
@@ -690,7 +732,7 @@ function CodexExtensionPage() {
 
   return <div className="codex-extension-page">
     <div className="page-heading">
-      <div><span className="eyebrow">CODEX EXTENSION</span><h1>让 Codex 直接指挥心影Pro</h1><p>一次安装后，Codex 能把定稿提示词、参考素材、人物授权与生成数量交给本机心影Pro执行。</p></div>
+      <div><span className="eyebrow">CODEX EXTENSION</span><h1>让 Codex 直接指挥心影Pro</h1><p>可选的外部 Codex 集成，内置 AI 导演无需安装此扩展。手动安装后，外部 Codex 可将定稿提示词、参考素材与生成数量交给本机心影Pro执行。</p></div>
       <button className="button ghost" disabled={loading} onClick={() => void refreshStatus()}><RefreshCw size={15} className={loading ? "spinning" : ""} />刷新状态</button>
     </div>
 
@@ -711,7 +753,7 @@ function CodexExtensionPage() {
     {error && <div className="extension-notice error"><ShieldAlert size={17} /><span>{error}</span></div>}
 
     <div className="codex-extension-grid">
-      <section className="panel extension-detail-card"><span className="eyebrow">INSTALLATION</span><h3>安装状态</h3><dl><div><dt>APP内置版本</dt><dd>{status?.currentVersion ?? "—"}</dd></div><div><dt>已安装版本</dt><dd>{status?.installedVersion ?? "未安装"}</dd></div><div><dt>MCP连接器</dt><dd>{status?.mcpConfigured ? `已注册（${status.mcpServerName}）` : "未注册"}</dd></div><div><dt>更新联动</dt><dd>APP更新后自动同步 Skill 与 MCP 路径</dd></div></dl></section>
+      <section className="panel extension-detail-card"><span className="eyebrow">INSTALLATION</span><h3>安装状态</h3><dl><div><dt>APP内置版本</dt><dd>{status?.currentVersion ?? "—"}</dd></div><div><dt>已安装版本</dt><dd>{status?.installedVersion ?? "未安装"}</dd></div><div><dt>MCP连接器</dt><dd>{status?.mcpConfigured ? `已注册（${status.mcpServerName}）` : "未注册"}</dd></div><div><dt>扩展更新</dt><dd>仅在此页手动更新，APP启动不修改外部 Codex</dd></div></dl></section>
       <section className="panel extension-detail-card"><span className="eyebrow">LOCAL PATH</span><h3>本机位置</h3><dl><div><dt>Codex目录</dt><dd title={status?.codexHome}>{status?.codexHome ?? "检测中…"}</dd></div><div><dt>Skill目录</dt><dd title={status?.skillPath}>{status?.skillPath ?? "检测中…"}</dd></div><div><dt>CLI启动器</dt><dd title={status?.launcherPath ?? undefined}>{status?.launcherPath ?? "安装时自动生成"}</dd></div></dl></section>
       <section className="panel extension-detail-card extension-workflow-card"><span className="eyebrow">WORKFLOW</span><h3>同事怎么使用</h3><ol><li><b>1</b><span>安装心影Pro并用飞书登录自己的心影账号</span></li><li><b>2</b><span>在此页点击“安装到 Codex”，随后新建一次 Codex 任务</span></li><li><b>3</b><span>在 Codex 中完成 Seedance 提示词后说“用心影Pro生成 N 条”</span></li></ol></section>
     </div>
@@ -773,7 +815,7 @@ function DashboardPage({ snapshot, results, activeProject, theme, onNavigate, on
       <div className="hero-copy"><span className="eyebrow">CREATIVE OPERATIONS</span><h1 key={ceoActive ? "ceo" : "director"}>{ceoActive ? <>深入贯彻潘总的All in AI伟大思想，<br />让心影发挥极致产能。</> : "心影让你当指挥家，心影Pro让你直接把片交了。"}</h1><p>整理参考图、锁定编号、管理虚拟人像与生成任务；需要时随时切回心影原网页。</p><div className="hero-actions"><button className="button primary" onClick={() => onNavigate("studio")}><Clapperboard size={17} />进入生成工作台</button><button className="button ghost" onClick={() => onNavigate("platform")}><ExternalLink size={17} />打开心影原网页</button></div></div>
       <div className="featured-project-glass">
         <div className="featured-project-title"><span>{featuredProject ? "当前项目" : "创作空间"}</span><strong>{featuredProject?.name ?? "选择项目后开始生成"}</strong></div>
-        <div className="featured-specs"><span>{featuredProject ? modeLabels[featuredProject.mode] : "Seedance"}</span>{featuredProject && <><i /><span>{featuredProject.aspectRatio}</span><i /><span>{featuredProject.duration}s</span><i /><span>{resolutionLabel(featuredProject.resolution)}</span></>}</div>
+        <div className="featured-specs"><span>{featuredProject ? modeLabels[featuredProject.mode] : "Seedance"}</span>{featuredProject && <><i /><span>{featuredProject.aspectRatio}</span>{featuredProject.mode !== "image-generation" && <><i /><span>{featuredProject.duration}s</span></>}<i /><span>{resolutionLabel(featuredProject.resolution)}</span></>}</div>
         <div className={`featured-progress ${featuredIndeterminate ? "indeterminate" : ""}`}><span><b>{featuredStatus}</b><em>{featuredProgressLabel}</em></span><div><i style={featuredProgress === null ? undefined : { transform: `scaleX(${featuredProgress / 100})` }} /></div></div>
         <button className="button primary featured-continue" onClick={() => featuredProject ? onOpenProject(featuredProject.id) : onNavigate("projects")}><span>{featuredProject ? "继续创作" : "选择项目"}</span><ChevronRight size={16} /></button>
       </div>
@@ -784,7 +826,7 @@ function DashboardPage({ snapshot, results, activeProject, theme, onNavigate, on
         {snapshot.projects.slice(0, 8).map((project, index) => <button className="dashboard-cover-card" key={project.id} onClick={() => onOpenProject(project.id)}>
           <DashboardCoverMedia result={latestResultByProject.get(project.id)} fallbackPosition={`${54 + (index % 3) * 7}% center`} />
           <span className="dashboard-cover-shade" aria-hidden="true" />
-          <span className="dashboard-cover-copy"><strong>{project.name}</strong><small>{modeLabels[project.mode]} · {project.aspectRatio} · {project.duration}s</small></span>
+          <span className="dashboard-cover-copy"><strong>{project.name}</strong><small>{modeLabels[project.mode]} · {project.aspectRatio} · {project.mode === "image-generation" ? resolutionLabel(project.resolution) : `${project.duration}s`}</small></span>
         </button>)}
         {!snapshot.projects.length && <button className="dashboard-cover-card dashboard-cover-empty" onClick={() => onNavigate("projects")}><span><Plus size={25} /><strong>建立第一个项目</strong><small>从心影空间选择项目与对话</small></span></button>}
       </div>
@@ -833,7 +875,7 @@ function PlatformProjectsPage({ snapshot, run, onOpened }: { snapshot: Dashboard
     <section className="workspace-switcher panel"><div className="workspace-tabs">{catalog.workspaces.map((item) => <button key={item.id} className={item.id === workspaceId ? "active" : ""} onClick={() => setWorkspaceId(item.id)}>{item.kind === "personal" ? <CircleUserRound size={18} /> : <UsersRound size={18} />}<span><strong>{item.name}</strong><small>{item.kind === "personal" ? "仅自己可见" : "团队成员互通"}</small></span>{item.isCurrent && <em>心影当前</em>}</button>)}</div>{!catalog.workspaces.length && <EmptyState title="尚未同步心影空间" description="保持飞书登录后点击“同步心影”，APP 会读取个人空间、团队空间和各自的项目。" action={<button className="button primary" onClick={() => run(() => window.xinying.platformProjects.sync(), "空间与项目目录已同步")}><RefreshCw size={16} />立即同步</button>} />}</section>
     {workspace && <section className="panel platform-project-list"><div className="panel-heading compact"><div><span className="eyebrow">{workspace.kind === "personal" ? "PRIVATE" : "TEAM SHARED"}</span><h2>{workspace.name}</h2><p>{workspace.description}</p></div><div className="portrait-toolbar"><input className="portrait-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索项目名称或 ID…" /><span className="library-count">{projects.length} 个项目</span></div></div><div className="platform-project-grid">{projects.map((project) => { const local = snapshot.projects.find((item) => item.platformProjectId === project.id); const sessionId = platformSessionId(local?.platformUrl); return <article key={project.id} className={`platform-project-card ${project.isCurrent ? "current" : ""}`}><div className="project-card-icon"><FolderKanban size={21} /></div><div><strong>{project.name}</strong><span>ID：{project.shortId || "同步后获取"}</span><small>{sessionId ? `已绑定对话 · ${sessionId.slice(0, 8)}` : workspace.kind === "personal" ? "私有项目 · 尚未绑定对话" : "团队共享项目 · 尚未绑定对话"}{project.isCurrent ? " · 心影当前" : ""}</small></div><button className="button secondary" onClick={() => chooseProject(project)}>{sessionId ? "管理已绑定对话" : "选择项目与对话"}</button></article>; })}{!projects.length && <EmptyState title={query ? "没有匹配的项目" : "当前空间暂无可见项目"} description={query ? "换一个项目名称或 ID 搜索。" : "可以直接在当前空间新建项目。"} />}</div></section>}
     {createOpen && <div className="modal-backdrop"><section className="confirm-modal platform-create-modal"><div className="modal-icon"><FolderPlus size={21} /></div><h2>在{workspace?.kind === "personal" ? "个人空间" : `团队空间「${workspace?.name}」`}新建项目</h2><p>创建成功后 APP 会自动进入该项目并建立内容生成会话。</p><div className="form-stack"><label>项目名称<input autoFocus value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="例如：秋季汽车广告" /></label>{workspace?.kind === "team" && <label>所属客户<input list="platform-customer-options" value={form.customer} onChange={(event) => setForm((current) => ({ ...current, customer: event.target.value }))} placeholder="请选择心影中的客户" /><datalist id="platform-customer-options">{catalog.customerOptions.map((item) => <option value={item} key={item} />)}</datalist></label>}<label>视频创作类型<input list="platform-creation-options" value={form.creationType} onChange={(event) => setForm((current) => ({ ...current, creationType: event.target.value }))} placeholder="请选择视频创作类型" /><datalist id="platform-creation-options">{catalog.creationTypeOptions.map((item) => <option value={item} key={item} />)}</datalist></label></div><div className="modal-actions"><button className="button ghost" onClick={() => setCreateOpen(false)}>取消</button><button className="button primary" disabled={!form.name.trim() || (workspace?.kind === "team" && !form.customer.trim()) || !form.creationType.trim()} onClick={() => void create()}><FolderPlus size={16} />确认创建</button></div></section></div>}
-    {conversationProject && createPortal(<dialog ref={conversationDialogRef} className="confirm-modal conversation-picker-modal" aria-label="选择项目对话" onCancel={(event) => { event.preventDefault(); if (!conversationChanging) setConversationProject(null); }}><div className="conversation-picker-title"><h2>选择对话</h2><button type="button" className="icon-button" aria-label="关闭对话选择" disabled={conversationChanging} onClick={() => setConversationProject(null)}><X size={18} /></button></div><ProjectConversations key={conversationProject.id} projectId={conversationProject.id} projectName={conversationProject.name} selectedId={boundSessionId} onBusyChange={setConversationChanging} onOpened={async (opened) => { await onOpened(opened); setConversationProject(null); }} /><div className="modal-actions"><button type="button" className="button ghost" disabled={conversationChanging} onClick={() => setConversationProject(null)}>取消</button></div></dialog>, document.body)}
+    {conversationProject && createPortal(<dialog ref={conversationDialogRef} className="confirm-modal conversation-picker-modal" aria-label="选择项目对话" onCancel={(event) => { event.preventDefault(); if (!conversationChanging) setConversationProject(null); }}><div className="conversation-picker-title"><h2>选择对话</h2><button type="button" className="icon-button" aria-label="关闭对话选择" disabled={conversationChanging} onClick={() => setConversationProject(null)}><X size={18} /></button></div><ProjectConversations key={conversationProject.id} projectId={conversationProject.id} localProjectId={boundLocalProject?.id} projectName={conversationProject.name} selectedId={boundSessionId} onBusyChange={setConversationChanging} onOpened={async (opened) => { await onOpened(opened); setConversationProject(null); }} /><div className="modal-actions"><button type="button" className="button ghost" disabled={conversationChanging} onClick={() => setConversationProject(null)}>取消</button></div></dialog>, document.body)}
   </div>;
 }
 
@@ -842,7 +884,8 @@ function StudioPage({ project, platformProjectName, onConversationOpened, projec
   const [sharedMedia, setSharedMedia] = useState<SharedMediaAsset[]>([]);
   const { draft, setDraft, saveDraft, saving, saveError } = useProjectDraft(project);
   const [preview, setPreview] = useState<SubmissionPreview | null>(null);
-  const [generationCount, setGenerationCount] = useState(1);
+  const [generationCount, setGenerationCount] = useState(() => studioGenerationCount(project?.id));
+  useEffect(() => { if (project) rememberStudioGenerationCount(project.id, generationCount, project.studioHandoff?.id ?? null); }, [project?.id, project?.studioHandoff?.id, generationCount]);
   const [authorizationTarget, setAuthorizationTarget] = useState<ReferenceAsset | null>(null);
   const [authorizationConsent, setAuthorizationConsent] = useState(false);
   const [authorizingReferenceIds, setAuthorizingReferenceIds] = useState<Set<string>>(() => new Set());
@@ -958,7 +1001,7 @@ function StudioPage({ project, platformProjectName, onConversationOpened, projec
     setDraft((current) => {
       if (!nextProfile) return { ...current, modelName };
       const nextMode = current.mode && nextProfile.modes.includes(current.mode) ? current.mode : nextProfile.modes[0];
-      const nextResolution = !current.resolution || current.resolution === "auto" || nextProfile.resolutions.includes(current.resolution)
+      const nextResolution = nextProfile.outputKind === "image" ? (nextProfile.resolutions.includes(current.resolution ?? "") ? current.resolution! : nextProfile.resolutions[0]) : !current.resolution || current.resolution === "auto" || nextProfile.resolutions.includes(current.resolution)
         ? (current.resolution ?? "auto")
         : "1080p";
       const nextDuration = Math.min(nextProfile.maxDuration, Math.max(nextProfile.minDuration, current.duration ?? 5));
@@ -970,7 +1013,7 @@ function StudioPage({ project, platformProjectName, onConversationOpened, projec
         duration: nextDuration,
         videoFormat: nextProfile.videoFormats.includes(current.videoFormat ?? "mp4") ? (current.videoFormat ?? "mp4") : nextProfile.videoFormats[0],
         networkEnabled: nextProfile.networkSearchSupported ? (current.networkEnabled ?? true) : false,
-        ...generationOptions({ modelName }),
+        ...generationOptions({ modelName, ...(nextProfile.outputKind === "image" ? { autoPortraitAudit: current.autoPortraitAudit } : {}) }),
       };
     });
   };
@@ -1036,7 +1079,7 @@ function StudioPage({ project, platformProjectName, onConversationOpened, projec
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0];
 
   return <div className="studio-with-conversations">
-    <ProjectConversations key={project.id} projectId={project.platformProjectId} projectName={platformProjectName ?? project.name} selectedId={platformSessionId(draft.platformUrl ?? project.platformUrl)} beforeOpen={async () => { await saveDraft(); setPreview(null); }} onOpened={async (opened) => { beforeHistoryDraft.current = null; setDraft((current) => ({ ...current, platformUrl: opened.platformUrl, historySource: null })); await onConversationOpened(); }} onBusyChange={setConversationChanging} />
+    <ProjectConversations key={project.id} projectId={project.platformProjectId} localProjectId={project.id} projectName={platformProjectName ?? project.name} selectedId={platformSessionId(draft.platformUrl ?? project.platformUrl)} beforeOpen={async () => { await saveDraft(); setPreview(null); }} onOpened={async (opened) => { beforeHistoryDraft.current = null; setDraft((current) => ({ ...current, platformUrl: opened.platformUrl, historySource: null })); await onConversationOpened(); }} onBusyChange={setConversationChanging} />
     <fieldset className="studio-conversation-content" disabled={conversationChanging || historyUploading}><div className={`studio-page${draft.historySource ? " history-editing" : ""}`}>
     <ConversationHistory key={`${project.id}:${platformSessionId(draft.platformUrl ?? project.platformUrl)}`} projectId={project.id} sessionId={platformSessionId(draft.platformUrl ?? project.platformUrl)} selectedEventId={draft.historySource?.eventId} disabled={conversationChanging} onEdit={(entry) => {
       if (!beforeHistoryDraft.current) beforeHistoryDraft.current = { ...draft };
@@ -1056,7 +1099,10 @@ function StudioPage({ project, platformProjectName, onConversationOpened, projec
     <SharedMaterialLibrary assets={sharedMedia} portraits={availablePortraits} references={draft.historySource ? historyMaterials.flatMap((item) => item.reference ? [item.reference] : []) : references} materialOrder={draft.historySource ? historyMaterials.map((item) => item.key) : materialOrder} materialLabels={draft.historySource ? historyMaterials.map((item) => item.label) : materialLabels} onUpload={() => run(async () => setSharedMedia(await window.xinying.sharedMedia.pickAndAdd()), "共享素材已上传；点击卡片即可加入当前项目")} onSyncPortraits={() => run(async () => { await saveDraft(); await window.xinying.portraits.sync(project.id); }, "当前空间虚拟人像库已同步")} onToggleAsset={toggleSharedMedia} onDeleteAsset={setSharedMediaDeleteTarget} onTogglePortrait={(portrait) => togglePortrait(portrait.id)} />
     <StudioParameters value={draft} project={project} onModelChange={chooseModel} onChange={next => setDraft(current => ({ ...current, ...next }))} />
     <section className="panel prompt-panel studio-prompt-panel"><div className="panel-heading compact"><div><span className="eyebrow">PROMPT</span><h2>导演提示词</h2></div><span className="studio-prompt-hint">随内容展开 · 页面滚动查看</span></div><textarea className="studio-prompt-input" aria-label="导演提示词" rows={7} value={draft.prompt ?? ""} onChange={(event) => updateDraft("prompt", event.target.value)} placeholder="描述可见动作、镜头、光线、声音和限制…" /><div className="prompt-footer"><span>{(draft.prompt ?? "").length} 字</span><span role="status">{saveError || (saving ? "正在自动保存…" : "草稿自动保存 · 输入即时本机备份")}</span><span>支持 @图1、@图一 和“参考图三”，提交时自动换算</span></div><div className="studio-prompt-actions"><div className="studio-draft-actions"><button type="button" className="button ghost" onClick={() => run(saveDraft, "项目已保存")}><Save size={16} />保存草稿</button>{latestGeneration && <StudioSubmissionStatus job={latestGeneration} label={statusLabels[latestGeneration.status]} onDetails={() => onNavigate("jobs")} />}</div><button type="button" className="button primary" onClick={() => run(async () => { await saveDraft(); setPreview(await window.xinying.jobs.preview(project.id)); })}><Send size={16} />预览提交</button></div></section>
-    {preview && <div className="modal-backdrop"><section className="confirm-modal"><div className="modal-icon"><Send size={21} /></div><h2>提交到心影任务队列？</h2><p>APP 将按下面的素材编号和参数，通过当前登录的心影页面执行。</p><div className="preview-list">{preview.orderedLabels.map((label) => <span key={label}>{label}</span>)}{!preview.orderedLabels.length && <span>无参考素材</span>}</div><label className="generation-count-control"><span><strong>生成条数</strong><small>{generationCount > 1 ? "第 1 条完整提交；后续自动使用心影“重新编辑”复用素材与参数" : "提交 1 条生成任务"}</small></span><input type="number" min={1} max={20} value={generationCount} onChange={(event) => setGenerationCount(Math.min(20, Math.max(1, Number(event.target.value) || 1)))} /></label>{preview.warnings.length > 0 && <div className="warning-box">{preview.warnings.map((warning) => <span key={warning}><ShieldAlert size={14} />{warning}</span>)}</div>}<div className="modal-actions"><button className="button ghost" onClick={() => setPreview(null)}>返回检查</button><button className="button primary" disabled={!preview.ready} onClick={() => run(async () => { await saveDraft(); await window.xinying.jobs.submit(project.id, generationCount); setPreview(null); }, generationCount === 1 ? "任务已加入队列" : `${generationCount} 条任务已加入队列；后续条目将自动复用上一条`)}><Send size={16} />确认提交 {generationCount > 1 ? `${generationCount} 条` : ""}</button></div></section></div>}
+    <WebComposerCheck projectId={project.id} platformUrl={draft.platformUrl ?? project.platformUrl} />
+    {preview && <div className="modal-backdrop"><section className="confirm-modal"><div className="modal-icon"><Send size={21} /></div><h2>提交到心影任务队列？</h2>
+      <p>{preview.project.generationExecution ? "按方案保留素材顺序及参数，优先使用官方 MCP。需要网页兼容时，在同一项目创建本批专用执行会话，批次内复用；记录保存在 Pro，不切换原官方绑定。" : "APP 将按下面的素材编号和参数，通过当前登录的心影页面执行。"}</p>
+      <div className="preview-list">{preview.orderedLabels.map((label) => <span key={label}>{label}</span>)}{!preview.orderedLabels.length && <span>无参考素材</span>}</div><label className="generation-count-control"><span><strong>生成条数</strong><small>{generationCount > 1 ? "第 1 条完整提交；后续自动使用心影“重新编辑”复用素材与参数" : "提交 1 条生成任务"}</small></span><input type="number" min={1} max={20} value={generationCount} onChange={(event) => setGenerationCount(Math.min(20, Math.max(1, Number(event.target.value) || 1)))} /></label>{preview.warnings.length > 0 && <div className="warning-box">{preview.warnings.map((warning) => <span key={warning}><ShieldAlert size={14} />{warning}</span>)}</div>}<div className="modal-actions"><button className="button ghost" onClick={() => setPreview(null)}>返回检查</button><button className="button primary" disabled={!preview.ready} onClick={() => run(async () => { await saveDraft(); await window.xinying.jobs.submit(project.id, generationCount); setPreview(null); }, generationCount === 1 ? "任务已加入队列" : `${generationCount} 条任务已加入队列；后续条目将自动复用上一条`)}><Send size={16} />确认提交 {generationCount > 1 ? `${generationCount} 条` : ""}</button></div></section></div>}
     {authorizationTarget && <div className="modal-backdrop"><section className="confirm-modal portrait-authorization-modal"><div className="modal-icon"><UserRoundCheck size={21} /></div><h2>把“{authorizationTarget.name}”授权为虚拟人像</h2><p>这是首次合规确认。确认后会记住设置，以后点击卡片即可直接在后台授权，不再重复弹出本窗口。</p><label className="consent-banner"><input type="checkbox" checked={authorizationConsent} onChange={(event) => setAuthorizationConsent(event.target.checked)} /><span><strong>确认原创、合法权利与自动授权</strong>我确认该素材为原创设计的虚拟人像，享有完整合法权利，不与任何自然人的肖像或形象相同或相似，并同意心影《虚拟人像素材合规承诺与授权确认书》。</span></label><div className="modal-actions"><button className="button ghost" onClick={() => setAuthorizationTarget(null)}>取消</button><button className="button primary" disabled={!authorizationConsent} onClick={() => startReferenceAuthorization(authorizationTarget, true)}><UserRoundCheck size={16} />确认并开始后台授权</button></div></section></div>}
     {sharedMediaDeleteTarget && <div className="modal-backdrop"><section className="confirm-modal reference-delete-modal"><div className="modal-icon danger"><Trash2 size={21} /></div><h2>从共享素材库删除“{sharedMediaDeleteTarget.name}”？</h2><p>只删除共享库保存的母版；已经加入各项目的独立参考副本和已排队任务不会受影响。</p><div className="modal-actions"><button type="button" className="button ghost" onClick={() => setSharedMediaDeleteTarget(null)}>取消</button><button type="button" className="button danger" onClick={() => void run(async () => { const id = sharedMediaDeleteTarget.id; await window.xinying.sharedMedia.remove(id); setSharedMedia(await window.xinying.sharedMedia.list()); await reloadRefs(); setSharedMediaDeleteTarget(null); }, "共享素材已删除，项目中的独立副本保持不变")}><Trash2 size={16} />确认删除母版</button></div></section></div>}
     {referenceDeleteTarget && <div className="modal-backdrop"><section className="confirm-modal reference-delete-modal"><div className="modal-icon danger"><Trash2 size={21} /></div><h2>从当前项目删除 {materialLabels[materialOrder.indexOf(referenceMaterialKey(referenceDeleteTarget.id))]}？</h2><div className="reference-delete-summary"><div className="reference-delete-media">{mediaKindFromMime(referenceDeleteTarget.mimeType) === "image" ? <img src={window.xinying.references.mediaUrl(referenceDeleteTarget.filePath)} alt={referenceDeleteTarget.name} /> : mediaKindFromMime(referenceDeleteTarget.mimeType) === "video" ? <video src={window.xinying.references.mediaUrl(referenceDeleteTarget.filePath)} muted /> : <Film size={30} />}</div><div><strong>{referenceDeleteTarget.name}</strong><span>删除后，同类型素材编号会自动前移。</span></div></div><p>只删除 APP 为当前项目保存的这份参考素材，不会删除原始文件，也不会删除已经上传到心影的虚拟人像。</p><div className="modal-actions"><button type="button" className="button ghost" onClick={() => setReferenceDeleteTarget(null)}>取消</button><button type="button" className="button danger" onClick={() => void run(async () => { const id = referenceDeleteTarget.id; await window.xinying.references.remove(id); const nextReferences = await window.xinying.references.list(project.id); setReferences(nextReferences); setDraft((current) => ({ ...current, materialOrder: reconcileMaterialOrder(current.materialOrder?.filter((key) => key !== referenceMaterialKey(id)), current.portraitIds ?? [], nextReferences.map((reference) => reference.id)) })); setReferenceDeleteTarget(null); }, "素材已删除，同类型后续编号已前移")}><Trash2 size={16} />确认删除</button></div></section></div>}
@@ -1373,6 +1419,9 @@ function ResultsPage({ results, projects, selectedProject, onSelectProject, run,
   const [mediaRatios, setMediaRatios] = useState<Record<string, number>>({});
   const [reuseEditing, setReuseEditing] = useState(false);
   const [reuseDraft, setReuseDraft] = useState<ResultReuseDraft | null>(null);
+  const [reuseSubmitting, setReuseSubmitting] = useState(false);
+  const [reuseError, setReuseError] = useState("");
+  const reuseRequest = useRef<string | null>(null);
   const cardRefs = useRef(new Map<string, HTMLElement>());
   const viewerVideo = useRef<HTMLVideoElement>(null);
   const markPending = useRef(new Set<string>());
@@ -1410,6 +1459,8 @@ function ResultsPage({ results, projects, selectedProject, onSelectProject, run,
   }, [selectedProject?.id, source, filter]);
 
   useEffect(() => {
+    reuseRequest.current = null;
+    setReuseError("");
     if (!viewer) {
       setReuseDraft(null);
       setReuseEditing(false);
@@ -1430,7 +1481,7 @@ function ResultsPage({ results, projects, selectedProject, onSelectProject, run,
       audioEnabled: typeof parameters.audioEnabled === "boolean" ? parameters.audioEnabled : (project?.audioEnabled ?? true),
       videoFormat: text("videoFormat", project?.videoFormat ?? "mp4").toLowerCase() === "mov" ? "mov" : "mp4",
       networkEnabled: typeof parameters.networkEnabled === "boolean" ? parameters.networkEnabled : (project?.networkEnabled ?? true),
-      ...generationOptions({ ...project, ...parameters }),
+      ...generationOptions(viewer.mediaKind === "image" ? parameters : { ...project, ...parameters }),
       count: 1,
     });
     setReuseEditing(false);
@@ -1473,9 +1524,10 @@ function ResultsPage({ results, projects, selectedProject, onSelectProject, run,
       return video && document.activeElement === video;
     };
     const onKeyDown = (event: KeyboardEvent, fromVideoControl = false) => {
+      if (event.defaultPrevented) return;
       if (!fromVideoControl && (event.key === "1" || event.key === "2") && focusedResultVideo()) return;
       const target = event.target as HTMLElement | null;
-      const editingText = Boolean(target?.closest("textarea, select, [contenteditable]:not([contenteditable='false'])") || (target instanceof HTMLInputElement && target.type !== "range"));
+      const editingText = Boolean(target?.closest("textarea, select, .image-result-editor, [contenteditable]:not([contenteditable='false'])") || (target instanceof HTMLInputElement && target.type !== "range"));
       if (!editingText && !event.repeat && !event.isComposing && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && (event.key === "1" || event.code === "Digit1")) {
         const id = viewer?.id ?? hoveredId;
         if (id) {
@@ -1529,11 +1581,16 @@ function ResultsPage({ results, projects, selectedProject, onSelectProject, run,
     { key: "marked", label: "已标记", count: mediaCounts.marked },
     { key: "platform-marked", label: "官网收藏", count: mediaCounts.platformMarked },
   ];
-  const viewerReferences = viewer?.references ?? [];
+  const imageReuseIssue = viewer?.mediaKind === "image" ? imageResultReuseIssue(viewer) : null;
+  const imageReuse = viewer?.mediaKind === "image";
+  const unorderedReferences = viewer?.references ?? [];
+  const viewerReferences = imageReuse && !imageReuseIssue
+    ? (viewer!.parameters!.materialOrder as string[]).map(key => unorderedReferences.find(reference => key === `reference:${reference.id}`)!)
+    : unorderedReferences;
   const viewerPortraits = Array.isArray(viewer?.parameters?.platformPortraits)
     ? (viewer!.parameters!.platformPortraits as PlatformPortrait[]).filter((item) => item && typeof item.previewUrl === "string")
     : [];
-  const canReuse = Boolean(viewer && viewer.source === "personal" && viewer.mediaKind === "video" && viewer.platformTaskId.startsWith("chat:"));
+  const canReuse = Boolean(viewer && viewer.source === "personal" && (imageReuse ? !imageReuseIssue : viewer.platformTaskId.startsWith("chat:")));
   const reuseProfile = modelProfile(reuseDraft?.modelName);
 
   return <div className="results-page">
@@ -1586,10 +1643,50 @@ function ResultsPage({ results, projects, selectedProject, onSelectProject, run,
               <button className="icon-button" aria-label={"删除打点 " + markerTimeLabel(time)} onClick={() => void changeClipMarker(viewer.id, time, false)}><X size={13} /></button>
             </span>)}</div>
           </section>}
-          <section className="result-detail-section"><span className="eyebrow">PROMPT</span><h3>生成提示词</h3>{reuseEditing ? <textarea value={reuseDraft.prompt} onChange={(event) => setReuseDraft((current) => current && ({ ...current, prompt: event.target.value }))} /> : <p className="result-full-prompt">{viewer.prompt || viewer.name || "没有同步到提示词记录"}</p>}</section>
-          <section className="result-detail-section"><span className="eyebrow">REFERENCES</span><h3>参考素材 <small>{viewerPortraits.length + viewerReferences.length} 项</small></h3>{viewerPortraits.length + viewerReferences.length > 0 ? <div className="result-reference-list">{viewerPortraits.map((portrait, index) => <div className="result-reference-item" key={`portrait:${portrait.id}`}><img src={portrait.previewUrl} alt={portrait.displayName} /><span><b>@角色 {index + 1}</b><small>{portrait.displayName}</small></span></div>)}{viewerReferences.map((reference, index) => <div className="result-reference-item" key={reference.id}>{reference.mimeType.startsWith("image/") ? <img src={window.xinying.references.mediaUrl(reference.filePath)} alt={reference.name} /> : reference.mimeType.startsWith("video/") ? <video src={window.xinying.references.mediaUrl(reference.filePath)} muted /> : <div className="result-audio-reference">音频</div>}<span><b>@素材 {viewerPortraits.length + index + 1}</b><small>{reference.name}</small></span></div>)}</div> : <p className="result-detail-empty">较早从网页同步的结果没有本地参考快照；复用时仍会由心影原生“重新编辑”还原素材。</p>}</section>
-          <section className="result-detail-section"><span className="eyebrow">PARAMETERS</span><h3>生成参数</h3>{reuseEditing ? <div className="result-reuse-form"><AdvancedGenerationControls value={reuseDraft} onChange={(next) => setReuseDraft((current) => current ? ({ ...current, ...next }) : current)} /><label>模型<select value={reuseDraft.modelName} onChange={(event) => { const profile = modelProfile(event.target.value); setReuseDraft((current) => current && ({ ...current, modelName: event.target.value, mode: profile?.modes.includes(current.mode) ? current.mode : (profile?.modes[0] ?? current.mode), aspectRatio: profile?.aspectRatios.includes(current.aspectRatio) ? current.aspectRatio : (profile?.aspectRatios[0] ?? current.aspectRatio), resolution: current.resolution === "auto" || profile?.resolutions.includes(current.resolution) ? current.resolution : "auto", duration: profile ? Math.min(profile.maxDuration, Math.max(profile.minDuration, current.duration)) : current.duration, videoFormat: profile?.videoFormats.includes(current.videoFormat) ? current.videoFormat : (profile?.videoFormats[0] ?? "mp4"), networkEnabled: profile?.networkSearchSupported ? current.networkEnabled : false, ...generationOptions({ modelName: event.target.value }) })); }}> {XINYING_MODEL_PROFILES.map((profile) => <option key={profile.name} value={profile.name}>{profile.name}</option>)}</select></label><label>模式<select value={reuseDraft.mode} onChange={(event) => setReuseDraft((current) => current && ({ ...current, mode: event.target.value as Project["mode"] }))}>{(reuseProfile?.modes ?? [reuseDraft.mode]).map((mode) => <option key={mode} value={mode}>{mode === "text-to-video" ? "文生视频" : mode === "reference-to-video" ? "全能参考" : mode === "first-last-frame" ? "首尾帧" : "图生视频"}</option>)}</select></label><label>比例<select value={reuseDraft.aspectRatio} onChange={(event) => setReuseDraft((current) => current && ({ ...current, aspectRatio: event.target.value }))}>{(reuseProfile?.aspectRatios ?? [reuseDraft.aspectRatio]).map((ratio) => <option key={ratio} value={ratio}>{ratio}</option>)}</select></label><label>分辨率<select disabled={Boolean(reuseDraft.draftMode)} value={reuseDraft.resolution} onChange={(event) => setReuseDraft((current) => current && ({ ...current, resolution: event.target.value }))}><option value="auto">自动</option>{(reuseProfile?.resolutions ?? []).map((resolution) => <option key={resolution} value={resolution}>{resolutionLabel(resolution)}</option>)}</select></label><label>时长（秒）<input type="number" min={reuseProfile?.minDuration ?? 4} max={reuseProfile?.maxDuration ?? 30} value={reuseDraft.duration} onChange={(event) => setReuseDraft((current) => current && ({ ...current, duration: Number(event.target.value) }))} /></label><label>生成条数<input type="number" min="1" max="20" value={reuseDraft.count} onChange={(event) => setReuseDraft((current) => current && ({ ...current, count: Number(event.target.value) }))} /></label>{reuseProfile && reuseProfile.videoFormats.length > 1 && <label>视频格式<select disabled={Boolean(reuseDraft.draftMode)} value={reuseDraft.videoFormat} onChange={(event) => setReuseDraft((current) => current && ({ ...current, videoFormat: event.target.value as Project["videoFormat"] }))}>{reuseProfile.videoFormats.map((format) => <option key={format} value={format}>{format.toUpperCase()}</option>)}</select></label>}<label className="result-audio-toggle"><input type="checkbox" checked={reuseDraft.audioEnabled} onChange={(event) => setReuseDraft((current) => current && ({ ...current, audioEnabled: event.target.checked }))} />生成声音</label>{reuseProfile?.networkSearchSupported && <label className="result-audio-toggle"><input type="checkbox" checked={reuseDraft.networkEnabled} onChange={(event) => setReuseDraft((current) => current && ({ ...current, networkEnabled: event.target.checked }))} />联网搜索</label>}</div> : <div className="result-parameter-chips"><span>{reuseDraft.modelName}</span><span>{reuseDraft.aspectRatio}</span><span>{reuseDraft.resolution === "auto" ? "自动分辨率" : resolutionLabel(reuseDraft.resolution)}</span><span>{reuseDraft.duration} 秒</span><span>{reuseDraft.audioEnabled ? "有声" : "无声"}</span><span>{reuseDraft.videoFormat.toUpperCase()}</span>{reuseDraft.networkEnabled && <span>已联网</span>}</div>}</section>
-          <div className="result-reuse-actions">{canReuse ? !reuseEditing ? <button className="button primary full" onClick={() => setReuseEditing(true)}><Repeat2 size={16} />复用并编辑</button> : <><button className="button ghost" onClick={() => setReuseEditing(false)}>取消编辑</button><button className="button primary" disabled={!reuseDraft.prompt.trim() || reuseDraft.count < 1 || reuseDraft.count > 20} onClick={() => void run(async () => { await window.xinying.results.reuse(viewer.id, reuseDraft); closeViewer(); }, `已复用提交 ${reuseDraft.count} 条，任务进入生成中`)}><Send size={16} />提交生成 {reuseDraft.count} 条</button></> : <p>项目素材库中的全员素材没有对应生成会话，不能直接复用提交。</p>}</div>
+          {imageReuse && reuseEditing && canReuse ? <ImageResultEditor key={viewer.id} result={viewer} initial={reuseDraft} onClose={() => setReuseEditing(false)} onSubmitted={count => {
+            void run(async () => closeViewer(), `已加入 ${count} 条生成任务，请在任务队列查看实际提交状态`);
+          }} /> : <>
+          <section className="result-detail-section"><span className="eyebrow">PROMPT</span><h3>生成提示词</h3>{reuseEditing ? <textarea aria-label="重新编辑提示词" disabled={reuseSubmitting} value={reuseDraft.prompt} onChange={(event) => setReuseDraft((current) => current && ({ ...current, prompt: event.target.value }))} /> : <p className="result-full-prompt">{viewer.prompt || viewer.name || "没有同步到提示词记录"}</p>}</section>
+          <section className="result-detail-section"><span className="eyebrow">REFERENCES</span><h3>参考素材 <small>{viewerPortraits.length + viewerReferences.length} 项</small></h3>{viewerPortraits.length + viewerReferences.length > 0 ? <div className="result-reference-list">{viewerPortraits.map((portrait, index) => <div className="result-reference-item" key={`portrait:${portrait.id}`}><img src={portrait.previewUrl} alt={portrait.displayName} /><span><b>@角色 {index + 1}</b><small>{portrait.displayName}</small></span></div>)}{viewerReferences.map((reference, index) => <div className="result-reference-item" key={reference.id}>{reference.mimeType.startsWith("image/") ? <img src={window.xinying.references.mediaUrl(reference.filePath)} alt={reference.name} /> : reference.mimeType.startsWith("video/") ? <video src={window.xinying.references.mediaUrl(reference.filePath)} muted /> : <div className="result-audio-reference">音频</div>}<span><b>@素材 {viewerPortraits.length + index + 1}</b><small>{reference.name}</small></span></div>)}</div> : <p className="result-detail-empty">{imageReuse ? imageReuseIssue ? "原参考素材快照不完整，未假定这是无参考图任务。" : "原任务未使用参考素材；重新编辑不会带入当前工作台的图片。" : "较早从网页同步的结果没有本地参考快照；复用时仍会由心影原生“重新编辑”还原素材。"}</p>}</section>
+          <section className="result-detail-section"><span className="eyebrow">PARAMETERS</span><h3>生成参数</h3>{reuseEditing ? <fieldset className="result-reuse-form" disabled={reuseSubmitting} aria-label="重新编辑参数">
+            {!imageReuse && <AdvancedGenerationControls value={reuseDraft} onChange={(next) => setReuseDraft((current) => current ? ({ ...current, ...next }) : current)} />}
+            <label>{imageReuse ? "图片模型" : "模型"}<select aria-label={imageReuse ? "图片模型" : "模型"} value={reuseDraft.modelName} onChange={(event) => {
+              const profile = modelProfile(event.target.value);
+              setReuseDraft((current) => current && (imageReuse ? { ...current, modelName: event.target.value } : {
+                ...current, modelName: event.target.value, mode: profile?.modes.includes(current.mode) ? current.mode : (profile?.modes[0] ?? current.mode),
+                aspectRatio: profile?.aspectRatios.includes(current.aspectRatio) ? current.aspectRatio : (profile?.aspectRatios[0] ?? current.aspectRatio),
+                resolution: current.resolution === "auto" || profile?.resolutions.includes(current.resolution) ? current.resolution : "auto",
+                duration: profile ? Math.min(profile.maxDuration, Math.max(profile.minDuration, current.duration)) : current.duration,
+                videoFormat: profile?.videoFormats.includes(current.videoFormat) ? current.videoFormat : (profile?.videoFormats[0] ?? "mp4"),
+                networkEnabled: profile?.networkSearchSupported ? current.networkEnabled : false, ...generationOptions({ modelName: event.target.value }),
+              }));
+            }}>{XINYING_MODEL_PROFILES.filter(profile => imageReuse ? profile.outputKind === "image" : profile.outputKind !== "image").map((profile) => <option key={profile.name} value={profile.name}>{profile.name}</option>)}</select></label>
+            {!imageReuse && <label>模式<select value={reuseDraft.mode} onChange={(event) => setReuseDraft((current) => current && ({ ...current, mode: event.target.value as Project["mode"] }))}>{(reuseProfile?.modes ?? [reuseDraft.mode]).map((mode) => <option key={mode} value={mode}>{modeLabels[mode]}</option>)}</select></label>}
+            <label>比例<select aria-label="比例" value={reuseDraft.aspectRatio} onChange={(event) => setReuseDraft((current) => current && ({ ...current, aspectRatio: event.target.value }))}>{[...new Set([...(reuseProfile?.aspectRatios ?? []), reuseDraft.aspectRatio])].map((ratio) => <option key={ratio} value={ratio}>{ratio}</option>)}</select></label>
+            <label>分辨率<select aria-label="分辨率" disabled={Boolean(reuseDraft.draftMode)} value={reuseDraft.resolution} onChange={(event) => setReuseDraft((current) => current && ({ ...current, resolution: event.target.value }))}>{!imageReuse && <option value="auto">自动</option>}{[...new Set([...(reuseProfile?.resolutions ?? []), reuseDraft.resolution])].filter(value => imageReuse || value !== "auto").map((resolution) => <option key={resolution} value={resolution}>{resolutionLabel(resolution)}</option>)}</select></label>
+            {!imageReuse && <label>时长（秒）<input type="number" min={reuseProfile?.minDuration ?? 4} max={reuseProfile?.maxDuration ?? 30} value={reuseDraft.duration} onChange={(event) => setReuseDraft((current) => current && ({ ...current, duration: Number(event.target.value) }))} /></label>}
+            <label>{imageReuse ? "独立任务数" : "生成条数"}<input aria-label={imageReuse ? "独立任务数" : "生成条数"} type="number" min="1" max="20" value={reuseDraft.count} onChange={(event) => setReuseDraft((current) => current && ({ ...current, count: Number(event.target.value) }))} /></label>
+            {!imageReuse && reuseProfile && reuseProfile.videoFormats.length > 1 && <label>视频格式<select disabled={Boolean(reuseDraft.draftMode)} value={reuseDraft.videoFormat} onChange={(event) => setReuseDraft((current) => current && ({ ...current, videoFormat: event.target.value as Project["videoFormat"] }))}>{reuseProfile.videoFormats.map((format) => <option key={format} value={format}>{format.toUpperCase()}</option>)}</select></label>}
+            {!imageReuse && <label className="result-audio-toggle"><input type="checkbox" checked={reuseDraft.audioEnabled} onChange={(event) => setReuseDraft((current) => current && ({ ...current, audioEnabled: event.target.checked }))} />生成声音</label>}
+            {(imageReuse || reuseProfile?.networkSearchSupported) && <label className="result-audio-toggle"><input type="checkbox" checked={reuseDraft.networkEnabled} onChange={(event) => setReuseDraft((current) => current && ({ ...current, networkEnabled: event.target.checked }))} />联网搜索</label>}
+            {imageReuse && <>
+              <label className="result-audio-toggle"><input type="checkbox" checked={reuseDraft.autoPortraitAudit} onChange={(event) => setReuseDraft((current) => current && ({ ...current, autoPortraitAudit: event.target.checked }))} />自动图片人像审核</label>
+              <label className="result-audio-toggle"><input type="checkbox" checked={reuseDraft.promptOptimizer} onChange={(event) => setReuseDraft((current) => current && ({ ...current, promptOptimizer: event.target.checked }))} />提示词优化</label>
+              <p className="result-reuse-note">保持原参考图顺序，在原项目／会话中创建新任务，不改动工作台。每条出图数量以官方模型契约为准；审核或参数无法等效传递时停止，不关闭审核兜底。</p>
+            </>}
+          </fieldset> : <div className="result-parameter-chips"><span>{reuseDraft.modelName}</span><span>{reuseDraft.aspectRatio}</span><span>{reuseDraft.resolution === "auto" ? "自动分辨率" : resolutionLabel(reuseDraft.resolution)}</span>{viewer.mediaKind === "image" && reuseDraft.imageBackground !== undefined && <span>背景：{imageBackgroundLabel(reuseDraft.imageBackground)}</span>}{viewer.mediaKind !== "image" && <><span>{reuseDraft.duration} 秒</span><span>{reuseDraft.audioEnabled ? "有声" : "无声"}</span><span>{reuseDraft.videoFormat.toUpperCase()}</span></>}{reuseDraft.networkEnabled && <span>已联网</span>}</div>}</section>
+          {reuseError && <p role="alert" className="danger-text">{reuseError}</p>}
+          <div className="result-reuse-actions">{canReuse ? !reuseEditing ? <button className="button primary full" onClick={() => { reuseRequest.current = crypto.randomUUID(); setReuseError(""); setReuseEditing(true); }}><Repeat2 size={16} />复用并编辑</button> : <><button className="button ghost" disabled={reuseSubmitting} onClick={() => setReuseEditing(false)}>取消编辑</button><button className="button primary" disabled={reuseSubmitting || !reuseDraft.prompt.trim() || !Number.isInteger(reuseDraft.count) || reuseDraft.count < 1 || reuseDraft.count > 20} onClick={async () => {
+            if (reuseSubmitting) return;
+            setReuseSubmitting(true); setReuseError("");
+            try { await run(async () => {
+              try { await window.xinying.results.reuse(viewer.id, { ...reuseDraft, ...(imageReuse ? { requestId: reuseRequest.current! } : {}) }); }
+              catch (error) { setReuseError(userFacingError(error)); throw error; }
+              closeViewer();
+            }, `已加入 ${reuseDraft.count} 条生成任务，请在任务队列查看实际提交状态`); }
+            finally { setReuseSubmitting(false); }
+          }}><Send size={16} />{reuseSubmitting ? "确认中…" : `提交生成 ${reuseDraft.count} 条`}</button></> : <p>{viewer.source === "project" ? "项目素材库中的全员素材没有对应生成会话，不能直接复用提交。" : imageReuse ? imageReuseIssue : "此官方直连结果暂不支持网页复用编辑；可在原 AI 方案中修改并确认新一批。"}</p>}</div>
+          </>}
         </aside>
       </div>
     </section></div>, document.body)}

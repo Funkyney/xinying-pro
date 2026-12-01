@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "version": "3.14.10",
+  "distribution": "Astral python-build-standalone install_only_stripped",
+  "releaseTag": "20261124",
+  "sourceCommit": "48d61fcd7d85d7013b95576f62f779008c316a63",
+  "releaseUrl": "https://github.com/astral-sh/python-build-standalone/releases/tag/20261124",
+  "maximumExpandedBytes": 268435456,
+  "maximumEntries": 15000,
+  "targets": {
+    "darwin-arm64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.14.10%2B20261124-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "archiveBytes": 26957069,
+      "archiveSha256": "81fca81fcc8a715288fd12286b66bbdaaf4a0db6818bc91826ddbcffae2ac2cf",
+      "executable": "python/bin/python3.14",
+      "fullBuild": {
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.14.10%2B20261124-aarch64-apple-darwin-pgo%2Blto-full.tar.zst",
+        "archiveBytes": 63956835,
+        "archiveSha256": "78d8599bafd4d505618dfe170f86d2acf4e0f3619de6280e9112ca0d7f705733",
+        "metadataSha256": "ce559e0b6df7710e4337fa8017f4dac9571a17d37a2826eee78b7edb47d8f0de"
+      }
+    },
+    "darwin-x64": {
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.14.10%2B20261124-x86_64-apple-darwin-install_only_stripped.tar.gz",
+      "archiveBytes": 27077714,
+      "archiveSha256": "8198777467d9d3900417dc1cfd9d512956deaebabe293d08aea5cfa5c70d6957",
+      "executable": "python/bin/python3.14",
+      "fullBuild": {
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.14.10%2B20261124-x86_64-apple-darwin-pgo%2Blto-full.tar.zst",
+        "archiveBytes": 63428467,
+        "archiveSha256": "a7ef455039f2936940c130050378d6c829455ed2be40c97da3af25cd8fded173",
+        "metadataSha256": "707520ea818d551cd2d485e5308b887c782a3d679fab19665f9984b4ebbef9da"
+      }
+    }
+  }
+}

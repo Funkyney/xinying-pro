@@ -1,0 +1,45 @@
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import { describe, expect, it } from "vitest";
+
+const require = createRequire(import.meta.url);
+const { load } = require("js-yaml") as { load(source: string): any };
+const workflow = load(fs.readFileSync(".github/workflows/release.yml", "utf8"));
+
+describe("Windows-first release", () => {
+  it("defaults both push and manual releases to Windows, leaving Mac explicitly opt-in", () => {
+    expect(workflow.on.push.branches).toEqual(["main"]);
+    expect(workflow.on.workflow_dispatch.inputs.platforms.default).toBe("windows");
+    expect(workflow.on.workflow_dispatch.inputs.platforms.options).toEqual(["windows", "all"]);
+    expect(workflow.jobs.macos.if).toBe("github.event_name == 'workflow_dispatch' && inputs.platforms == 'all'");
+  });
+
+  it("never publishes after a failed/cancelled build, but allows an intentionally skipped Mac build", () => {
+    const gate = workflow.jobs.release.if;
+    expect(gate).toContain("!cancelled()");
+    expect(gate).toContain("needs.prepare.result == 'success'");
+    expect(gate).toContain("needs.windows.result == 'success'");
+    expect(gate).toContain("needs.macos.result == 'success' || needs.macos.result == 'skipped'");
+    expect(workflow.jobs.windows.needs).toEqual(["prepare", "verify"]);
+  });
+
+  it("preserves old Mac binaries and their metadata together, not a dangling latest-mac.yml", () => {
+    const carry = workflow.jobs.release.steps.find((step: any) => step.name === "Preserve the existing Mac update channel unchanged");
+    expect(carry.if).toBe("needs.macos.result == 'skipped'");
+    for (const pattern of ["latest-mac.yml", "*-mac-*.dmg", "*-mac-*.dmg.blockmap", "*-mac-*.zip", "*-mac-*.zip.blockmap"]) {
+      expect(carry.run).toContain(`--pattern '${pattern}'`);
+    }
+    expect(carry.run).toContain("set -euo pipefail");
+    expect(carry.run).not.toMatch(/sed |npm version|--clobber/);
+    expect(carry.run).toContain("test -s artifacts/latest-mac.yml");
+  });
+
+  it("uploads the complete draft before making the stable update visible", () => {
+    const publish = workflow.jobs.release.steps.at(-1).run as string;
+    expect(publish).toContain("--draft");
+    expect(publish).toContain("--notes-file docs/releases/windows-ai-client.md");
+    expect(publish).toContain("--draft=false --latest");
+    expect(publish.indexOf("gh release edit")).toBeGreaterThan(publish.indexOf("gh release create"));
+    expect(fs.existsSync("docs/releases/windows-ai-client.md")).toBe(true);
+  });
+});

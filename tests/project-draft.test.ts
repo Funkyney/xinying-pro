@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Project } from "../src/shared/contracts";
-import { mergeProjectDraft, projectDraft, projectDraftPatch, recoverProjectDraft } from "../src/shared/project-draft";
+import { mergeProjectDraft, projectDraft, projectDraftPatch, projectGenerationSettings, recoverProjectDraft, resolveProjectDraft } from "../src/shared/project-draft";
 
 const project = (overrides: Partial<Project> = {}): Project => ({
   id: "one", name: "测试项目", description: "", prompt: "旧提示词", modelName: "Seedance 2.5 全能参考",
@@ -11,6 +11,21 @@ const project = (overrides: Partial<Project> = {}): Project => ({
 });
 
 describe("project draft conflict protection", () => {
+  it("freezes every generation field including inherited false and model defaults without project metadata", () => {
+    const base = project({ audioEnabled: false, networkEnabled: false, autoPortraitAudit: false, promptOptimizer: true });
+    const before = structuredClone(base);
+    const settings = projectGenerationSettings(resolveProjectDraft(base, { duration: 12, autoPortraitAudit: undefined }));
+    expect(settings).toEqual({ modelName: base.modelName, mode: "reference-to-video", aspectRatio: "16:9", duration: 12,
+      resolution: "480p", audioEnabled: false, videoFormat: "mp4", networkEnabled: false, imageBackground: "default",
+      autoPortraitAudit: false, promptOptimizer: true, draftMode: false, smartBalance: false, inspiration: {} });
+    expect(base).toEqual(before);
+    for (const key of ["id", "name", "description", "prompt", "platformUrl", "platformProjectId", "platformWorkspaceId", "portraitIds", "materialOrder", "historySource", "status", "createdAt", "updatedAt"]) expect(settings).not.toHaveProperty(key);
+  });
+
+  it.each(["default", "opaque", "transparent"] as const)("preserves explicit image background %s", imageBackground => {
+    expect(projectGenerationSettings(project({ imageBackground })).imageBackground).toBe(imageBackground);
+  });
+
   it("keeps unsaved prompt and settings while accepting unrelated remote material edits", () => {
     const base = projectDraft(project());
     const local = { ...base, prompt: "刚输入的提示词", duration: 8 };

@@ -5,8 +5,9 @@ export function nativeImageAuditEnabled(options: GenerationOptions & { modelName
   return options.autoPortraitAudit ?? /^Seedance 2\.(?:0|5)\s/.test(options.modelName ?? "");
 }
 
-export function generationOptions(options: GenerationOptions & { modelName?: string }): Required<GenerationOptions> {
+export function generationOptions(options: GenerationOptions & { modelName?: string }): Required<Omit<GenerationOptions, "imageBackground">> & Pick<GenerationOptions, "imageBackground"> {
   return {
+    ...(options.imageBackground !== undefined ? { imageBackground: options.imageBackground } : {}),
     autoPortraitAudit: nativeImageAuditEnabled(options),
     promptOptimizer: options.promptOptimizer ?? false,
     draftMode: options.draftMode ?? false,

@@ -46,7 +46,7 @@ describe("director run", () => {
         service.listJobs().filter((job) => job.kind === "generation").forEach((job, index) => {
           service.updateJob(job.id, {
             status: "running",
-            platformTaskId: `chat:p:s:${index}`,
+            platformTaskId: `chat:platform-project:test-session:${index}`,
             progressLabel: "已在心影生成中",
           });
         });
@@ -90,7 +90,7 @@ describe("director run", () => {
       sleep: async () => {
         service.listJobsByKind("generation").forEach((job) => service.updateJob(job.id, {
           status: "running",
-          platformTaskId: "chat:p:s:0",
+          platformTaskId: "chat:platform-project:test-session:0",
         }));
       },
     };
@@ -188,6 +188,7 @@ describe("director run", () => {
       const second = runDirectorManifest(service, manifest, options);
       expect(first).toBe(second);
       await expect(runDirectorManifest(service, manifest, { ...options, count: 2 })).rejects.toMatchObject({ code: "DIRECTOR_RUN_KEY_CONFLICT" });
+      await expect(runDirectorManifest(service, { ...manifest, prompt: "不同提示词，不能复用同一个请求" }, options)).rejects.toMatchObject({ code: "DIRECTOR_RUN_KEY_CONFLICT" });
       ready();
       const [a, b] = await Promise.all([first, second]);
       expect(a.batch.jobs).toEqual(b.batch.jobs);

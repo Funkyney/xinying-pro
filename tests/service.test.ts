@@ -168,6 +168,27 @@ describe("XinyingService", () => {
     expect(library.every((asset) => fs.existsSync(asset.filePath))).toBe(true);
   });
 
+  it("preserves WebP originals across manual import, history selection, replacement and shared-library reuse", () => {
+    const source = fixture("person.WEBP", "webp-original-bytes"), replacement = fixture("scene.webp", "replacement-webp-bytes");
+    const project = service.createProject({ name: "WebP素材", prompt: "@图1 保持人物与场景", autoPortraitAudit: true });
+    const [reference] = service.addReferences(project.id, [source]);
+    expect(reference).toMatchObject({ mimeType: "image/webp", name: "person.WEBP" });
+    expect(fs.readFileSync(reference.filePath)).toEqual(fs.readFileSync(source));
+    expect(service.selectHistoryReferences(project.id, [source]).map(item => item.id)).toEqual([reference.id]);
+    expect(service.mediaAnalysisCache([source])[0]).toMatchObject({ mimeType: "image/webp", mediaKind: "image" });
+    const [shared] = service.listSharedMedia();
+    const secondProject = service.createProject({ name: "共享WebP", prompt: "@图1", autoPortraitAudit: true });
+    const [reused] = service.addSharedMediaToProject(secondProject.id, shared.id);
+    expect(reused.mimeType).toBe("image/webp"); expect(fs.readFileSync(reused.filePath)).toEqual(fs.readFileSync(source));
+    const replaced = service.replaceReference(reference.id, replacement);
+    expect(replaced.mimeType).toBe("image/webp"); expect(replaced.position).toBe(reference.position);
+    expect(fs.readFileSync(replaced.filePath)).toEqual(fs.readFileSync(replacement));
+    expect(service.batchReplaceReferences(project.id, [source])[0].mimeType).toBe("image/webp");
+    const preview = service.previewSubmission(project.id);
+    expect(preview.ready).toBe(true); expect(preview.references[0].mimeType).toBe("image/webp");
+    expect(fs.readFileSync(source, "utf8")).toBe("webp-original-bytes"); expect(service.listJobs()).toEqual([]);
+  });
+
   it("reuses shared media across projects without coupling project copies to the library master", () => {
     const source = fixture("shared-product.png", "shared-product-image");
     const [shared] = service.addSharedMedia([source]);
@@ -540,6 +561,20 @@ describe("XinyingService", () => {
     expect(job.parameters.videoFormat).toBe("mp4");
     expect(job.parameters.networkEnabled).toBe(true);
     expect(service.listJobEvents(job.id)[0].code).toBe("JOB_QUEUED");
+  });
+
+  it("persists the selected Seedance 2.5 edition in projects and immutable job snapshots", () => {
+    const project = service.createProject({ name: "版本切换", prompt: "固定机位，产品缓慢旋转", mode: "text-to-video", duration: 30,
+      resolution: "4k", videoFormat: "mov", networkEnabled: true, autoPortraitAudit: true });
+    service.updateProject(project.id, { modelName: "Seedance 2.5 全能参考(海外版)" });
+    expect(service.getProject(project.id)).toMatchObject({ modelName: "Seedance 2.5 全能参考(海外版)", duration: 30,
+      resolution: "4k", videoFormat: "mov", networkEnabled: true, autoPortraitAudit: true, prompt: project.prompt });
+    const overseasJob = service.submitGeneration(project.id);
+    expect(overseasJob.parameters.modelName).toBe("Seedance 2.5 全能参考(海外版)");
+    service.updateProject(project.id, { modelName: "Seedance 2.5 全能参考" });
+    expect(service.getJob(overseasJob.id).parameters.modelName).toBe("Seedance 2.5 全能参考(海外版)");
+    expect(service.submitGeneration(project.id).parameters.modelName).toBe("Seedance 2.5 全能参考");
+    expect(() => service.updateProject(project.id, { modelName: "Seedance 2.5 全能参考(海外版)", duration: 31 })).toThrow();
   });
 
   it("persists Seedance 2.5 MOV and network-search settings into queued jobs", () => {
@@ -997,6 +1032,43 @@ describe("XinyingService", () => {
 
     expect(service.listPlatformPortraits(workspaceId).filter((portrait) => portrait.available)).toHaveLength(120);
     expect(service.listPlatformPortraits(workspaceId)[0].ownerType).toBe("public");
+  });
+
+  it("retires only a proven ambiguous legacy portrait alias and preserves the original project selection", () => {
+    const legacy = {id:"old-thumbnail-only",displayName:"合成重复角色",previewUrl:"https://blueai-video-global.bluemediacdn.com/same.png",platformAssetId:"same",
+      workspaceId:"workspace-team",ownerType:"team" as const,mediaKind:"image" as const,sortOrder:0,deleteSortOrder:0,canDelete:true,available:true,lastSeenAt:"2026-12-01T00:00:00Z"};
+    service.syncPlatformPortraits([legacy],"workspace-team");
+    const project = service.createProject({name:"保留既有角色方案",prompt:"@图1 微笑",portraitIds:[legacy.id]});
+    const before = service.getProject(project.id);
+    service.syncPlatformPortraits([
+      {...legacy,id:"exact-local-a",officialPortraitId:"official-a"},
+      {...legacy,id:"exact-local-b",officialPortraitId:"official-b"},
+    ],"workspace-team",false);
+    const stored = service.listPlatformPortraits("workspace-team");
+    expect(stored.filter(r=>r.available).map(r=>r.officialPortraitId).sort()).toEqual(["official-a","official-b"]);
+    expect(stored.find(r=>r.id===legacy.id)).toMatchObject({available:false,canDelete:false});
+    expect(service.getProject(project.id)).toEqual(before);
+    expect(()=>service.validatePlatformPortraitDeletion([legacy.id],"workspace-team")).toThrow();
+    expect(service.listJobs()).toEqual([]);
+  });
+
+  it("keeps an explicit official portrait's old local ID across duplicate-content syncs without rebinding another project", () => {
+    const legacy = {id:"old-explicit-local",officialPortraitId:"official-b",displayName:"合成重复角色",previewUrl:"https://blueai-video-global.bluemediacdn.com/same.png",platformAssetId:"same",
+      workspaceId:"workspace-team",ownerType:"team" as const,mediaKind:"image" as const,sortOrder:0,deleteSortOrder:0,canDelete:true,available:true,lastSeenAt:"2026-12-01T00:00:00Z"};
+    service.syncPlatformPortraits([legacy],"workspace-team");
+    const project = service.createProject({name:"保留明确角色",prompt:"@图1 微笑",portraitIds:[legacy.id]});
+    const before = service.getProject(project.id);
+    service.syncPlatformPortraits([
+      {...legacy,id:"new-local-a",officialPortraitId:"official-a"},
+      {...legacy,id:"new-local-b",officialPortraitId:"official-b"},
+    ],"workspace-team",false);
+    const rows = service.listPlatformPortraits("workspace-team").filter(r=>r.available);
+    expect(rows).toHaveLength(2);
+    expect(rows.find(r=>r.officialPortraitId==="official-b")?.id).toBe(legacy.id);
+    expect(service.getProject(project.id)).toEqual(before);
+    const next = service.syncPlatformPortraits(rows.map(r=>({...r,id:`next-${r.officialPortraitId}`})),"workspace-team",false).filter(r=>r.available);
+    expect(next.map(r=>[r.id,r.officialPortraitId])).toEqual(rows.map(r=>[r.id,r.officialPortraitId]));
+    expect(service.listJobs()).toEqual([]);
   });
 
   it("validates remote deletion permissions and removes deleted portraits from live projects only", () => {

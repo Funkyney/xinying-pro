@@ -6,6 +6,7 @@ import type { SelectorPack } from "./selector-pack";
 import { classifyPlatformNavigation } from "./platform-navigation";
 import { AsyncOperationQueue } from "./async-operation-queue";
 import { backgroundAutomationBounds } from "./platform-layout";
+import { webGenerationUrl } from "./web-generation-url";
 
 const ALLOWED_HOSTS = [
   "blueaivideo.com",
@@ -339,10 +340,7 @@ export class PlatformViewManager {
   }
 
   async openUrl(rawUrl: string): Promise<void> {
-    const url = new URL(rawUrl);
-    if (url.hostname !== "blueaivideo.com" || !["/avpAgent", "/agentlab"].includes(url.pathname) || !isAllowedUrl(url.toString())) {
-      throw new Error("只能在兼容模式中打开心影 avpAgent 会话链接");
-    }
+    const url = webGenerationUrl(rawUrl);
     this.cancelLogin();
     await this.view.webContents.loadURL(url.toString());
     this.show();

@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "version": "8.1.3",
+  "sourceUrl": "https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz",
+  "sourceSha256": "7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3",
+  "signingFingerprint": "FCF986EA15E6E293A5644F10B4322F04D67658D8",
+  "license": "LGPL-2.1-or-later",
+  "zlib": {
+    "version": "1.4",
+    "sourceUrl": "https://zlib.net/zlib-1.4.tar.xz",
+    "sourceSha256": "4f11c512053d7bab8d9e9b89bde3575add3e4c50a383b42ef6cb837035fc5a7c",
+    "license": "Zlib"
+  },
+  "configure": [
+    "--disable-autodetect",
+    "--disable-gpl",
+    "--disable-nonfree",
+    "--disable-version3",
+    "--disable-shared",
+    "--enable-static",
+    "--enable-zlib",
+    "--disable-doc",
+    "--disable-debug",
+    "--disable-network",
+    "--disable-x86asm",
+    "--disable-avdevice",
+    "--disable-hwaccels",
+    "--disable-ffplay",
+    "--disable-encoders",
+    "--enable-encoder=mjpeg,png,pcm_s16le",
+    "--disable-muxers",
+    "--enable-muxer=image2,image2pipe,wav",
+    "--disable-demuxers",
+    "--enable-demuxer=mov,matroska,wav,mp3,flac,ogg,aac",
+    "--disable-protocols",
+    "--enable-protocol=file,pipe",
+    "--disable-filters",
+    "--enable-filter=scale,format,aresample,anull,null"
+  ]
+}

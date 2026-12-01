@@ -14,6 +14,7 @@ describe("InteractionGate", () => {
 describe("userFacingError", () => {
   it("removes Electron IPC implementation details", () => {
     expect(userFacingError(new Error("Error invoking remote method 'platform-projects:sync': Error: 同步失败"))).toBe("同步失败");
+    expect(userFacingError(new Error("Error invoking remote method 'official-mcp:create-directory-conversation': AppError: 绑定官方会话失败"))).toBe("绑定官方会话失败");
   });
 
   it("keeps a regular application error intact", () => {

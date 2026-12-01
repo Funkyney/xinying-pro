@@ -124,6 +124,13 @@ describe("Playwright adapter task references", () => {
     })).toBe(false);
   });
 
+  it("never matches a different official role merely because its cover and name are identical", () => {
+    const portrait = { displayName: "相同角色", previewUrl: "https://cdn.bluemediacdn.com/shared.png", platformAssetId: "shared", officialPortraitId: "portrait-correct" };
+    const different = { displayName: portrait.displayName, previewUrl: portrait.previewUrl, officialPortraitId: "portrait-other" };
+    expect(adapterInternals.platformPortraitCardMatches(portrait, different)).toBe(false);
+    expect(adapterInternals.platformPortraitCardMatches(portrait, { ...different, officialPortraitId: "portrait-correct" })).toBe(true);
+  });
+
   it("matches renamed Heart portrait approvals by the uploaded file fingerprint", () => {
     const records = adapterInternals.platformPortraitApiRecords({
       code: 0,
@@ -367,6 +374,17 @@ describe("Playwright adapter task references", () => {
       previewUrl: "",
       platformAssetId: "unknown",
     }, records)).toEqual({ record: null, ambiguous: false });
+  });
+
+  it("uses the exact official portrait ID for identical-looking roles and refuses substitution or inferred deletion", () => {
+    const records = adapterInternals.platformPortraitApiRecords({data:{portraits:[
+      {portrait_id:"same-source-a",display_name:"同封面角色",thumbnail_url:"https://cdn.bluemediacdn.com/same.png",asset_type:"Image"},
+      {portrait_id:"same-source-b",display_name:"同封面角色",thumbnail_url:"https://cdn.bluemediacdn.com/same.png",asset_type:"Image"},
+    ]}});
+    const portrait = {displayName:"同封面角色",previewUrl:"https://cdn.bluemediacdn.com/same.png",platformAssetId:"same",officialPortraitId:"same-source-b"};
+    expect(adapterInternals.matchSyncedPlatformPortraitApiRecord(portrait,records)).toEqual({record:records[1],ambiguous:false});
+    expect(adapterInternals.matchSyncedPlatformPortraitApiRecord(portrait,records.slice(0,1))).toEqual({record:null,ambiguous:true});
+    expect(adapterInternals.matchSyncedPlatformPortraitApiRecord(portrait,[])).toEqual({record:null,ambiguous:true});
   });
 
   it("does not treat an untouched portrait select placeholder as a valid other value", () => {

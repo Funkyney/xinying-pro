@@ -39,9 +39,11 @@
 .studio-model-picker .model-choice.active { background: var(--ios27-glass-bg); border-color: var(--ios27-label); box-shadow: inset 0 1px 0 var(--ios27-glass-specular-color); }
 .studio-model-picker .model-choice strong { display: flex; width: 100%; justify-content: space-between; align-items: center; color: var(--ios27-label); font-size: 13px; letter-spacing: .01em; }
 .studio-model-picker .model-choice span { color: var(--ios27-secondary-label); font-size: 11px; line-height: 1.6; }
+.studio-model-edition, .studio-image-model { display: grid; gap: 8px; margin-top: 16px; color: var(--ios27-secondary-label); font-size: 12px; }
 .studio-model-options.form-grid { min-width: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 16px; padding: 0; }
 .studio-model-options > label { min-width: 0; gap: 8px; }
-.studio-model-options select { width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; font-size: 12px; }
+.image-background-control small { min-width: 0; color: var(--ios27-secondary-label); font-size: .75rem; font-weight: 400; line-height: 1.5; overflow-wrap: anywhere; }
+.studio-model-options select, .studio-model-edition select, .studio-image-model select { width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; font-size: 12px; }
 .studio-draft-note { margin: 0; grid-column: 1 / -1; color: var(--ios27-secondary-label); font-size: 12px; }
 .studio-media-switches, .studio-advanced-panel .advanced-generation-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; }
 .studio-advanced-panel .switch-row { min-width: 0; min-height: 82px; margin: 0; padding: 16px 0; gap: 16px; border: 0; border-bottom: 1px solid var(--ios27-separator); border-radius: 0; background: transparent; box-shadow: none; }
@@ -75,6 +77,9 @@
 .studio-status-link[data-attention="true"] .studio-submission-label { color: var(--ios27-accent-strong); }
 .studio-status-link:focus-visible { outline: 2px solid var(--ios27-accent); outline-offset: 3px; }
 .studio-status-link:active { opacity: .7; }
+.web-composer-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--ios27-secondary-label); }
+.web-composer-check > .button { padding: 4px 8px; min-height: 28px; font-size: 11px; color: inherit; }
+.web-composer-check > small { font-size: 11px; overflow-wrap: anywhere; }
 .studio-disclosure-toggle:focus-visible, .studio-parameter-tabs > button:focus-visible, .studio-model-picker .model-choice:focus-visible { outline: 2px solid var(--ios27-accent); outline-offset: 3px; }
 .studio-disclosure-toggle:active, .studio-parameter-tabs > button:active, .studio-model-picker .model-choice:active { transform: scale(.98); }
 
