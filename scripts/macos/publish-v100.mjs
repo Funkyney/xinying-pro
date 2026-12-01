@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import yaml from "js-yaml";
 
 const repository = "Funkyney/xinying-pro", tag = "v1.0.0";
@@ -26,6 +27,8 @@ const preserved = {
 };
 const gh = (...args) => execFileSync("gh", args, { encoding: "utf8", maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
 const api = endpoint => JSON.parse(gh("api", `repos/${repository}/${endpoint}`));
+// Read only pinned, successful CI jobs into memory, never render their ANSI data.
+export const verificationLogArguments = id => ["api", `repos/${repository}/actions/jobs/${id}/logs`, "--allow-escape-sequences"];
 function release() {
   const current = api(`releases/tags/${tag}`);
   assert.equal(current.draft, false); assert.equal(current.prerelease, false);
@@ -58,7 +61,7 @@ export function verifyEvidence(readApi, readLogs) {
   assert.equal(jobs.length, 2);
   for (const [name, arch] of [["native (macos-15-intel, x86_64)", "x64"], ["native (macos-26, arm64)", "arm64"]]) {
     const job = jobs.find(item => item.name === name); assert.equal(job?.conclusion, "success", name);
-    const logs = readLogs(job.id);
+    const logs = stripVTControlCharacters(readLogs(job.id));
     assert.ok(logs.includes(`Downloading artifact '${artifact}' from '${repository}'`));
     assert.ok(logs.includes(`SHA256 digest of downloaded artifact is ${artifactDigest}`));
     for (const fragment of [`"arch": "${arch}"`, '"appVersion": "1.0.0"', '"nativeDirectorEngineExecuted": true',
@@ -95,7 +98,7 @@ export async function inspectAssets(directory) {
 }
 async function main() {
   assert.equal(process.env.GITHUB_REPOSITORY, repository);
-  verifyEvidence(api, id => gh("api", `repos/${repository}/actions/jobs/${id}/logs`));
+  verifyEvidence(api, id => gh(...verificationLogArguments(id)));
   let current = release();
   if (process.argv[2] === "--check-evidence") { console.log(JSON.stringify({ ok: true, producer, verification, artifact, source })); return; }
   assert.equal(process.argv[2], "--publish"); assert.equal(process.argv.length, 4);

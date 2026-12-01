@@ -6,7 +6,7 @@ import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import yaml from "js-yaml";
 // @ts-expect-error Release utility intentionally uses executable ESM.
-import { inspectAssets, names, verifyEvidence } from "../scripts/macos/publish-v100.mjs";
+import { inspectAssets, names, verifyEvidence, verificationLogArguments } from "../scripts/macos/publish-v100.mjs";
 
 const producer = "46734332827", verification = "46742965942", artifact = 15539175311;
 const artifactDigest = "375c9ff4bff80c29aed15d54caafbd0e954282747bae6e30a28c67ff1ef77a3c";
@@ -29,6 +29,8 @@ describe("Mac-only 1.0.0 publication gates", () => {
   afterEach(() => { if (temporary) { expect(path.dirname(temporary)).toBe(os.tmpdir()); expect(path.basename(temporary)).toMatch(/^mac-release-fixture-/); fs.rmSync(temporary, { recursive: true, force: true }); temporary = undefined; } });
   it("requires two successful native runs of the exact artifact and exact tooling commits", () => {
     const valid = evidence(); expect(() => verifyEvidence(valid.api, valid.log)).not.toThrow();
+    expect(verificationLogArguments(1)).toEqual(["api", "repos/Funkyney/xinying-pro/actions/jobs/1/logs", "--allow-escape-sequences"]);
+    expect(() => verifyEvidence(valid.api, (id: number) => `\x1b[36m${valid.log(id)}\x1b[0m`)).not.toThrow();
     for (const alter of [
       (x: any) => { x[`actions/runs/${verification}`].conclusion = "failure"; },
       (x: any) => { x[`actions/runs/${verification}`].head_sha = "different"; },
