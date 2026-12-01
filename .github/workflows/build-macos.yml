@@ -1,0 +1,111 @@
+name: Build and verify macOS release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to build without replacing Windows assets
+        required: true
+        default: v1.0.0
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xinying-pro-macos-candidate
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      HAS_MAC_CERTIFICATE: ${{ secrets.MAC_CSC_LINK != '' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_tag }}
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: .mac-release-tools
+          sparse-checkout: scripts/macos
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Verify immutable release source
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e 'const p=require("./package.json");if(process.env.RELEASE_TAG!=="v"+p.version||!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(p.version))throw Error("Release tag/version mismatch");console.log(JSON.stringify({version:p.version,source:process.env.RELEASE_TAG}));'
+          git rev-parse HEAD
+      - run: npm ci
+      - run: npm run build
+      - run: npm run prepare:ai-engine-mac
+      - run: npm run build:media
+      - run: npm run verify:media-bundle
+      - run: npm run build:python-darwin-sources
+      - run: npm run build:python-darwin-bundle
+      - run: npm run verify:python-darwin-bundle
+      - name: Build unsigned macOS candidate
+        if: env.HAS_MAC_CERTIFICATE != 'true'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder --mac dmg zip --universal --publish never
+      - name: Build signed macOS candidate
+        if: env.HAS_MAC_CERTIFICATE == 'true'
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npx electron-builder --mac dmg zip --universal --publish never
+      - name: Execute actual packaged Intel components
+        run: |
+          npm run verify:media-packaged -- "release/mac-universal/心影Pro.app"
+          node .mac-release-tools/scripts/macos/verify-packaged.mjs "release/mac-universal/心影Pro.app"
+          npm run verify:codex-e2e
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ inputs.release_tag }}
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.blockmap
+            release/latest-mac.yml
+  apple-silicon:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_tag }}
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: .mac-release-tools
+          sparse-checkout: scripts/macos
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-${{ inputs.release_tag }}
+          path: release-assets
+      - name: Verify Apple Silicon host and unpack the same release artifact
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "arm64"
+          mkdir -p release/mac-universal
+          ditto -x -k release-assets/*-mac-universal.zip release/mac-universal
+      - name: Execute actual packaged Apple Silicon components
+        run: |
+          node scripts/media/verify-packaged.mjs "release/mac-universal/心影Pro.app"
+          node .mac-release-tools/scripts/macos/verify-packaged.mjs "release/mac-universal/心影Pro.app"
