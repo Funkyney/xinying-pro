@@ -47,7 +47,18 @@ jobs:
       - run: npm run typecheck
       - run: npm run build:python -- --target win32-x64
       - run: npm run verify:python-bundle -- --target win32-x64
-      - run: npm run build:media
+      - name: Build media runtime with public failure diagnostics
+        shell: bash
+        run: |
+          set +e
+          npm run build:media > "$RUNNER_TEMP/xinying-media-build.log" 2>&1
+          BUILD_EXIT=$?
+          set -e
+          cat "$RUNNER_TEMP/xinying-media-build.log"
+          if [ "$BUILD_EXIT" -ne 0 ]; then
+            node -e 'const fs=require("node:fs"),path=require("node:path");const text=fs.readFileSync(path.join(process.env.RUNNER_TEMP,"xinying-media-build.log"),"utf8").slice(-12000).replace(/%/g,"%25").replace(/\r/g,"%0D").replace(/\n/g,"%0A");console.log("::error title=Public media runtime build failed::"+text);'
+            exit "$BUILD_EXIT"
+          fi
       - run: npm run verify:media-bundle
       - run: npm test
       - run: npm run build
