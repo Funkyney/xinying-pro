@@ -70,4 +70,15 @@ describe("isolated macOS candidate build", () => {
       expect(step.run).toContain('--config.mac.x64ArchFiles="$MAC_NATIVE_ARCH_FILES"');
     }
   });
+  it("gives unsigned distributions valid ad-hoc bundle integrity, not a claimed Apple identity", () => {
+    const unsigned = workflow.jobs.build.steps.find((step: any) => step.name === "Build unsigned macOS candidate");
+    expect(unsigned.run).toContain("--config.mac.identity=-");
+    expect(unsigned.run).toContain("--config.mac.entitlements=.mac-release-tools/scripts/macos/entitlements-adhoc.plist");
+    const entitlement = fs.readFileSync("scripts/macos/entitlements-adhoc.plist", "utf8");
+    expect(entitlement).toContain("com.apple.security.cs.disable-library-validation");
+    expect(entitlement).not.toMatch(/get-task-allow|application-groups|personal-information|files\./);
+    for (const job of Object.values(workflow.jobs) as any[]) {
+      expect(job.steps.some((step: any) => step.run?.includes("codesign --verify --deep --strict"))).toBe(true);
+    }
+  });
 });
