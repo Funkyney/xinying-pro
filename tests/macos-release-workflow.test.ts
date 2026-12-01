@@ -28,4 +28,19 @@ describe("isolated macOS candidate build", () => {
     expect(probe).toContain("providerCalls, 1"); expect(probe).toContain("https://fixture.invalid/v1");
     expect(probe).not.toMatch(/process\.env\.(?:OPENAI_API_KEY|GH_TOKEN)|xattr|spctl|disable.*gatekeeper/i);
   });
+  it("reuses only version-keyed media resources and always verifies them before saving", () => {
+    const steps = workflow.jobs.build.steps;
+    const restore = steps.findIndex((step: any) => step.uses === "actions/cache/restore@v4");
+    const build = steps.findIndex((step: any) => step.run?.includes("if ! npm run build:media; then"));
+    const verify = steps.findIndex((step: any) => step.run === "npm run verify:media-bundle");
+    const save = steps.findIndex((step: any) => step.uses === "actions/cache/save@v4");
+    expect(restore).toBeGreaterThan(-1); expect(build).toBeGreaterThan(restore);
+    expect(verify).toBeGreaterThan(build); expect(save).toBeGreaterThan(verify);
+    expect(steps[restore].with.key).toContain("hashFiles(");
+    expect(steps[restore].with).not.toHaveProperty("restore-keys");
+    expect(steps[build]).not.toHaveProperty("if"); expect(steps[verify]).not.toHaveProperty("if");
+    const diagnostics = steps.find((step: any) => step.name === "Preserve isolated build failure diagnostics");
+    expect(diagnostics.if).toBe("failure()");
+    expect(diagnostics.with.path).not.toMatch(/userData|key|profile|\.env|\.codex/);
+  });
 });

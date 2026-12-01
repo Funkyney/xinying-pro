@@ -45,8 +45,25 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run prepare:ai-engine-mac
-      - run: npm run build:media
+      - uses: actions/cache/restore@v4
+        id: media-cache
+        with:
+          path: vendor/media-tools/darwin-universal
+          key: macos-universal-media-${{ hashFiles('src/shared/media-toolchain.json', 'src/main/ai/media-binaries.ts', 'scripts/media/**') }}
+      - name: Build or verify pinned universal media tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! npm run build:media; then
+            find .media-build -name build.log -type f -exec tail -n 100 {} \;
+            exit 1
+          fi
       - run: npm run verify:media-bundle
+      - uses: actions/cache/save@v4
+        if: steps.media-cache.outputs.cache-hit != 'true'
+        with:
+          path: vendor/media-tools/darwin-universal
+          key: ${{ steps.media-cache.outputs.cache-primary-key }}
       - run: npm run build:python-darwin-sources
       - run: npm run build:python-darwin-bundle
       - run: npm run verify:python-darwin-bundle
@@ -79,6 +96,15 @@ jobs:
             release/*.zip
             release/*.blockmap
             release/latest-mac.yml
+      - name: Preserve isolated build failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ inputs.release_tag }}-build-diagnostics
+          if-no-files-found: ignore
+          path: |
+            .media-build/**/build.log
+            .media-build/**/ffbuild/config.log
   apple-silicon:
     needs: build
     runs-on: macos-15
