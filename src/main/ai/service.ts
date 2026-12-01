@@ -11,6 +11,7 @@ import { redactAiError } from "./security";
 import { AiSkillManager } from "./skills";
 import { leadingAiSkillInvocations } from "./skill-invocation";
 import { unloadAiThread } from "./thread-unload";
+import { resumeAiThread } from "./thread-resume";
 import { resolveSkillDependencies } from "./skill-dependency-resolution";
 import type { AiSkillDependencyResolution } from "../../shared/ai-contracts";
 import { AiWorkspaceService } from "./workspace";
@@ -531,8 +532,8 @@ export class AiDirectorService extends EventEmitter {
       execution.stage("engine");
       const rpc = await this.ensureRuntime(); current(); execution.stage("thread");
       if (!this.loadedThreads.has(threadId)) {
-        await rpc.request("thread/resume", { threadId, model: AI_MODEL, modelProvider: "xinying_pro", cwd: this.runtime.cwd(), sandbox: "read-only", approvalPolicy: "on-request",
-          developerInstructions: AI_DIRECTOR_INSTRUCTIONS + AI_SCRIPT_INSTRUCTIONS + AI_DOCUMENT_INSTRUCTIONS + AI_ARCHIVE_INSTRUCTIONS + AI_ARCHIVE_VIDEO_INSTRUCTIONS + AI_VIDEO_INSTRUCTIONS + AI_AUDIO_INSTRUCTIONS + AI_CREATIVE_INSTRUCTIONS + AI_REFERENCE_INSTRUCTIONS + AI_PROJECT_MEDIA_INSTRUCTIONS + AI_SKILL_REFERENCE_INSTRUCTIONS, excludeTurns: true });
+        await resumeAiThread(rpc, { threadId, model: AI_MODEL, modelProvider: "xinying_pro", cwd: this.runtime.cwd(), sandbox: "read-only", approvalPolicy: "on-request",
+          developerInstructions: AI_DIRECTOR_INSTRUCTIONS + AI_SCRIPT_INSTRUCTIONS + AI_DOCUMENT_INSTRUCTIONS + AI_ARCHIVE_INSTRUCTIONS + AI_ARCHIVE_VIDEO_INSTRUCTIONS + AI_VIDEO_INSTRUCTIONS + AI_AUDIO_INSTRUCTIONS + AI_CREATIVE_INSTRUCTIONS + AI_REFERENCE_INSTRUCTIONS + AI_PROJECT_MEDIA_INSTRUCTIONS + AI_SKILL_REFERENCE_INSTRUCTIONS, excludeTurns: true }, abort.signal);
         current(); this.loadedThreads.set(threadId, "[]");
       }
       this.skillContexts.delete(threadId); execution.stage("agent");
@@ -622,7 +623,7 @@ export class AiDirectorService extends EventEmitter {
         conversation = this.store.update(conversation.id, { engineThreadId: started.thread.id });
         this.loadedThreads.set(started.thread.id, skillScope);
       } else if (!this.loadedThreads.has(conversation.engineThreadId)) {
-        await rpc.request("thread/resume", { threadId: conversation.engineThreadId, model: AI_MODEL, modelProvider: "xinying_pro", cwd: this.runtime.cwd(), sandbox: "read-only", approvalPolicy: "on-request", developerInstructions: AI_DIRECTOR_INSTRUCTIONS + AI_SCRIPT_INSTRUCTIONS + AI_DOCUMENT_INSTRUCTIONS + AI_ARCHIVE_INSTRUCTIONS + AI_ARCHIVE_VIDEO_INSTRUCTIONS + AI_VIDEO_INSTRUCTIONS + AI_AUDIO_INSTRUCTIONS + AI_CREATIVE_INSTRUCTIONS + AI_REFERENCE_INSTRUCTIONS + AI_PROJECT_MEDIA_INSTRUCTIONS + AI_SKILL_REFERENCE_INSTRUCTIONS, excludeTurns: true });
+        await resumeAiThread(rpc, { threadId: conversation.engineThreadId, model: AI_MODEL, modelProvider: "xinying_pro", cwd: this.runtime.cwd(), sandbox: "read-only", approvalPolicy: "on-request", developerInstructions: AI_DIRECTOR_INSTRUCTIONS + AI_SCRIPT_INSTRUCTIONS + AI_DOCUMENT_INSTRUCTIONS + AI_ARCHIVE_INSTRUCTIONS + AI_ARCHIVE_VIDEO_INSTRUCTIONS + AI_VIDEO_INSTRUCTIONS + AI_AUDIO_INSTRUCTIONS + AI_CREATIVE_INSTRUCTIONS + AI_REFERENCE_INSTRUCTIONS + AI_PROJECT_MEDIA_INSTRUCTIONS + AI_SKILL_REFERENCE_INSTRUCTIONS, excludeTurns: true }, preparingAbort.signal);
         this.loadedThreads.set(conversation.engineThreadId, skillScope);
       }
       if (revision !== this.revision) throw new Error("AI 操作已停止");

@@ -282,7 +282,21 @@ describe("bundled official engine, isolated fixture provider (no real API or cha
     const requests: any[] = [], provider = vi.fn(async (_url: string | URL | Request, options?: RequestInit) => {
       requests.push(JSON.parse(String(options?.body))); return completion("隔离技能链路正常。");
     });
-    service = new AiDirectorService(store, new AiRuntime(path.join(root, "private-ai")), (url, key, tools) => new AiApiBridge(url, key, provider, tools));
+    const runtime = new AiRuntime(path.join(root, "private-ai")); let closingRejections = 0;
+    if (damage === "missing-root") {
+      const launch = runtime.launch.bind(runtime);
+      vi.spyOn(runtime, "launch").mockImplementation(connection => {
+        const rpc = launch(connection), request = rpc.request.bind(rpc);
+        vi.spyOn(rpc, "request").mockImplementation((method, params: any, timeout) => {
+          // Reproduce the native close-notification/registry-removal race
+          // deterministically, while all later RPCs use the real engine.
+          if (method === "thread/resume" && closingRejections++ === 0) return Promise.reject(Error(`thread ${params.threadId} is closing; retry thread/resume after the thread is closed`));
+          return request(method, params, timeout);
+        });
+        return rpc;
+      });
+    }
+    service = new AiDirectorService(store, runtime, (url, key, tools) => new AiApiBridge(url, key, provider, tools));
     const source = path.join(root, "source"); fs.mkdirSync(path.join(source, "skills/camera"), { recursive: true });
     fs.writeFileSync(path.join(source, "SKILL.md"), "---\nname: seedance-20\ndescription: fixture only\n---\nDAMAGED_SKILL_PRIVATE_MARKER\n");
     fs.writeFileSync(path.join(source, "skills/camera/SKILL.md"), "---\nname: camera-fixture\ndescription: fixture only\n---\nDAMAGED_CHILD_PRIVATE_MARKER\n");
@@ -302,6 +316,7 @@ describe("bundled official engine, isolated fixture provider (no real API or cha
     await service.send({ conversationId: id, text: "使用已选的健康技能。", skillName: "healthy-fixture" });
     await vi.waitFor(() => expect(store.get(id).messages.at(-1)?.status).toBe("completed"), { timeout: 30_000 });
     expect(requests).toHaveLength(2); expect(requests.every(request => request.model === AI_MODEL)).toBe(true);
+    if (damage === "missing-root") expect(closingRejections).toBeGreaterThanOrEqual(2);
     expect(JSON.stringify(requests[1])).toContain("HEALTHY_SELECTED_SKILL_MARKER");
     expect(JSON.stringify(requests)).not.toMatch(/DAMAGED_(?:SKILL|CHILD)_PRIVATE_MARKER/);
     expect(fs.readFileSync(path.join(source, "SKILL.md"), "utf8")).toContain("DAMAGED_SKILL_PRIVATE_MARKER");
