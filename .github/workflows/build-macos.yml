@@ -44,6 +44,11 @@ jobs:
           git rev-parse HEAD
       - run: npm ci
       - run: npm run build
+      - name: Fetch pinned Python originals with independent HTTPS transport
+        run: node .mac-release-tools/scripts/macos/prepare-python-downloads.mjs
+      - run: npm run build:python-darwin-sources
+      - run: npm run build:python-darwin-bundle
+      - run: npm run verify:python-darwin-bundle
       - run: npm run prepare:ai-engine-mac
       - uses: actions/cache/restore@v4
         id: media-cache
@@ -64,9 +69,6 @@ jobs:
         with:
           path: vendor/media-tools/darwin-universal
           key: ${{ steps.media-cache.outputs.cache-primary-key }}
-      - run: npm run build:python-darwin-sources
-      - run: npm run build:python-darwin-bundle
-      - run: npm run verify:python-darwin-bundle
       - name: Build unsigned macOS candidate
         if: env.HAS_MAC_CERTIFICATE != 'true'
         env:

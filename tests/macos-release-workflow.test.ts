@@ -43,4 +43,18 @@ describe("isolated macOS candidate build", () => {
     expect(diagnostics.if).toBe("failure()");
     expect(diagnostics.with.path).not.toMatch(/userData|key|profile|\.env|\.codex/);
   });
+  it("isolates source-download transport without changing release bytes or skipping provenance checks", () => {
+    const transport = fs.readFileSync("scripts/macos/prepare-python-downloads.mjs", "utf8");
+    expect(transport).toContain('"/usr/bin/curl", ["--disable"');
+    expect(transport).toContain('"--proto-redir", "=https"');
+    expect(transport).toContain("source.archiveBytes"); expect(transport).toContain("source.archiveSha256");
+    expect(transport).toContain("await verify(partial, source)");
+    expect(transport).not.toContain("process.env");
+    const steps = workflow.jobs.build.steps;
+    const transportStep = steps.findIndex((step: any) => step.run?.includes("prepare-python-downloads.mjs"));
+    const provenance = steps.findIndex((step: any) => step.run === "npm run build:python-darwin-sources");
+    const media = steps.findIndex((step: any) => step.name === "Build or verify pinned universal media tools");
+    expect(transportStep).toBeGreaterThan(-1); expect(provenance).toBeGreaterThan(transportStep);
+    expect(media).toBeGreaterThan(provenance);
+  });
 });
