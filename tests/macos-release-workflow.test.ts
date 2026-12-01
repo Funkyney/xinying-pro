@@ -57,4 +57,17 @@ describe("isolated macOS candidate build", () => {
     expect(transportStep).toBeGreaterThan(-1); expect(provenance).toBeGreaterThan(transportStep);
     expect(media).toBeGreaterThan(provenance);
   });
+  it("ships locked image libraries for both architectures without broad universal-merge exclusions", () => {
+    const rule = workflow.jobs.build.env.MAC_NATIVE_ARCH_FILES;
+    expect(rule).toContain("@img/sharp-darwin-{x64,arm64}/lib/*.node");
+    expect(rule).toContain("@img/sharp-libvips-darwin-{x64,arm64}/lib/*.dylib");
+    expect(rule).not.toContain("node_modules/**/*");
+    const prepare = fs.readFileSync("scripts/macos/prepare-native-images.mjs", "utf8");
+    expect(prepare).toContain("source.integrity"); expect(prepare).toContain("nativeArchitectureVerified: true");
+    expect(prepare).toContain("assert.deepEqual(inventory(target), expected");
+    expect(prepare).not.toMatch(/npm install|process\.env|--force/);
+    for (const step of workflow.jobs.build.steps.filter((step: any) => step.name?.match(/^Build (?:un)?signed/))) {
+      expect(step.run).toContain('--config.mac.x64ArchFiles="$MAC_NATIVE_ARCH_FILES"');
+    }
+  });
 });

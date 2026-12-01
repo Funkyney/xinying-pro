@@ -23,6 +23,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.release_tag }}
       HAS_MAC_CERTIFICATE: ${{ secrets.MAC_CSC_LINK != '' }}
+      MAC_NATIVE_ARCH_FILES: '**/{better-sqlite3/prebuilds/**/*.node,ai-engine/darwin-{x64,arm64}/**/*,@img/sharp-darwin-{x64,arm64}/lib/*.node,@img/sharp-libvips-darwin-{x64,arm64}/lib/*.dylib}'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -44,6 +45,8 @@ jobs:
           git rev-parse HEAD
       - run: npm ci
       - run: npm run build
+      - name: Prepare both locked native image architectures
+        run: node .mac-release-tools/scripts/macos/prepare-native-images.mjs
       - name: Fetch pinned Python originals with independent HTTPS transport
         run: node .mac-release-tools/scripts/macos/prepare-python-downloads.mjs
       - run: npm run build:python-darwin-sources
@@ -73,7 +76,7 @@ jobs:
         if: env.HAS_MAC_CERTIFICATE != 'true'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: npx electron-builder --mac dmg zip --universal --publish never
+        run: npx electron-builder --mac dmg zip --universal --publish never --config.mac.x64ArchFiles="$MAC_NATIVE_ARCH_FILES"
       - name: Build signed macOS candidate
         if: env.HAS_MAC_CERTIFICATE == 'true'
         env:
@@ -82,7 +85,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: npx electron-builder --mac dmg zip --universal --publish never
+        run: npx electron-builder --mac dmg zip --universal --publish never --config.mac.x64ArchFiles="$MAC_NATIVE_ARCH_FILES"
       - name: Execute actual packaged Intel components
         run: |
           npm run verify:media-packaged -- "release/mac-universal/心影Pro.app"
