@@ -12,6 +12,14 @@ on:
         required: true
         default: v1.0.0
         type: string
+      apple_runner:
+        description: Native Apple Silicon host, with an alternate pool for capacity delays
+        required: true
+        default: macos-15
+        type: choice
+        options:
+          - macos-15
+          - macos-26
 
 permissions:
   contents: read
@@ -25,7 +33,7 @@ jobs:
         include:
           - runner: macos-15-intel
             arch: x86_64
-          - runner: macos-15
+          - runner: ${{ inputs.apple_runner }}
             arch: arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -51,6 +59,7 @@ jobs:
           set -euo pipefail
           [[ "$ARTIFACT_RUN" =~ ^[0-9]+$ ]]
           test "$(uname -m)" = "$EXPECTED_ARCH"
+          test "$EXPECTED_ARCH" = "x86_64" || [[ "${{ matrix.runner }}" =~ ^macos-(15|26)$ ]]
           node -e 'if(process.env.RELEASE_TAG!=="v"+require("./package.json").version)throw Error("Tag/version mismatch")'
           test "$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ARTIFACT_RUN}" --jq '.path == ".github/workflows/build-macos.yml" and .event == "workflow_dispatch" and .head_branch == "main"')" = "true"
       - uses: actions/download-artifact@v4

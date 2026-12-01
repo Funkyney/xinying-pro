@@ -112,6 +112,8 @@ describe("isolated macOS candidate build", () => {
     const reusable = yaml.load(source) as any;
     expect(reusable.permissions.actions).toBe("read");
     expect(reusable.jobs.native.strategy.matrix.include.map((host: any) => host.arch)).toEqual(["x86_64", "arm64"]);
+    expect(reusable.on.workflow_dispatch.inputs.apple_runner.options).toEqual(["macos-15", "macos-26"]);
+    expect(source).toContain('test "$(uname -m)" = "$EXPECTED_ARCH"');
     expect(source).toContain("codesign --verify --deep --strict");
     expect(source).toContain("scripts/macos/verify-packaged.mjs");
     expect(source).toContain(".head_branch == \"main\"");
