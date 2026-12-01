@@ -97,6 +97,10 @@ describe("dual-architecture private Codex resource delivery", () => {
     for (const arch of ["x64", "arm64"]) expect(minimatch(`Contents/Resources/ai-engine/darwin-${arch}/vendor/triple/bin/codex`, rule)).toBe(true);
     expect(minimatch("Contents/Resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/darwin-x64/a.node", rule)).toBe(true);
     expect(minimatch("Contents/Resources/random/bin/unsigned", rule)).toBe(false);
-    expect(bundledCodexBinary("win32", "x64", { packaged: true })).toMatch(/codex-win32-x64.*codex\.exe$/);
+    // npm installs only the host optional binary. Cross-platform routing above
+    // uses explicit synthetic Resources, not an uninstalled Windows dependency.
+    const binary = bundledCodexBinary(process.platform, process.arch, { packaged: false });
+    expect(binary).toContain(`codex-${process.platform}-${process.arch}`);
+    expect(binary.endsWith(path.join("bin", process.platform === "win32" ? "codex.exe" : "codex"))).toBe(true);
   });
 });

@@ -10,7 +10,7 @@ import { Header } from "tar";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 const require = createRequire(import.meta.url);
 const beforePack = require("../scripts/ai-engine/before-pack.cjs"), afterPack = require("../scripts/ai-engine/after-pack.cjs");
-const { getFileMatchers, getNodeModuleFileMatcher, copyFiles } = require("app-builder-lib/out/fileMatcher.js");
+const { getNodeModuleFileMatcher } = require("app-builder-lib/out/fileMatcher.js");
 const run = promisify(execFile), repo = process.cwd();
 function archive(target: string) {
   const triple = target === "darwin-x64" ? "x86_64-apple-darwin" : "aarch64-apple-darwin";
@@ -77,8 +77,22 @@ describe("production Mac engine preparation command and packaging handoff, offli
     const context = { electronPlatformName: "darwin", arch: 4, appOutDir, packager: { projectDir: root, appInfo: { productFilename: "心影Pro" } } };
     await beforePack(context);
     const engineResource = pkg.build.mac.extraResources.find((item: any) => item.to === "ai-engine");
-    const matchers = getFileMatchers({}, "extraResources", resources, { defaultSrc: root, customBuildOptions: { extraResources: [engineResource] }, macroExpander: (value: string) => value, globalOutDir: path.join(root, "out") });
-    await copyFiles(matchers); await afterPack(context);
+    // builder-util implicitly enables hardlinks under VITEST on POSIX, unlike
+    // the real packaging command. Use a clean offline child to exercise the
+    // unchanged production copy, not a transformer or weaker integrity gate.
+    await run(process.execPath, ["--require", path.join(repo, "scripts/fixtures/ai-engine-offline.cjs"), "-e", `
+      const path = require('node:path');
+      const [modulePath, root, resources, resource] = process.argv.slice(1);
+      if (process.env.VITEST || process.env.USE_HARD_LINKS) throw Error('Unexpected test copy policy');
+      const { getFileMatchers, copyFiles } = require(modulePath);
+      const matchers = getFileMatchers({}, 'extraResources', resources, {
+        defaultSrc: root, customBuildOptions: { extraResources: [JSON.parse(resource)] },
+        macroExpander: value => value, globalOutDir: path.join(root, 'out')
+      });
+      copyFiles(matchers).catch(error => { console.error(error); process.exitCode = 1; });
+    `, require.resolve("app-builder-lib/out/fileMatcher.js"), root, resources, JSON.stringify(engineResource)],
+    { cwd: root, env: env(), windowsHide: true, maxBuffer: 64 * 1024 });
+    await afterPack(context);
     fs.writeFileSync(path.join(resources, "ai-engine/darwin-arm64/README.md"), "corrupt copied resource");
     await expect(afterPack(context)).rejects.toThrow("mismatch");
     expect(fs.readFileSync(path.join(output(), "darwin-arm64/README.md"), "utf8")).toContain("synthetic");

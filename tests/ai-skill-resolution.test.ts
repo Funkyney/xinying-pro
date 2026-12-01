@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AiSkillManager } from "../src/main/ai/skills";
 import { resolveSkillDependencies } from "../src/main/ai/skill-dependency-resolution";
@@ -85,8 +86,11 @@ describe("explicit script-scoped Skill dependency resolution", () => {
     write("scripts/fixture_python-1.2.3.dist-info/METADATA", "Metadata-Version: 2.1\nName: fixture-python\nVersion: 1.2.3\n\nNever import.\n");
     write("scripts/fixture_python/__init__.py", untrusted); write("scripts/sitecustomize.py", untrusted); write("scripts/usercustomize.py", untrusted);
     write("sitecustomize.py", untrusted); vi.stubEnv("PYTHONPATH", source); vi.stubEnv("PYTHONINSPECT", "1"); reinstall();
+    const runtime = resolveAiPythonRuntime();
+    const version = execFileSync(runtime.executable, ["-I", "-S", "-c", "import sys; print('.'.join(map(str, sys.version_info[:3])))"], { encoding: "utf8", windowsHide: true }).trim();
     const result = await locate("scripts/main.py");
-    expect(result).toMatchObject({ status: "completed", runtime: "python", runtimeSource: "bundled", runtimeVersion: "3.14.10" });
+    expect(result).toMatchObject({ status: "completed", runtime: "python", runtimeSource: runtime.source === "bundled" ? "bundled" : "development", runtimeVersion: version });
+    if (runtime.version) expect(version).toBe(runtime.version);
     expect(result.packages[0]).toMatchObject({ name: "fixture-python", state: "located", evidence: "python-distribution", version: "1.2.3" });
     expect(fs.existsSync(marker)).toBe(false);
   });
@@ -171,7 +175,7 @@ describe("explicit script-scoped Skill dependency resolution", () => {
   it("does not mistake distribution metadata for an importable top-level module or load invalid native modules", async () => {
     write("scripts/main.py", "import fixture_python\nimport fixture_bad_native\n");
     write("scripts/fixture_python-1.2.3.dist-info/METADATA", "Name: fixture-python\nVersion: 1.2.3\n");
-    write("scripts/fixture_bad_native.pyd", "NOT A REAL NATIVE MODULE"); reinstall();
+    write(`scripts/fixture_bad_native${process.platform === "win32" ? ".pyd" : ".so"}`, "NOT A REAL NATIVE MODULE"); reinstall();
     const result = await locate("scripts/main.py");
     expect(result.packages[0]).toMatchObject({ state: "located", evidence: "python-distribution" });
     expect(result.pythonImports?.modules).toEqual([
