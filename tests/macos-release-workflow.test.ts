@@ -61,10 +61,15 @@ describe("isolated macOS candidate build", () => {
     const rule = workflow.jobs.build.env.MAC_NATIVE_ARCH_FILES;
     expect(rule).toContain("@img/sharp-darwin-{x64,arm64}/lib/*.node");
     expect(rule).toContain("@img/sharp-libvips-darwin-{x64,arm64}/lib/*.dylib");
+    expect(rule).toContain("@napi-rs/canvas-darwin-{x64,arm64}/*.node");
     expect(rule).not.toContain("node_modules/**/*");
     const prepare = fs.readFileSync("scripts/macos/prepare-native-images.mjs", "utf8");
     expect(prepare).toContain("source.integrity"); expect(prepare).toContain("nativeArchitectureVerified: true");
     expect(prepare).toContain("assert.deepEqual(inventory(target), expected");
+    expect(prepare).toContain("Declared native Mac package set changed");
+    const probe = fs.readFileSync("scripts/macos/probe-packaged.cjs", "utf8");
+    expect(probe).toContain("app.asar/node_modules/@napi-rs/canvas");
+    expect(probe).toContain('documentSurface.toBuffer("image/png")');
     expect(prepare).not.toMatch(/npm install|process\.env|--force/);
     for (const step of workflow.jobs.build.steps.filter((step: any) => step.name?.match(/^Build (?:un)?signed/))) {
       expect(step.run).toContain('--config.mac.x64ArchFiles="$MAC_NATIVE_ARCH_FILES"');

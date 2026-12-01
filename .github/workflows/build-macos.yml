@@ -23,7 +23,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.release_tag }}
       HAS_MAC_CERTIFICATE: ${{ secrets.MAC_CSC_LINK != '' }}
-      MAC_NATIVE_ARCH_FILES: '**/{better-sqlite3/prebuilds/**/*.node,ai-engine/darwin-{x64,arm64}/**/*,@img/sharp-darwin-{x64,arm64}/lib/*.node,@img/sharp-libvips-darwin-{x64,arm64}/lib/*.dylib}'
+      MAC_NATIVE_ARCH_FILES: '**/{better-sqlite3/prebuilds/**/*.node,ai-engine/darwin-{x64,arm64}/**/*,@img/sharp-darwin-{x64,arm64}/lib/*.node,@img/sharp-libvips-darwin-{x64,arm64}/lib/*.dylib,@napi-rs/canvas-darwin-{x64,arm64}/*.node}'
     steps:
       - uses: actions/checkout@v6
         with:

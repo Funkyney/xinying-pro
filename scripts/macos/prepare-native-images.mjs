@@ -1,4 +1,4 @@
-// Install only the four exact prebuilt image packages already locked by the
+// Install only the exact prebuilt image/document packages already locked by the
 // release. Do not run npm lifecycle scripts or alter package.json/the lockfile.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -11,8 +11,12 @@ import { promisify } from "node:util";
 assert.equal(process.platform, "darwin"); assert.equal(process.argv.length, 2);
 const root = fs.realpathSync(process.cwd()), require = createRequire(path.join(root, "package.json"));
 const tar = require("tar"), lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8"));
-const parent = path.join(root, "node_modules/@img"); fs.mkdirSync(parent, { recursive: true });
-assert.equal(fs.realpathSync(parent), parent);
+const packages = ["@img/sharp-darwin-x64", "@img/sharp-darwin-arm64", "@img/sharp-libvips-darwin-x64", "@img/sharp-libvips-darwin-arm64",
+  "@napi-rs/canvas-darwin-x64", "@napi-rs/canvas-darwin-arm64"];
+const declared = Object.entries(lock.packages).filter(([, value]) => !value.dev && value.os?.includes("darwin"))
+  .map(([name]) => name.replace(/^node_modules\//, "")).sort();
+assert.deepEqual(declared, [...packages, "@openai/codex-darwin-x64", "@openai/codex-darwin-arm64"].sort(),
+  "Declared native Mac package set changed; add explicit preparation/merge/runtime verification");
 const hash = bytes => createHash("sha512").update(bytes).digest("base64");
 function inventory(base) {
   const files = {};
@@ -26,10 +30,12 @@ function inventory(base) {
   }
   visit(base); return files;
 }
-for (const name of ["sharp-darwin-x64", "sharp-darwin-arm64", "sharp-libvips-darwin-x64", "sharp-libvips-darwin-arm64"]) {
-  const source = lock.packages[`node_modules/@img/${name}`];
+for (const packageName of packages) {
+  const [scope, name] = packageName.split("/"), parent = path.join(root, "node_modules", scope);
+  fs.mkdirSync(parent, { recursive: true }); assert.equal(fs.realpathSync(parent), parent);
+  const source = lock.packages[`node_modules/${packageName}`];
   assert.match(source.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(source.resolved, `https://registry.npmjs.org/@img/${name}/-/${name}-${source.version}.tgz`);
+  assert.equal(source.resolved, `https://registry.npmjs.org/${packageName}/-/${name}-${source.version}.tgz`);
   assert.match(source.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/);
   const temporary = fs.mkdtempSync(path.join(parent, ".xinying-native-"));
   const archive = path.join(temporary, "original.tgz"), stage = path.join(temporary, "package"); fs.mkdirSync(stage);
@@ -46,7 +52,7 @@ for (const name of ["sharp-darwin-x64", "sharp-darwin-arm64", "sharp-libvips-dar
     expanded += entry.size ?? 0; assert.ok(expanded < 200 * 1024 * 1024); return true;
   } });
   const manifest = JSON.parse(fs.readFileSync(path.join(stage, "package.json"), "utf8"));
-  assert.equal(manifest.name, `@img/${name}`); assert.equal(manifest.version, source.version);
+  assert.equal(manifest.name, packageName); assert.equal(manifest.version, source.version);
   const expected = inventory(stage), target = path.join(parent, name);
   const binaries = Object.keys(expected).filter(file => /\.(?:node|dylib)$/.test(file)); assert.ok(binaries.length > 0);
   for (const binary of binaries) {

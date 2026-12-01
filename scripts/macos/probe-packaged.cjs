@@ -3,6 +3,11 @@ const { execFile } = require("node:child_process"), { promisify } = require("nod
 (async () => {
   assert.equal(process.platform, "darwin"); assert.ok(process.versions.electron);
   const [resources, temporary] = process.argv.slice(2), modules = path.join(resources, "app.asar/dist-electron");
+  const canvas = require(path.join(resources, "app.asar/node_modules/@napi-rs/canvas"));
+  const documentSurface = canvas.createCanvas(8, 8), drawing = documentSurface.getContext("2d");
+  drawing.fillStyle = "#ff0000"; drawing.fillRect(0, 0, 8, 8);
+  const documentPng = documentSurface.toBuffer("image/png");
+  assert.deepEqual([...documentPng.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   const load = name => require(path.join(modules, name));
   const { XinyingDatabase } = load("core/database.js"), { AiStore } = load("main/ai/store.js");
   const { AiRuntime } = load("main/ai/runtime.js"), { AiDirectorService } = load("main/ai/service.js");
@@ -49,7 +54,7 @@ const { execFile } = require("node:child_process"), { promisify } = require("nod
     assert.equal(pythonReport.isolated, 1);
   } finally { await service.shutdown(); await python.shutdown(); database.close(); }
   console.log(JSON.stringify({ ok: true, arch: process.arch, electron: process.versions.electron,
-    actualPackagedExecutable: true, sqliteNativeLoaded: true, nativeDirectorEngineExecuted: true,
+    actualPackagedExecutable: true, sqliteNativeLoaded: true, nativeDirectorEngineExecuted: true, nativeDocumentCanvasExecuted: true,
     fixtureProviderCalls: providerCalls, realModelCalls: 0, platformCalls: 0, productionProfileAccessed: false,
     python: pythonReport, endUserGatekeeperVerified: false, notarizationVerified: false }));
 })().catch(error => { console.error(error); process.exitCode = 1; });
