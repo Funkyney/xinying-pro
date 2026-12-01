@@ -18,9 +18,11 @@ describe("Windows-first release", () => {
     const gate = workflow.jobs.release.if;
     expect(gate).toContain("!cancelled()");
     expect(gate).toContain("needs.prepare.result == 'success'");
+    expect(gate).toContain("needs.verify.result == 'success'");
     expect(gate).toContain("needs.windows.result == 'success'");
     expect(gate).toContain("needs.macos.result == 'success' || needs.macos.result == 'skipped'");
-    expect(workflow.jobs.windows.needs).toEqual(["prepare", "verify"]);
+    expect(workflow.jobs.windows.needs).toBe("prepare");
+    expect(workflow.jobs.release.needs).toEqual(["prepare", "verify", "windows", "macos"]);
   });
 
   it("preserves old Mac binaries and their metadata together, not a dangling latest-mac.yml", () => {

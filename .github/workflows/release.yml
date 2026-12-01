@@ -66,7 +66,7 @@ jobs:
       - run: node scripts/verify-ai-official-results.mjs
 
   windows:
-    needs: [prepare, verify]
+    needs: prepare
     runs-on: windows-latest
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
@@ -80,7 +80,22 @@ jobs:
       - shell: pwsh
         run: npm version $env:RELEASE_VERSION --no-git-tag-version
       - run: npm run build
-      - run: npm run build:media
+      - name: Build Windows media runtime with public failure diagnostics
+        shell: pwsh
+        run: |
+          $buildOutput = Join-Path $env:RUNNER_TEMP 'xinying-media-build.log'
+          npm run build:media *> $buildOutput
+          $buildExit = $LASTEXITCODE
+          Get-Content -LiteralPath $buildOutput
+          if ($buildExit -ne 0) {
+            $detail = Get-Content -LiteralPath $buildOutput -Raw
+            $compilerLog = Get-ChildItem -LiteralPath '.media-build' -Filter 'build.log' -File -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+            if ($compilerLog) { $detail += "`n" + ((Get-Content -LiteralPath $compilerLog.FullName -Tail 100) -join "`n") }
+            if ($detail.Length -gt 16000) { $detail = $detail.Substring($detail.Length - 16000) }
+            $detail = $detail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Public Windows media runtime build failed::$detail"
+            exit $buildExit
+          }
       - run: npm run verify:media-bundle
       - run: npm run build:python
       - run: npm run verify:python-bundle
@@ -154,9 +169,10 @@ jobs:
             release/latest-mac.yml
 
   release:
-    needs: [prepare, windows, macos]
+    needs: [prepare, verify, windows, macos]
     if: >-
       ${{ !cancelled() && needs.prepare.result == 'success' &&
+          needs.verify.result == 'success' &&
           needs.windows.result == 'success' &&
           (needs.macos.result == 'success' || needs.macos.result == 'skipped') }}
     runs-on: ubuntu-latest
