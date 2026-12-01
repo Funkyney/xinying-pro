@@ -1,0 +1,40 @@
+name: Publish verified macOS 1.0.0 assets only
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: xinying-pro-publish-macos-v100
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install locked validation libraries without lifecycle scripts
+        run: npm ci --ignore-scripts
+      - name: Verify the exact producer and both native validation jobs
+        run: node scripts/macos/publish-v100.mjs --check-evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-v1.0.0
+          run-id: 46734332827
+          github-token: ${{ github.token }}
+          path: mac-release-assets
+      - name: Validate installers and publish Mac assets, update manifest last
+        run: node scripts/macos/publish-v100.mjs --publish mac-release-assets
