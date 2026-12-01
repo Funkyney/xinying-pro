@@ -11,11 +11,12 @@ assert.equal(process.argv.length, 3, "Usage: node verify-packaged.mjs <app-bundl
 const bundle = path.resolve(process.argv[2]);
 const executable = path.join(bundle, "Contents/MacOS/心影Pro");
 const resources = path.join(bundle, "Contents/Resources");
+const sourceVersion = JSON.parse(fs.readFileSync(path.resolve("package.json"), "utf8")).version;
 const temporary = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "xinying-macos-packaged-"));
 fs.chmodSync(temporary, 0o700);
 try {
   const result = await promisify(execFile)(executable,
-    [fileURLToPath(new URL("probe-packaged.cjs", import.meta.url)), resources, temporary], {
+    [fileURLToPath(new URL("probe-packaged.cjs", import.meta.url)), resources, temporary, sourceVersion], {
       cwd: temporary, timeout: 180_000, maxBuffer: 2 * 1024 * 1024,
       env: { ELECTRON_RUN_AS_NODE: "1", PATH: "/usr/bin:/bin", ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : {}) },
     });

@@ -86,12 +86,6 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npx electron-builder --mac dmg zip --universal --publish never --config.mac.x64ArchFiles="$MAC_NATIVE_ARCH_FILES" --config.mac.sign=.mac-release-tools/scripts/macos/sign-native-only.cjs
-      - name: Execute actual packaged Intel components
-        run: |
-          codesign --verify --deep --strict "release/mac-universal/心影Pro.app"
-          npm run verify:media-packaged -- "release/mac-universal/心影Pro.app"
-          node .mac-release-tools/scripts/macos/verify-packaged.mjs "release/mac-universal/心影Pro.app"
-          npm run verify:codex-e2e
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ inputs.release_tag }}
@@ -102,6 +96,12 @@ jobs:
             release/*.zip
             release/*.blockmap
             release/latest-mac.yml
+      - name: Execute actual packaged Intel components
+        run: |
+          codesign --verify --deep --strict "release/mac-universal/心影Pro.app"
+          npm run verify:media-packaged -- "release/mac-universal/心影Pro.app"
+          node .mac-release-tools/scripts/macos/verify-packaged.mjs "release/mac-universal/心影Pro.app"
+          npm run verify:codex-e2e
       - name: Preserve isolated build failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4

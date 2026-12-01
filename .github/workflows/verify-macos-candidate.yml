@@ -1,0 +1,69 @@
+name: Verify an existing macOS candidate without rebuilding
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_run:
+        description: Run ID of Build and verify macOS release candidate
+        required: true
+        type: string
+      release_tag:
+        description: Immutable application source tag
+        required: true
+        default: v1.0.0
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x86_64
+          - runner: macos-15
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_tag }}
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: .mac-release-tools
+          sparse-checkout: scripts/macos
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Verify the candidate producer and native host
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_RUN: ${{ inputs.artifact_run }}
+          EXPECTED_ARCH: ${{ matrix.arch }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$ARTIFACT_RUN" =~ ^[0-9]+$ ]]
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          node -e 'if(process.env.RELEASE_TAG!=="v"+require("./package.json").version)throw Error("Tag/version mismatch")'
+          test "$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${ARTIFACT_RUN}" --jq '.path == ".github/workflows/build-macos.yml" and .event == "workflow_dispatch" and .head_branch == "main"')" = "true"
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-${{ inputs.release_tag }}
+          run-id: ${{ inputs.artifact_run }}
+          github-token: ${{ github.token }}
+          path: release-assets
+      - name: Unpack and verify the same existing candidate
+        run: |
+          set -euo pipefail
+          mkdir -p release/mac-universal
+          ditto -x -k release-assets/*-mac-universal.zip release/mac-universal
+          codesign --verify --deep --strict "release/mac-universal/心影Pro.app"
+          node scripts/media/verify-packaged.mjs "release/mac-universal/心影Pro.app"
+          node .mac-release-tools/scripts/macos/verify-packaged.mjs "release/mac-universal/心影Pro.app"

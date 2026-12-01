@@ -47,10 +47,13 @@ module.exports = async function signNativeOnly(options) {
     // They remain sealed by the enclosing app's CodeResources signature.
     dataFiles++; return true;
   };
-  await signAsync({ ...options, ignore: [ignore] });
+  // The pinned osx-sign validateOptsIgnore() discards arrays; its documented
+  // single-callback form survives normalization in both old and new versions.
+  await signAsync({ ...options, ignore });
   assert.ok(nativeCode > 0, "Native executables must actually be signed");
   assert.deepEqual(opaqueResources(resources), before, "Signing must preserve pinned original resource bytes");
   console.log(JSON.stringify({ nativeCodeSigned: nativeCode, dataFilesSealedByBundle: dataFiles,
     opaqueOriginalsUnchanged: true, systemSecurityModified: false }));
 };
 module.exports.isMachOHeader = isMachOHeader;
+module.exports.isMachOFile = isMachO;

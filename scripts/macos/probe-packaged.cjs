@@ -2,7 +2,8 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const { execFile } = require("node:child_process"), { promisify } = require("node:util");
 (async () => {
   assert.equal(process.platform, "darwin"); assert.ok(process.versions.electron);
-  const [resources, temporary] = process.argv.slice(2), modules = path.join(resources, "app.asar/dist-electron");
+  const [resources, temporary, sourceVersion] = process.argv.slice(2), modules = path.join(resources, "app.asar/dist-electron");
+  assert.equal(require(path.join(resources, "app.asar/package.json")).version, sourceVersion);
   const canvas = require(path.join(resources, "app.asar/node_modules/@napi-rs/canvas"));
   const documentSurface = canvas.createCanvas(8, 8), drawing = documentSurface.getContext("2d");
   drawing.fillStyle = "#ff0000"; drawing.fillRect(0, 0, 8, 8);
@@ -53,7 +54,7 @@ const { execFile } = require("node:child_process"), { promisify } = require("nod
     assert.equal(pythonReport.machine, process.arch === "arm64" ? "arm64" : "x86_64");
     assert.equal(pythonReport.isolated, 1);
   } finally { await service.shutdown(); await python.shutdown(); database.close(); }
-  console.log(JSON.stringify({ ok: true, arch: process.arch, electron: process.versions.electron,
+  console.log(JSON.stringify({ ok: true, arch: process.arch, appVersion: sourceVersion, electron: process.versions.electron,
     actualPackagedExecutable: true, sqliteNativeLoaded: true, nativeDirectorEngineExecuted: true, nativeDocumentCanvasExecuted: true,
     fixtureProviderCalls: providerCalls, realModelCalls: 0, platformCalls: 0, productionProfileAccessed: false,
     python: pythonReport, endUserGatekeeperVerified: false, notarizationVerified: false }));

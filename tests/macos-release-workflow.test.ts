@@ -93,11 +93,25 @@ describe("isolated macOS candidate build", () => {
     for (const header of ["cffaedfe", "feedfacf", "cafebabe", "cafebabf"]) expect(isMachOHeader(Buffer.from(header, "hex"))).toBe(true);
     for (const header of ["1f8b0800", "fd377a58", "89504e47", "00000000", "", "cf"]) expect(isMachOHeader(Buffer.from(header, "hex"))).toBe(false);
     const source = fs.readFileSync("scripts/macos/sign-native-only.cjs", "utf8");
-    expect(source).toContain("await signAsync({ ...options, ignore: [ignore] })");
+    expect(source).toContain("await signAsync({ ...options, ignore })");
+    expect(source).not.toContain("ignore: [ignore]");
     expect(source).toContain("assert.deepEqual(opaqueResources(resources), before");
     expect(source).not.toMatch(/chmod|xattr|spctl|--deep.*--sign/);
     for (const step of workflow.jobs.build.steps.filter((step: any) => step.name?.match(/^Build (?:un)?signed/))) {
       expect(step.run).toContain("--config.mac.sign=.mac-release-tools/scripts/macos/sign-native-only.cjs");
     }
+  });
+  it("retains candidates before runtime probes, without treating artifact upload as release approval", () => {
+    const steps = workflow.jobs.build.steps;
+    expect(steps.findIndex((step: any) => step.uses === "actions/upload-artifact@v4"))
+      .toBeLessThan(steps.findIndex((step: any) => step.name === "Execute actual packaged Intel components"));
+    const source = fs.readFileSync(".github/workflows/verify-macos-candidate.yml", "utf8");
+    const reusable = yaml.load(source) as any;
+    expect(reusable.permissions.actions).toBe("read");
+    expect(reusable.jobs.native.strategy.matrix.include.map((host: any) => host.arch)).toEqual(["x86_64", "arm64"]);
+    expect(source).toContain("codesign --verify --deep --strict");
+    expect(source).toContain("scripts/macos/verify-packaged.mjs");
+    expect(source).toContain(".head_branch == \"main\"");
+    expect(source).not.toMatch(/gh release|electron-builder|npm ci|--publish/);
   });
 });
