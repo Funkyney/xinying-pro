@@ -94,8 +94,12 @@ describe("app-owned portable media dependencies", () => {
     expect(pkg.build.beforePack).toBe("scripts/packaging/before-pack.cjs"); expect(pkg.build.afterPack).toBe("scripts/packaging/after-pack.cjs");
     expect(fs.readFileSync(pkg.build.beforePack, "utf8")).toContain('../media/before-pack.cjs');
     expect(fs.readFileSync(pkg.build.afterPack, "utf8")).toContain('../media/after-pack.cjs');
-    expect(pkg.build.win.extraResources[0].to).toBe("media-tools/win32-x64");
-    expect(pkg.build.mac.extraResources[0].to).toBe("media-tools/darwin-universal");
+    // Resource ordering is not an installation contract: the private AI
+    // engine and Python bundle may be copied before the media tools.
+    expect(pkg.build.win.extraResources.filter((entry: any) => entry.to === "media-tools/win32-x64"))
+      .toEqual([{ from: "vendor/media-tools/win32-x64", to: "media-tools/win32-x64" }]);
+    expect(pkg.build.mac.extraResources.filter((entry: any) => entry.to === "media-tools/darwin-universal"))
+      .toEqual([{ from: "vendor/media-tools/darwin-universal", to: "media-tools/darwin-universal" }]);
     expect(pkg.build.extraResources.some((entry: any) => entry.to === "codex-skills")).toBe(true);
   });
 });
