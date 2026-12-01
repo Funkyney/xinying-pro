@@ -27,7 +27,7 @@ const { execFile } = require("node:child_process"), { promisify } = require("nod
       { type: "response.output_item.added", output_index: 0, item: { ...item, status: "in_progress", content: [] } },
       { type: "response.output_text.delta", item_id: item.id, output_index: 0, content_index: 0, delta: "MAC_PACKAGED_NATIVE_ENGINE_OK" },
       { type: "response.output_item.done", output_index: 0, item },
-      { type: "response.completed", response: { id: "fixture-response", object: "response", status: "completed", model: AI_MODEL, output: [item], usage: { input_tokens: 1, output_tokens: 1 } } },
+      { type: "response.completed", response: { id: "fixture-response", object: "response", status: "completed", model: AI_MODEL, output: [item], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } },
     ];
     return new Response(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
   };
@@ -41,7 +41,10 @@ const { execFile } = require("node:child_process"), { promisify } = require("nod
     await service.send({ conversationId: id, text: "Isolated packaging test. Reply without tools.", skillName: null });
     const deadline = Date.now() + 60_000;
     while (store.get(id).messages.at(-1)?.status === "streaming" && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
-    assert.equal(store.get(id).messages.at(-1)?.status, "completed");
+    const finalMessage = store.get(id).messages.at(-1);
+    assert.equal(finalMessage?.status, "completed", JSON.stringify({
+      fixtureFailure: finalMessage?.text, providerCalls, activity: service.conversation(id).activity,
+    }));
     assert.ok(store.get(id).messages.at(-1).text.includes("MAC_PACKAGED_NATIVE_ENGINE_OK"));
     assert.equal(providerCalls, 1);
     await python.prepare(new AbortController().signal);

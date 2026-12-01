@@ -27,6 +27,9 @@ describe("isolated macOS candidate build", () => {
     expect(probe).toContain('process.platform, "darwin"');
     expect(probe).toContain("await service.send("); expect(probe).toContain("await python.prepare(");
     expect(probe).toContain("providerCalls, 1"); expect(probe).toContain("https://fixture.invalid/v1");
+    expect(probe).toContain("total_tokens: 2");
+    expect(probe).toContain("fixtureFailure: finalMessage?.text");
+    expect(probe).toContain("service.conversation(id).activity");
     expect(probe).not.toMatch(/process\.env\.(?:OPENAI_API_KEY|GH_TOKEN)|xattr|spctl|disable.*gatekeeper/i);
   });
   it("reuses only version-keyed media resources and always verifies them before saving", () => {
