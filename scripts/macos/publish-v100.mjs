@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 import yaml from "js-yaml";
 
 const repository = "Funkyney/xinying-pro", tag = "v1.0.0";
-const producer = "46734332827", verification = "46740697729", artifact = 15539175311;
+const producer = "46734332827", verification = "46742965942", artifact = 15539175311;
 const artifactDigest = "375c9ff4bff80c29aed15d54caafbd0e954282747bae6e30a28c67ff1ef77a3c";
 const source = "f1bab2cf5a3c859bbea039fa49016344c0199948";
 const oldManifestDigest = "ad6cd120e27d97f089474e3b830439f906d9d9b25cda9dee409a5a33b814338e";
@@ -45,7 +45,7 @@ export function verifyEvidence(readApi, readLogs) {
   assert.equal(build.path, ".github/workflows/build-macos.yml");
   assert.equal(build.head_sha, "d0bca3b1c95e2c146027c014ee0406d21cb294ff");
   assert.equal(verify.path, ".github/workflows/verify-macos-candidate.yml");
-  assert.equal(verify.head_sha, "815b6b6664dec76ca6b0b491a3e92580187548d1");
+  assert.equal(verify.head_sha, "b6b704b5853d0b96e759944527ca2d8d439cade7");
   assert.equal(verify.status, "completed"); assert.equal(verify.conclusion, "success", "Both actual Mac hosts must pass first");
   const built = readApi(`actions/runs/${producer}/jobs`).jobs.find(job => job.name === "build");
   for (const name of ["Verify immutable release source", "Build unsigned macOS candidate", "Run actions/upload-artifact@v4"])
@@ -56,7 +56,7 @@ export function verifyEvidence(readApi, readLogs) {
   assert.equal(candidate[0].digest, `sha256:${artifactDigest}`);
   const jobs = readApi(`actions/runs/${verification}/jobs`).jobs;
   assert.equal(jobs.length, 2);
-  for (const [name, arch] of [["native (macos-15-intel, x86_64)", "x64"], ["native (macos-15, arm64)", "arm64"]]) {
+  for (const [name, arch] of [["native (macos-15-intel, x86_64)", "x64"], ["native (macos-26, arm64)", "arm64"]]) {
     const job = jobs.find(item => item.name === name); assert.equal(job?.conclusion, "success", name);
     const logs = readLogs(job.id);
     assert.ok(logs.includes(`Downloading artifact '${artifact}' from '${repository}'`));

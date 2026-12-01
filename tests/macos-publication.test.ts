@@ -8,16 +8,16 @@ import yaml from "js-yaml";
 // @ts-expect-error Release utility intentionally uses executable ESM.
 import { inspectAssets, names, verifyEvidence } from "../scripts/macos/publish-v100.mjs";
 
-const producer = "46734332827", verification = "46740697729", artifact = 15539175311;
+const producer = "46734332827", verification = "46742965942", artifact = 15539175311;
 const artifactDigest = "375c9ff4bff80c29aed15d54caafbd0e954282747bae6e30a28c67ff1ef77a3c";
 function evidence() {
   const base = { event: "workflow_dispatch", head_branch: "main", repository: { full_name: "Funkyney/xinying-pro" } };
   const values: Record<string, any> = {
     [`actions/runs/${producer}`]: { ...base, path: ".github/workflows/build-macos.yml", head_sha: "d0bca3b1c95e2c146027c014ee0406d21cb294ff" },
-    [`actions/runs/${verification}`]: { ...base, path: ".github/workflows/verify-macos-candidate.yml", head_sha: "815b6b6664dec76ca6b0b491a3e92580187548d1", status: "completed", conclusion: "success" },
+    [`actions/runs/${verification}`]: { ...base, path: ".github/workflows/verify-macos-candidate.yml", head_sha: "b6b704b5853d0b96e759944527ca2d8d439cade7", status: "completed", conclusion: "success" },
     [`actions/runs/${producer}/jobs`]: { jobs: [{ name: "build", steps: ["Verify immutable release source", "Build unsigned macOS candidate", "Run actions/upload-artifact@v4"].map(name => ({ name, conclusion: "success" })) }] },
     [`actions/runs/${producer}/artifacts`]: { artifacts: [{ id: artifact, name: "macos-v1.0.0", expired: false, digest: `sha256:${artifactDigest}` }] },
-    [`actions/runs/${verification}/jobs`]: { jobs: [{ id: 1, name: "native (macos-15-intel, x86_64)", conclusion: "success" }, { id: 2, name: "native (macos-15, arm64)", conclusion: "success" }] },
+    [`actions/runs/${verification}/jobs`]: { jobs: [{ id: 1, name: "native (macos-15-intel, x86_64)", conclusion: "success" }, { id: 2, name: "native (macos-26, arm64)", conclusion: "success" }] },
   };
   const log = (id: number) => `Downloading artifact '${artifact}' from 'Funkyney/xinying-pro'\nSHA256 digest of downloaded artifact is ${artifactDigest}\n` +
     JSON.stringify({ arch: id === 1 ? "x64" : "arm64", appVersion: "1.0.0", nativeDirectorEngineExecuted: true, nativeDocumentCanvasExecuted: true, fixtureProviderCalls: 1, realModelCalls: 0, productionProfileAccessed: false }, null, 2);
