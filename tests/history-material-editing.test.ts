@@ -37,7 +37,10 @@ describe("editable history material preparation", () => {
     // Official DOM cards become visible before the cloud metadata is committed.
     const input = { count: vi.fn().mockResolvedValue(1), getAttribute: vi.fn().mockResolvedValue(""), setInputFiles: vi.fn() };
     const page = { url: () => "https://blueaivideo.com/agentlab?projectId=remote&sessionId=session", goto: vi.fn(), click: vi.fn(),
-      waitForTimeout: vi.fn(async () => { state.image.push({ material_id: "uploaded", cdn_url: "https://example.com/upload.png" }); }) };
+      waitForTimeout: vi.fn() };
+    vi.mocked(localUpload.setLocalInputFiles).mockImplementation(async () => {
+      setTimeout(() => state.image.push({ material_id: "uploaded", material_name: "new.png", cdn_url: "https://example.com/upload.png" }), 5);
+    });
     const adapter: any = Object.assign(Object.create(PlaywrightXinyingAdapter.prototype), { authenticatedGet: vi.fn().mockResolvedValue(payload), referenceUploadInput: vi.fn().mockResolvedValue(input), waitForMaterialCount: vi.fn().mockResolvedValue(true) });
     const result = await adapter.restoreConversationHistory(page, job(), { ...source(), materialOrder: ["history:image:2", "reference:new", "history:image:0"] });
     expect(result.promptForPlatform).toBe("@图1 @图2 @图3");
@@ -48,8 +51,27 @@ describe("editable history material preparation", () => {
     expect(localUpload.setLocalInputFiles).toHaveBeenCalledExactlyOnceWith(page, input, ["new.png"]);
     expect(input.setInputFiles).not.toHaveBeenCalled();
     expect(page.goto).not.toHaveBeenCalled(); expect(page.click).not.toHaveBeenCalled();
-    expect(page.waitForTimeout).toHaveBeenCalledExactlyOnceWith(200);
+    expect(page.waitForTimeout).not.toHaveBeenCalled();
     expect(bridge).toHaveBeenCalledTimes(5);
+  });
+  it("matches reversed batch completions by selected filenames when replacing history materials", async () => {
+    let state = composer.emptyHistoryMaterials();
+    vi.spyOn(composer, "historyComposerMaterials").mockImplementation(async (_page, requested) => {
+      if (requested) state = structuredClone(requested);
+      return structuredClone(state);
+    });
+    vi.mocked(localUpload.setLocalInputFiles).mockImplementation(async () => {
+      state.image.push({ material_id: "second-upload", material_name: "second.png", cdn_url: "https://example.com/second" },
+        { material_id: "first-upload", material_name: "new.png", cdn_url: "https://example.com/first" });
+    });
+    const input = { count: async () => 1, getAttribute: async () => "" };
+    const page = { url: () => "https://blueaivideo.com/agentlab?projectId=remote&sessionId=session" };
+    const adapter: any = Object.assign(Object.create(PlaywrightXinyingAdapter.prototype), { authenticatedGet: vi.fn().mockResolvedValue(payload), referenceUploadInput: vi.fn().mockResolvedValue(input), waitForMaterialCount: vi.fn().mockResolvedValue(true) });
+    const task = job(); task.references.push({ ...reference, id: "second", filePath: "second.png" });
+    const result = await adapter.restoreConversationHistory(page, task, { ...source(), materialOrder: ["history:image:2", "reference:new", "reference:second", "history:image:0"] });
+    expect(result.promptForPlatform).toBe(task.promptSnapshot);
+    expect(state.image.map(item => item.material_id)).toEqual(["cloud-2", "first-upload", "second-upload", "cloud-0"]);
+    expect(localUpload.setLocalInputFiles).toHaveBeenCalledOnce();
   });
   it("stops for missing selections, changed source, or an upload rejected by the official page", async () => {
     const bridge = vi.spyOn(composer, "historyComposerMaterials").mockResolvedValue(composer.emptyHistoryMaterials());

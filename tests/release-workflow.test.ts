@@ -7,6 +7,13 @@ const { load } = require("js-yaml") as { load(source: string): any };
 const workflow = load(fs.readFileSync(".github/workflows/release.yml", "utf8"));
 
 describe("Windows-first release", () => {
+  it("uses the exact committed semantic version instead of turning 1.0.0 into a workflow-run-number version", () => {
+    const prepare = workflow.jobs.prepare.steps.find((step: any) => step.id === "version").run;
+    expect(prepare).toContain("require('./package.json').version");
+    expect(prepare).not.toContain("GITHUB_RUN_NUMBER");
+    expect(prepare).not.toContain("split('.').slice");
+    for (const platform of ["windows", "macos"]) expect(workflow.jobs[platform].steps.find((step: any) => step.run?.startsWith("npm version")).run).toContain("--allow-same-version");
+  });
   it("defaults both push and manual releases to Windows, leaving Mac explicitly opt-in", () => {
     expect(workflow.on.push.branches).toEqual(["main"]);
     expect(workflow.on.workflow_dispatch.inputs.platforms.default).toBe("windows");
@@ -23,6 +30,11 @@ describe("Windows-first release", () => {
     expect(gate).toContain("needs.macos.result == 'success' || needs.macos.result == 'skipped'");
     expect(workflow.jobs.windows.needs).toBe("prepare");
     expect(workflow.jobs.release.needs).toEqual(["prepare", "verify", "windows", "macos"]);
+  });
+
+  it("requires the real Chromium out-of-order upload fixture before publishing", () => {
+    expect(workflow.jobs.verify.steps.some((step: any) => step.run === "npx playwright-core install --with-deps chromium")).toBe(true);
+    expect(workflow.jobs.verify.steps.some((step: any) => step.run === "node scripts/verify-web-material-order.mjs")).toBe(true);
   });
 
   it("preserves old Mac binaries and their metadata together, not a dangling latest-mac.yml", () => {

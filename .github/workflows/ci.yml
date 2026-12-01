@@ -26,6 +26,8 @@ jobs:
       - run: npm run verify:media-bundle
       - run: npm test
       - run: npm run build
+      - run: npx playwright-core install --with-deps chromium
+      - run: node scripts/verify-web-material-order.mjs
       - run: node scripts/verify-ai-startup-isolation.mjs
       - run: node scripts/verify-ai-official-results.mjs
 

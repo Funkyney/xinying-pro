@@ -1,6 +1,6 @@
 {
   "name": "xinying-director",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "private": true,
   "description": "心影Pro Windows / macOS 桌面客户端",
   "author": "Funkyney",
@@ -62,6 +62,7 @@
     "verify:task-status-api": "npm run build && node scripts/verify-task-status-api.mjs",
     "verify:generation-options": "npm run build:main && node scripts/verify-generation-options.mjs",
     "verify:local-upload": "npm run build:main && node scripts/verify-local-file-upload.mjs",
+    "verify:web-material-order": "npm run build:main && node scripts/verify-web-material-order.mjs",
     "verify:web-composer": "npm run build:main && node scripts/verify-web-composer-presentation.mjs",
     "verify:reference-upload-routing": "npm run build:main && node scripts/verify-reference-upload-routing.mjs",
     "verify:studio-draft": "npm run build && node scripts/verify-studio-draft.mjs",

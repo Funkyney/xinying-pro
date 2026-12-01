@@ -577,7 +577,7 @@ export interface AiApi {
   generationReceiptCandidates(conversationId: string, submissionId: string, jobId: string, cursor?: number): Promise<import("./generation-reconciliation").OfficialSubmissionCandidatePage>;
   reconcileGenerationReceipt(conversationId: string, submissionId: string, jobId: string, selectionId: string): Promise<AiGenerationSubmission>;
   continueGenerationSubmission(conversationId: string, submissionId: string, confirm: true): Promise<AiGenerationSubmission>;
-  pickGenerationMaterials(conversationId: string): Promise<string[]>;
+  pickGenerationMaterials(conversationId: string, single?: boolean): Promise<string[]>;
   onEvent(listener: (event: AiEvent) => void): () => void;
 }
 import type { DirectorManifest, Project, ReferenceAsset } from "./contracts";

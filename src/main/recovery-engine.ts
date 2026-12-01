@@ -74,7 +74,7 @@ export function classifyAutomationFailure(job: Job, failure: RecoveryFailure): R
     source: "rules",
   });
 
-  if (["GENERATION_TARGET_MISMATCH", "GENERATION_SESSION_ACCESS_DENIED", "WEB_SUBMISSION_RECEIPT_UNCONFIRMED", "WEB_GENERATION_REJECTED", "WEB_COMPATIBILITY_SESSION_UNKNOWN"].includes(failure.code)) {
+  if (["GENERATION_TARGET_MISMATCH", "GENERATION_MATERIAL_ORDER_MISMATCH", "GENERATION_SESSION_ACCESS_DENIED", "WEB_SUBMISSION_RECEIPT_UNCONFIRMED", "WEB_GENERATION_REJECTED", "WEB_COMPATIBILITY_SESSION_UNKNOWN"].includes(failure.code)) {
     return { action: "manual", category: "human-approval", code: failure.code, message: failure.message, delayMs: 0, maxAttempts: 0, source: "rules" };
   }
   if (PERMANENT_CODES.has(failure.code)) {

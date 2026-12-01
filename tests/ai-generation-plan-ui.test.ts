@@ -40,6 +40,31 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("editable generation plan and workbench handoff", () => {
+  it("allows reorder then native single-file replacement, retaining position/role but not the old authorization", async () => {
+    const plan = planFixture();
+    plan.manifest.materials[0] = { kind: "file", path: "C:\\fixture\\second.png", role: "character", containsPerson: false, authorizeAsPortrait: true };
+    await render(plan);
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="下移素材1"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="替换素材2"]')!.click());
+    expect(api.pickGenerationMaterials).toHaveBeenCalledWith("conversation", true);
+    expect(host.querySelector<HTMLInputElement>('[aria-label="素材1路径"]')!.value).toBe("C:\\fixture\\first.png");
+    expect(host.querySelector<HTMLInputElement>('[aria-label="素材2路径"]')!.value).toBe("C:\\fixture\\new.png");
+    expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe(plan.manifest.prompt);
+    expect(button("填入工作台").disabled).toBe(true);
+    await act(async () => button("保存方案").click());
+    expect(api.saveGenerationPlan).toHaveBeenCalledWith("conversation", expect.objectContaining({ materials: [plan.manifest.materials[1], { kind: "file", path: "C:\\fixture\\new.png", role: "character" }], prompt: plan.manifest.prompt }), 1);
+    expect(plan.manifest.materials[0]).toMatchObject({ path: "C:\\fixture\\second.png", containsPerson: false, authorizeAsPortrait: true });
+    expect(api.applyGenerationPlan).not.toHaveBeenCalled();
+  });
+  it.each(["cancel", "multiple", "error"])("leaves all materials and numbering intact when a replacement picker returns %s", async mode => {
+    api.pickGenerationMaterials = mode === "error" ? vi.fn().mockRejectedValue(Error("picker unavailable")) : vi.fn().mockResolvedValue(mode === "cancel" ? [] : ["C:\\a.png", "C:\\b.png"]);
+    await render();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="替换素材1"]')!.click());
+    expect(host.querySelector<HTMLInputElement>('[aria-label="素材1路径"]')!.value).toBe("C:\\fixture\\second.png");
+    expect(host.querySelector<HTMLInputElement>('[aria-label="素材2路径"]')!.value).toBe("C:\\fixture\\first.png");
+    expect(localStorage.getItem(aiPlanRecoveryKey("conversation"))).toBeNull();
+    expect(api.saveGenerationPlan).not.toHaveBeenCalled(); expect(api.applyGenerationPlan).not.toHaveBeenCalled();
+  });
   it("discloses owned compatibility execution only for a newly explicit Pro-local plan", async () => {
     api.submitGenerationPlan = vi.fn();
     await render();

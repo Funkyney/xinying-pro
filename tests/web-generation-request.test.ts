@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Page, Request, Response, Route } from "playwright-core";
 import type { Job } from "../src/shared/contracts";
 import { guardedWebGenerationRequest as withGuardedRequest, webGenerationRequestScope } from "../src/main/web-generation-request";
+import { emptyHistoryMaterials } from "../src/main/history-composer";
 
 const guardedWebGenerationRequest = (task: Pick<Job, "parameters">, page: Page, submit: () => Promise<void>, timeout: number) =>
   withGuardedRequest(task, page, submit, timeout, async result => result);
@@ -88,6 +89,20 @@ describe("outgoing native generation identity", () => {
 });
 
 describe("single dispatched request and exact response correlation", () => {
+  it("releases only the exact confirmed material order, without rewriting the native request", async () => {
+    const f = fixture(), materials = { ...emptyHistoryMaterials(), image: [{ material_id: 3, cdn_url: "https://example.com/lion" }, { material_id: 1, cdn_url: "https://example.com/palette" }] };
+    const json = JSON.stringify({ project_id: "p", avp_session_id: "approved", ...materials, auto_portrait_audit: true });
+    const request = f.request({ body: json });
+    const result = await withGuardedRequest(job(), f.page, async () => { await f.send(request); }, 500, async result => result, materials);
+    expect(result?.response.request()).toBe(request); expect(f.released).toEqual([request]); expect(request.postData()).toBe(json);
+  });
+  it("blocks a late native reorder before any paid request is dispatched and does not replay it", async () => {
+    const f = fixture(), materials = { ...emptyHistoryMaterials(), image: [{ material_id: 3 }, { material_id: 1 }] };
+    const request = f.request({ body: JSON.stringify({ project_id: "p", avp_session_id: "approved", ...materials, image: [...materials.image].reverse() }) });
+    const consume = vi.fn();
+    await expect(withGuardedRequest(job(), f.page, async () => { await f.send(request); }, 90_000, consume, materials)).rejects.toMatchObject({ code: "GENERATION_MATERIAL_ORDER_MISMATCH" });
+    expect(f.released).toEqual([]); expect(f.blocked).toEqual([request]); expect(consume).not.toHaveBeenCalled(); expect(f.handlers.size).toBe(0);
+  });
   it("installs before the click, uses fallback without overrides and removes only its handler", async () => {
     const f = fixture(), request = f.request(), submit = vi.fn(async () => { await f.send(request); });
     const result = await guardedWebGenerationRequest(job(), f.page, submit, 500);

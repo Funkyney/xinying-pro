@@ -358,7 +358,7 @@ const api: XinyingApi = {
     generationReceiptCandidates: (id, submissionId, jobId, cursor) => ipcRenderer.invoke(IPC.aiGenerationReceiptCandidates, id, submissionId, jobId, cursor),
     reconcileGenerationReceipt: (id, submissionId, jobId, selectionId) => ipcRenderer.invoke(IPC.aiGenerationReceiptReconcile, id, submissionId, jobId, selectionId),
     continueGenerationSubmission: (id, submissionId, confirm) => ipcRenderer.invoke(IPC.aiGenerationSubmissionContinue, id, submissionId, confirm),
-    pickGenerationMaterials: (id) => ipcRenderer.invoke(IPC.aiGenerationMaterialsPick, id),
+    pickGenerationMaterials: (id, single) => ipcRenderer.invoke(IPC.aiGenerationMaterialsPick, id, single),
     onEvent: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, event: AiEvent) => listener(event);
       ipcRenderer.on(IPC.aiEvent, handler);

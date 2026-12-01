@@ -487,12 +487,14 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
     if (disposed || window.isDestroyed()) throw new Error("主窗口已关闭，未上传或提交");
     return ai.generationSubmissions.request(conversationId, expectedRevision);
   });
-  handle(IPC.aiGenerationMaterialsPick, async value => {
+  handle(IPC.aiGenerationMaterialsPick, async (value, singleValue) => {
+    const single = z.boolean().optional().parse(singleValue) ?? false;
     const conversationId = id.parse(value); const grant = ai.store.getConversation(conversationId).workspace;
     if (!grant) throw new Error("请先选择并授权本地工作区");
     const selected = await dialog.showOpenDialog(window, { title: "选择生成参考素材（仍受当前工作区权限限制）", defaultPath: grant.root,
-      properties: ["openFile", "multiSelections"], filters: [{ name: "心影参考素材", extensions: [...REFERENCE_FILE_EXTENSIONS] }] });
+      properties: single ? ["openFile"] : ["openFile", "multiSelections"], filters: [{ name: "心影参考素材", extensions: [...REFERENCE_FILE_EXTENSIONS] }] });
     if (selected.canceled) return [];
+    if (single && selected.filePaths.length !== 1) throw new Error("替换素材时请选择一个文件，原素材保持不变");
     if (selected.filePaths.length > 50) throw new Error("一次最多选择50项素材");
     return selected.filePaths.map(file => ai.workspace.generationSource(conversationId, file).path);
   });

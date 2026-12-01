@@ -39,6 +39,7 @@ import { createWebSessionAccessGuard } from "./web-session-access";
 import { confirmedWebExecutionId, confirmedWebSubmissionUrl, recoverableWebSubmission, unconfirmedWebSubmission } from "./web-submission-recovery";
 import { withSelectedConversationComposer } from "./web-composer-presentation";
 import { guardedWebGenerationRequest } from "./web-generation-request";
+import { assertWebMaterialOrder, waitForUploadedMaterialRun } from "./web-material-order";
 import { prepareWebCompatibilitySession, type WebCompatibilitySessionStore } from "./web-compatibility-session";
 import { assertWebResultScopeUnchanged, webHistoryResultOutcomes } from "./web-generation-results";
 import { referenceUploadInput, waitForMaterialUpload } from "./reference-upload";
@@ -53,7 +54,6 @@ import { parseMaterialKey, portraitMaterialKey, referenceMaterialKey } from "../
 import {
   assignMediaLabels,
   canonicalizePromptMaterialReferences,
-  findAddedMediaLabels,
   mediaKindFromMime,
   portraitMediaKindFromPreviewUrl,
   promptMaterialLabels,
@@ -1116,16 +1116,8 @@ export class PlaywrightXinyingAdapter {
         // The website renders a deletable upload placeholder before it commits
         // the parsed cloud record to its controlled config. DOM count alone is
         // not proof that a new material is ready to reuse/reorder.
-        const deadline = Date.now() + 90_000;
-        let after = await historyComposerMaterials(page);
-        while (after[slot].length < before[slot].length + run.length && Date.now() < deadline) {
-          await page.waitForTimeout(200);
-          after = await historyComposerMaterials(page);
-        }
-        if (after[slot].length !== before[slot].length + run.length || before[slot].some((material, index) => historyCloudIdentity(material) !== historyCloudIdentity(after[slot][index]))) {
-          return { reason: "page-changed", message: "官网上传后的素材顺序无法核验，已停止提交" };
-        }
-        run.forEach((selection, index) => prepared.set(selection.key, { slot, material: after[slot][before[slot].length + index] }));
+        const uploaded = await waitForUploadedMaterialRun(() => historyComposerMaterials(page), before, slot, run.map(selection => selection.reference!));
+        run.forEach((selection, index) => prepared.set(selection.key, { slot, material: uploaded[index] }));
         cursor += run.length;
       }
       const final = emptyHistoryMaterials();
@@ -2463,10 +2455,6 @@ export class PlaywrightXinyingAdapter {
     return (await this.uploadedMaterialTiles(page))?.count() ?? 0;
   }
 
-  private async uploadedMaterialLabels(page: Page): Promise<string[]> {
-    return (await this.uploadedMaterialSnapshots(page)).map((material) => material.label);
-  }
-
   private async uploadedMaterialSnapshots(page: Page): Promise<UploadedMaterialSnapshot[]> {
     const list = await firstVisible(page, this.selectors.generation.materialList);
     if (!list) return [];
@@ -2597,7 +2585,7 @@ export class PlaywrightXinyingAdapter {
     return referenceUploadInput(page, this.selectors.generation, mediaKindFromMime(mimeType), frame);
   }
 
-  private mediaKindFromPlatformLabel(label: string): PlatformPortrait["mediaKind"] | "audio" {
+  private mediaKindFromPlatformLabel(label: string): "image" | "video" | "audio" {
     if (label.startsWith("视频")) return "video";
     if (label.startsWith("音频")) return "audio";
     return "image";
@@ -3034,7 +3022,7 @@ export class PlaywrightXinyingAdapter {
     }
     const firstLastMode = stringParameter(job, "mode") === "first-last-frame";
     const historySource = job.parameters.conversationHistorySource as ConversationHistorySource | undefined;
-    let expectedHistoryMaterials: HistoryComposerMaterials | undefined;
+    let expectedComposerMaterials: HistoryComposerMaterials | undefined;
     let promptForPlatform = job.promptSnapshot;
     let reusedDraft = false;
     if (historySource && !reuseFromPlatformTaskId) {
@@ -3058,11 +3046,11 @@ export class PlaywrightXinyingAdapter {
       if (!reuseFromPlatformTaskId) {
         const restored = await this.restoreConversationHistory(page, job, historySource);
         if ("reason" in restored) return { status: "needs-human", checkpoint: restored };
-        expectedHistoryMaterials = restored.materials;
+        expectedComposerMaterials = restored.materials;
         promptForPlatform = restored.promptForPlatform;
       } else {
-        expectedHistoryMaterials = await historyComposerMaterials(page);
-        if (historyMaterialSlots.reduce((sum, slot) => sum + expectedHistoryMaterials![slot].length, 0) !== historyMaterialOrder(historySource).length) {
+        expectedComposerMaterials = await historyComposerMaterials(page);
+        if (historyMaterialSlots.reduce((sum, slot) => sum + expectedComposerMaterials![slot].length, 0) !== historyMaterialOrder(historySource).length) {
           return { status: "needs-human", checkpoint: { reason: "page-changed", message: "批次未完整还原编辑后的历史素材，已停止" } };
         }
       }
@@ -3070,22 +3058,25 @@ export class PlaywrightXinyingAdapter {
 
     if (!reusedDraft && firstLastMode) {
       for (let index = 0; index < orderedReferences.length; index += 1) {
+        const before = await historyComposerMaterials(page);
         const input = await this.referenceUploadInput(page, orderedReferences[index].mimeType, index === 0 ? "首帧" : "尾帧");
         if (!input || (await input.count()) === 0) {
           return { status: "needs-human", checkpoint: { reason: "page-changed", message: `找不到心影参考图上传入口；尚未上传 @图${index + 1}` } };
         }
         this.reportGenerationProgress?.(job.id, "preparing", `正在上传${index === 0 ? "首帧" : "尾帧"}参考图`, index, orderedReferences.length);
         await setLocalInputFiles(page, input, orderedReferences[index].filePath);
-        await page.waitForTimeout(1_000);
+        await waitForUploadedMaterialRun(() => historyComposerMaterials(page), before, index === 0 ? "firstFrame" : "tailFrame", [orderedReferences[index]]);
         const failure = page.getByText(/上传失败|素材解析失败|文件不支持/).filter({ visible: true }).first();
         if ((await failure.count()) > 0) {
           return { status: "needs-human", checkpoint: { reason: "approval", message: `@图${index + 1} 未能进入${index === 0 ? "首帧" : "尾帧"}槽位，请人工检查` } };
         }
       }
+      expectedComposerMaterials = await historyComposerMaterials(page);
     } else if (!reusedDraft) {
       let materialCount = 0;
       let portraitsAdded = false;
       const actualLabelByKey = new Map<string, string>();
+      const prepared = new Map<string, { slot: HistoryMaterialSlot; material: Record<string, any> }>();
       const orderedPortraits = materialOrder
         .map(parseMaterialKey)
         .filter((item): item is { kind: "portrait"; id: string } => item?.kind === "portrait")
@@ -3104,6 +3095,7 @@ export class PlaywrightXinyingAdapter {
           portraitsAdded = true;
           materialCount += orderedPortraits.length;
           const materials = await this.uploadedMaterialSnapshots(page);
+          const current = await historyComposerMaterials(page);
           for (const portrait of orderedPortraits) {
             const matches = materials.filter((material) => material.previewText.includes(portrait.platformAssetId));
             if (matches.length !== 1) {
@@ -3126,6 +3118,9 @@ export class PlaywrightXinyingAdapter {
             // Keep the source kind (used by the authored @视频 mapping) and remap it
             // to the actual Heart label below instead of forcing a manual re-upload.
             if (portrait.mediaKind === "unknown") this.persistPlatformPortraitMediaKind?.(portrait.id, actualKind);
+            const material = current[actualKind][Number(actual.match(/\d+$/)?.[0]) - 1];
+            if (!material) throw new AppError("GENERATION_MATERIAL_ORDER_MISMATCH", "无法确认已选虚拟人像的官网素材数据，已停止提交");
+            prepared.set(portraitMaterialKey(portrait.id), { slot: actualKind, material });
             actualLabelByKey.set(portraitMaterialKey(portrait.id), `@${actual}`);
           }
           if (actualLabelByKey.size < orderedPortraits.length) {
@@ -3146,7 +3141,7 @@ export class PlaywrightXinyingAdapter {
           if (!runReference || mediaKindFromMime(runReference.mimeType) !== expectedKind) break;
           compatibleRun.push({ key: materialOrder[cursor], reference: runReference });
         }
-        const beforeLabels = await this.uploadedMaterialLabels(page);
+        const before = await historyComposerMaterials(page);
         const input = await this.referenceUploadInput(page, reference.mimeType);
         if (!input || (await input.count()) === 0) {
           return { status: "needs-human", checkpoint: { reason: "page-changed", message: `找不到心影${mediaKindFromMime(reference.mimeType) === "audio" ? "音频" : mediaKindFromMime(reference.mimeType) === "video" ? "视频" : "图片"}上传入口：${reference.name}` } };
@@ -3160,21 +3155,25 @@ export class PlaywrightXinyingAdapter {
           await this.clearUploadedMaterials(page).catch(() => undefined);
           return { status: "needs-human", checkpoint: { reason: "approval", message: `参考素材“${uploadRun.map((entry) => entry.reference.name).join("、")}”上传未完成或被心影拒绝` } };
         }
-        const labels = await this.uploadedMaterialLabels(page);
-        const addedLabels = findAddedMediaLabels(beforeLabels, labels)
-          .filter((label) => this.mediaKindFromPlatformLabel(label) === expectedKind)
-          .sort((left, right) => {
-            const leftIndex = Number(left.match(/\d+$/)?.[0] ?? 0);
-            const rightIndex = Number(right.match(/\d+$/)?.[0] ?? 0);
-            return leftIndex - rightIndex;
-          });
-        if (addedLabels.length !== uploadRun.length) {
-          await this.clearUploadedMaterials(page);
-          return { status: "needs-human", checkpoint: { reason: "page-changed", message: `心影批量接收了 ${uploadRun.length} 项${expectedKind === "audio" ? "音频" : expectedKind === "video" ? "视频" : "图片"}，但只返回 ${addedLabels.length} 个可识别编号，已安全停止` } };
-        }
-        uploadRun.forEach((entry, index) => actualLabelByKey.set(entry.key, `@${addedLabels[index]}`));
+        const uploaded = await waitForUploadedMaterialRun(() => historyComposerMaterials(page), before, expectedKind, uploadRun.map(entry => entry.reference));
+        uploadRun.forEach((entry, index) => prepared.set(entry.key, { slot: expectedKind, material: uploaded[index] }));
         materialIndex += uploadRun.length - 1;
       }
+      // The website commits parallel uploads in completion order. Restore the
+      // planned order through its normal controlled config, retaining every
+      // original cloud record and audit field (including mixed role cards).
+      const desired = emptyHistoryMaterials();
+      for (const key of materialOrder) {
+        const selection = prepared.get(key);
+        if (!selection) throw new AppError("GENERATION_MATERIAL_ORDER_MISMATCH", "缺少可核验的官网素材身份，已停止提交");
+        desired[selection.slot].push(selection.material);
+        const kind = selection.slot === "firstFrame" || selection.slot === "tailFrame" ? "image" : selection.slot;
+        actualLabelByKey.set(key, `@${kind === "image" ? "图" : kind === "video" ? "视频" : "音频"}${desired[selection.slot].length}`);
+      }
+      const current = await historyComposerMaterials(page);
+      assertWebMaterialOrder(current, desired, true);
+      expectedComposerMaterials = await historyComposerMaterials(page, desired);
+      assertWebMaterialOrder(expectedComposerMaterials, desired);
       const actualLabels = materialOrder.map((key) => actualLabelByKey.get(key) ?? "");
       if (actualLabels.some((label) => !label) || new Set(actualLabels).size !== materialOrder.length) {
         await this.clearUploadedMaterials(page);
@@ -3198,6 +3197,9 @@ export class PlaywrightXinyingAdapter {
     if (!firstLastMode && !historySource && !(reuseFromPlatformTaskId && job.parameters.reuseUnknownMaterials === true) && (await this.uploadedMaterialCount(page)) !== materialOrder.length) {
       return { status: "needs-human", checkpoint: { reason: "page-changed", message: "心影素材槽位数量与本地参考顺序不一致，已暂停提交" } };
     }
+    // Batch reuse must keep the same native data through the paid boundary as
+    // well; a late native mutation is not permission to silently submit it.
+    if (reusedDraft && !expectedComposerMaterials) expectedComposerMaterials = await historyComposerMaterials(page);
 
     this.reportGenerationProgress?.(job.id, "preparing", "素材已确认，正在填写提示词并校验实际素材编号");
     await prompt.fill(promptForPlatform);
@@ -3216,11 +3218,9 @@ export class PlaywrightXinyingAdapter {
     }
     const afterFillCheckpoint = await this.checkpoint(page);
     if (afterFillCheckpoint) return { status: "needs-human", checkpoint: afterFillCheckpoint };
-    if (expectedHistoryMaterials) {
+    if (expectedComposerMaterials) {
       const current = await historyComposerMaterials(page);
-      if (historyMaterialSlots.some((slot) => current[slot].length !== expectedHistoryMaterials![slot].length || current[slot].some((material, index) => historyCloudIdentity(material) !== historyCloudIdentity(expectedHistoryMaterials![slot][index])))) {
-        return { status: "needs-human", checkpoint: { reason: "page-changed", message: "提交前官网素材或顺序发生变化，已停止本次生成" } };
-      }
+      assertWebMaterialOrder(current, expectedComposerMaterials);
     }
 
     // Recheck after model/material work and immediately before the paid click.
@@ -3280,7 +3280,7 @@ export class PlaywrightXinyingAdapter {
           : awaitOfficialImageReview ? "已确认官网自动图片审核开关和生成回执，并按 APP 顺序映射素材编号后提交生成"
             : "已核验虚拟人像并按 APP 顺序映射心影实际编号后提交生成",
       };
-    });
+    }, expectedComposerMaterials);
   }
 
   private async discardOpenPortraitUploadDialog(page: Page): Promise<void> {

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Clapperboard, Eye, FolderPlus, Save, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Clapperboard, Eye, FolderPlus, RefreshCw, Save, Trash2 } from "lucide-react";
 import type { AiGenerationPlan, AiGenerationPlanApplication, AiGenerationPlanInput, AiGenerationSubmission, AiWorkbenchRestoration } from "../shared/ai-contracts";
 import type { DirectorMaterialInput, ReferenceRole } from "../shared/contracts";
 import { assignMediaLabels } from "../shared/media";
@@ -161,6 +161,21 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
     } catch (cause) { if (mounted.current) setError(userFacingError(cause)); }
     finally { setOperationWorking(false); }
   };
+  const replace = async (index: number) => {
+    if (!beginOperation()) return;
+    try {
+      const previous = value.materials[index];
+      if (!previous || previous.kind !== "file") throw new Error("请选择本地参考素材进行替换");
+      const paths = await window.xinying.ai.pickGenerationMaterials(plan.conversationId, true);
+      if (!mounted.current || !paths.length) return;
+      if (paths.length !== 1) throw new Error("替换素材时请选择一个文件，原素材保持不变");
+      // A new file inherits only the creative role and position, never the
+      // old file's person-free judgment, approval, hash or authorization.
+      updateMaterial(index, { kind: "file", path: paths[0], role: previous.role });
+      setNotice("已替换当前位置的素材；提示词保持原样，请核对并保存方案后生成。");
+    } catch (cause) { if (mounted.current) setError(userFacingError(cause)); }
+    finally { setOperationWorking(false); }
+  };
   return <section className="ai-generation-plan" aria-label="可编辑生成方案" aria-busy={working}>
     <header className="ai-plan-heading"><div><span className="eyebrow">GENERATION PLAN</span><h2><Clapperboard size={20} />生成方案</h2><p className="ai-caption">{submittedVersion ? "已确认生成 · 费用以心影为准" : "本地草稿 · 不上传、不提交、不收费"}</p></div><span className="ai-state">{dirty ? "有未保存修改" : base.appliedAt ? "已填入工作台" : `版本 ${revision}`}</span></header>
     {targetChanged && <p className="ai-target-warning" role="status">此方案显示的是旧生成目标。请先保存方案以核对新的项目／会话；未重新确认前不能填入或生成。</p>}
@@ -172,7 +187,7 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
       {dirty && <p className="ai-caption">保存修改后可预览这一版素材，避免把旧顺序或同名文件当作当前方案。</p>}
       <ol className="ai-plan-materials">{value.materials.map((material, index) => <li key={index}>
         <div className="ai-plan-material-main"><strong>{labels[index]}</strong>{material.kind === "file" ? <input aria-label={`素材${index + 1}路径`} value={material.path} onChange={event => updateMaterial(index, { kind: "file", path: event.target.value, role: material.role })} /> : <span>已授权人像 · {material.portraitId}</span>}<div className="ai-plan-order"><button type="button" aria-label={`上移素材${index + 1}`} disabled={index === 0} onClick={() => move(index, -1)}><ArrowUp size={14} /></button><button type="button" aria-label={`下移素材${index + 1}`} disabled={index === value.materials.length - 1} onClick={() => move(index, 1)}><ArrowDown size={14} /></button><button type="button" aria-label={`移除素材${index + 1}`} onClick={() => edit({ ...value, materials: value.materials.filter((_, position) => position !== index) })}><Trash2 size={14} /></button></div></div>
-        {material.kind === "file" && <div className="ai-plan-material-options"><button type="button" className="ai-plan-preview-button" aria-label={`预览素材${index + 1}`} disabled={dirty || conflict || targetChanged} onClick={() => setPreview({ planId: base.id, revision, index })}><Eye size={14} />本机预览</button><label>用途<select aria-label={`素材${index + 1}用途`} value={material.role ?? "other"} onChange={event => updateMaterial(index, { ...material, role: event.target.value as ReferenceRole })}>{roles.map(([role, name]) => <option key={role} value={role}>{name}</option>)}</select></label>{(materialKind(material) === "video" || materialKind(material) === "image" && !nativeImageAudit) && <label>人物检查<select aria-label={`素材${index + 1}人物检查`} value={material.containsPerson === undefined ? "unknown" : material.containsPerson ? "person" : "none"} onChange={event => { const { personCheck: _check, ...rest } = material; updateMaterial(index, { ...rest, containsPerson: event.target.value === "unknown" ? undefined : event.target.value === "person" }); }}><option value="unknown">尚未检查</option><option value="person">包含人物（保留独立授权）</option><option value="none">已检查完整素材，确认无人</option></select></label>}</div>}
+        {material.kind === "file" && <div className="ai-plan-material-options"><button type="button" className="ai-plan-preview-button" aria-label={`预览素材${index + 1}`} disabled={dirty || conflict || targetChanged} onClick={() => setPreview({ planId: base.id, revision, index })}><Eye size={14} />本机预览</button><button type="button" className="ai-plan-preview-button" aria-label={`替换素材${index + 1}`} onClick={() => void replace(index)}><RefreshCw size={14} />替换素材</button><label>用途<select aria-label={`素材${index + 1}用途`} value={material.role ?? "other"} onChange={event => updateMaterial(index, { ...material, role: event.target.value as ReferenceRole })}>{roles.map(([role, name]) => <option key={role} value={role}>{name}</option>)}</select></label>{(materialKind(material) === "video" || materialKind(material) === "image" && !nativeImageAudit) && <label>人物检查<select aria-label={`素材${index + 1}人物检查`} value={material.containsPerson === undefined ? "unknown" : material.containsPerson ? "person" : "none"} onChange={event => { const { personCheck: _check, ...rest } = material; updateMaterial(index, { ...rest, containsPerson: event.target.value === "unknown" ? undefined : event.target.value === "person" }); }}><option value="unknown">尚未检查</option><option value="person">包含人物（保留独立授权）</option><option value="none">已检查完整素材，确认无人</option></select></label>}</div>}
       </li>)}</ol>
       {!value.materials.length && <p className="ai-caption">无参考素材。文生视频或图片生成可直接保存方案。</p>}
       <StudioParameters value={value.settings ?? {}} project={base.project} onModelChange={modelName => { edit({ ...value, settings: { ...value.settings, modelName } }); setChangedModel(true); }} onChange={patch => edit({ ...value, settings: { ...value.settings, ...patch } })} />

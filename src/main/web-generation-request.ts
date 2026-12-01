@@ -4,6 +4,8 @@ import type { Job } from "../shared/contracts";
 import { requestedWebGenerationScope, type WebGenerationScope } from "./web-generation-scope";
 import { webGenerationUrl } from "./web-generation-url";
 import { unconfirmedWebSubmission } from "./web-submission-recovery";
+import type { HistoryComposerMaterials } from "./history-composer";
+import { assertWebRequestMaterialOrder } from "./web-material-order";
 
 // Intercept the two existing native submission paths, not uploads, review,
 // metadata or arbitrary URLs containing an endpoint name in their query.
@@ -80,8 +82,9 @@ export interface GuardedWebGenerationResponse { response: Response; scope: WebGe
  * All earlier routing remains in charge via fallback; no body/header rewrite,
  * raw payload logging, replay or authentication changes occur here. */
 export async function guardedWebGenerationRequest<T>(job: Pick<Job, "parameters">, page: Page, submit: () => Promise<void>, timeoutMs: number,
-  consume: (result: GuardedWebGenerationResponse | null) => Promise<T>): Promise<T> {
+  consume: (result: GuardedWebGenerationResponse | null) => Promise<T>, materials?: HistoryComposerMaterials): Promise<T> {
   const expected = Object.freeze({ ...requestedWebGenerationScope(job) });
+  const expectedMaterials = materials ? JSON.parse(JSON.stringify(materials)) as HistoryComposerMaterials : undefined;
   // Playwright page routes cannot guarantee interception through an already
   // controlling Service Worker. Refuse rather than claim a protected send.
   if (await page.evaluate(() => Boolean(navigator.serviceWorker?.controller))) throw mismatch();
@@ -109,12 +112,13 @@ export async function guardedWebGenerationRequest<T>(job: Pick<Job, "parameters"
       if (request.frame() !== page.mainFrame() || request.redirectedFrom() || request.isNavigationRequest()) throw mismatch();
       const contentType = await request.headerValue("content-type");
       const candidate = webGenerationRequestScope(expected, page.url(), request.url(), request.postData(), contentType);
+      if (expectedMaterials) assertWebRequestMaterialOrder(request.postData(), expectedMaterials);
       if (!active || settled) { await route.abort("blockedbyclient").catch(() => undefined); return; }
       scope = candidate;
       dispatched = request; // Any later transport ambiguity is read-only recovery.
       await route.fallback();
-    } catch {
-      fail(dispatched ? unconfirmedWebSubmission() : mismatch());
+    } catch (error) {
+      fail(dispatched ? unconfirmedWebSubmission() : error instanceof AppError && error.code === "GENERATION_MATERIAL_ORDER_MISMATCH" ? error : mismatch());
       await route.abort("blockedbyclient").catch(() => undefined);
     }
   };
