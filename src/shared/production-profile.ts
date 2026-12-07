@@ -13,7 +13,7 @@ interface Host {
 function plain(target: string, kind: "file" | "directory"): void {
   const stat = fs.lstatSync(target);
   if (stat.isSymbolicLink() || !(kind === "file" ? stat.isFile() : stat.isDirectory()) ||
-      fs.realpathSync.native(target).toLowerCase() !== target.toLowerCase()) {
+      fs.realpathSync(target).toLowerCase() !== target.toLowerCase()) {
     throw Error("正式版数据承接路径异常；未打开或迁移数据");
   }
 }
@@ -34,7 +34,10 @@ export function configureProductionProfile(host: Host, env: NodeJS.ProcessEnv): 
   if (!host.isPackaged || process.platform !== "win32") return null;
   const appData = host.getPath("appData");
   if (!path.isAbsolute(appData)) throw Error("无法确认正式版数据承接位置");
-  const parent = fs.realpathSync.native(appData);
+  // Match the established preview's logical filesystem namespace. Windows
+  // packaged-app virtualization may give native handles a different backing
+  // path without a symlink; lstat + JS realpath still reject actual junctions.
+  const parent = fs.realpathSync(appData);
   const marker = path.join(parent, PRODUCTION_PROFILE_MARKER);
   try { fs.lstatSync(marker); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }

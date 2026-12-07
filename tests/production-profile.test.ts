@@ -47,6 +47,12 @@ it("ignores production markers in development and source CLI invocations", () =>
   expect(configureProductionProfile({ ...f.host, isPackaged: false }, f.env)).toBeNull();
   configureProductionClient(f.appData, f.env); expect(f.env).toEqual({});
 });
+it.skipIf(process.platform !== "win32")("keeps the established logical namespace under Windows packaged-app virtualization", () => {
+  const f = fixture(); fs.writeFileSync(f.marker, JSON.stringify(PROMOTED_PROFILE));
+  const native = vi.spyOn(fs.realpathSync, "native").mockImplementation(() => "C:\\virtualized-private-backing-store");
+  expect(configureProductionProfile(f.host, f.env)).toBe(f.dataDir);
+  expect(native).not.toHaveBeenCalled();
+});
 it("initializes desktop, CLI and MCP before opening a database", () => {
   for (const file of ["src/main/main.ts", "src/cli/index.ts", "src/mcp/server.mts"]) {
     const source = fs.readFileSync(file, "utf8");
