@@ -2,10 +2,12 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("../src/renderer/AiPlanMaterialThumbnail", () => ({ AiPlanMaterialThumbnail: () => null }));
 import { AiGenerationPlanPanel, aiPlanRecoveryKey } from "../src/renderer/AiGenerationPlanPanel";
 import type { AiApi, AiGenerationPlan } from "../src/shared/ai-contracts";
 import type { XinyingApi } from "../src/shared/contracts";
 import { planFixture } from "./ai-generation-plan-fixture";
+import { pendingPlanReferenceReview } from "../src/shared/ai-plan-references";
 
 let host: HTMLDivElement, root: Root, api: Partial<AiApi>;
 const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === text)!;
@@ -64,6 +66,21 @@ describe("human-confirmed local reference synchronization", () => {
     await render(); move(); open(); await act(async () => root.unmount()); root = createRoot(host); await render();
     expect(preview()).toBeNull(); expect(prompt()).toBe(planFixture().manifest.prompt); expect(button("预览同步引用编号").disabled).toBe(false); open();
     expect(preview()).not.toBeNull(); assertNoWrites();
+  });
+  it("does not enable generation after saving an unresolved reorder or reopening its saved draft", async () => {
+    const first = planFixture();
+    api.saveGenerationPlan = vi.fn(async (_id, value, revision) => ({ ...first, revision: revision + 1,
+      manifest: { ...first.manifest, ...value }, referenceReview: pendingPlanReferenceReview(first, value) }));
+    await render(first); move(); await act(async () => button("保存方案").click());
+    expect(host.textContent).toContain("引用待核对"); expect(button("确认生成").disabled).toBe(true);
+    const saved = await vi.mocked(api.saveGenerationPlan!).mock.results[0].value;
+    await act(async () => root.unmount()); root = createRoot(host); await render(saved);
+    expect(host.textContent).toContain("引用待核对"); expect(button("确认生成").disabled).toBe(true);
+    api.confirmGenerationPlanReferences = vi.fn(async () => ({ ...saved, revision: saved.revision + 1, referenceReview: undefined }));
+    await act(async () => button("已逐项核对，确认当前引用").click());
+    expect(api.confirmGenerationPlanReferences).toHaveBeenCalledWith("conversation", saved.revision);
+    expect(host.textContent).not.toContain("引用待核对"); expect(button("确认生成").disabled).toBe(false);
+    expect(api.submitGenerationPlan).not.toHaveBeenCalled();
   });
   it("does not remap an already synchronized recovered draft a second time", async () => {
     await render(); move(); open(); act(() => button("确认同步编号").click()); const exact = cache().input.prompt;

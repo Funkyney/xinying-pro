@@ -60,6 +60,12 @@ describe("explicit failed-reply retry, not agent-action replay", () => {
     store.update(id, { engineThreadId: "prior-thread" }); store.saveMessage({ ...original, id: randomUUID(), role: "user", status: "completed" }); await expect(ai.retryReply(id, original.id)).rejects.toThrow();
     expect(rpc.request).not.toHaveBeenCalled();
   });
+  it("keeps answer-only retry available when a background generation card follows the failed reply", async () => {
+    const card: AiMessage = { id: randomUUID(), conversationId: id, role: "assistant", text: "", status: "completed", createdAt: "", operation: "generation-delivery",
+      generationDelivery: { submissionId: randomUUID(), revision: 1, mediaKind: "image", status: "generating", jobs: [], results: [] } };
+    store.saveMessage(card); await ai.retryReply(id, original.id); complete();
+    expect(rpc.turn).toBe(1); expect(store.message(id, card.id)).toEqual(card);
+  });
   it("rejects a duplicate in flight and a stale retry after acceptance, including after completion", async () => {
     const first = ai.retryReply(id, original.id); await expect(ai.retryReply(id, original.id)).rejects.toThrow(); await first;
     complete(); await expect(ai.retryReply(id, original.id)).rejects.toThrow(); expect(rpc.turn).toBe(1);

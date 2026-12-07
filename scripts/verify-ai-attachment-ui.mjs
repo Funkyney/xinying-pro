@@ -47,7 +47,7 @@ app.whenReady().then(async()=>{
  dialog.showMessageBox=async()=>{throw Error('NO GENERATION OR SCRIPT CONFIRMATION');};
  const window=new BrowserWindow({width:1440,height:1000,show:false,webPreferences:{preload:path.join(root,'dist-electron/main/preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  const stamp=new Date().toISOString(),idle={phase:'idle',label:'',detail:'',pendingCount:0,current:null,total:null,startedAt:null};
- registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{sessionState:async()=>({status:'logged-in',accountLabel:'fixture',checkedAt:stamp})},{},{kick:()=>{throw Error('NO PLATFORM GENERATION');}},{});
+ registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{},{kick:()=>{throw Error('NO PLATFORM GENERATION');}},{});
  const release=registerAiIpc(window,ai);ipcMain.handle(IPC.updateState,()=>({status:'unsupported',currentVersion:'fixture',message:'isolated'}));
  globalThis.fixture={ai,db,id,messageId,items:stage.attachments,allowSave:()=>{approveSave=true;},stats:()=>({saveDialogs,jobs:core.listJobs().length,originalsMissing:items.every(item=>!fs.existsSync(item.path)),restored:fs.existsSync(path.join(content,'restored.png'))?fs.readFileSync(path.join(content,'restored.png')).toString('base64'):null,grant:store.getConversation(id).workspace}),shutdown:async()=>{release();await ai.shutdown();db.close();}};
  await window.loadFile(path.join(root,'dist/index.html'));

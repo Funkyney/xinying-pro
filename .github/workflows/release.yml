@@ -7,12 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       platforms:
-        description: Release Windows only, or both platforms after macOS acceptance
+        description: Release both verified platforms, or explicitly update Windows only
         type: choice
         options:
           - windows
           - all
-        default: windows
+        default: all
 
 permissions:
   contents: write
@@ -116,11 +116,12 @@ jobs:
             release/latest.yml
 
   macos:
-    # Main pushes publish the accepted Windows candidate only. macOS requires
-    # an explicit dispatch; never treat a Windows release as Mac acceptance.
-    if: github.event_name == 'workflow_dispatch' && inputs.platforms == 'all'
-    needs: [prepare, verify]
+    # Both platforms are built from the same immutable source. Publication
+    # waits for verification and the same Mac artifact on both native hosts.
+    if: github.event_name == 'push' || inputs.platforms == 'all'
+    needs: prepare
     runs-on: macos-15-intel
+    timeout-minutes: 90
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       HAS_MAC_CERTIFICATE: ${{ secrets.MAC_CSC_LINK != '' }}
@@ -133,9 +134,30 @@ jobs:
       - run: npm ci
       - run: npm version "$RELEASE_VERSION" --no-git-tag-version --allow-same-version
       - run: npm run build
+      - name: Prepare both locked native image architectures
+        run: node scripts/macos/prepare-native-images.mjs
+      - name: Fetch pinned Python originals with independent HTTPS transport
+        run: node scripts/macos/prepare-python-downloads.mjs
       - run: npm run prepare:ai-engine-mac
-      - run: npm run build:media
+      - uses: actions/cache/restore@v4
+        id: media-cache
+        with:
+          path: vendor/media-tools/darwin-universal
+          key: macos-universal-media-${{ hashFiles('src/shared/media-toolchain.json', 'src/main/ai/media-binaries.ts', 'scripts/media/**') }}
+      - name: Build or verify pinned universal media tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! npm run build:media; then
+            find .media-build -name build.log -type f -exec tail -n 100 {} \;
+            exit 1
+          fi
       - run: npm run verify:media-bundle
+      - uses: actions/cache/save@v4
+        if: steps.media-cache.outputs.cache-hit != 'true'
+        with:
+          path: vendor/media-tools/darwin-universal
+          key: ${{ steps.media-cache.outputs.cache-primary-key }}
       - run: npm run build:python-darwin-sources
       - run: npm run build:python-darwin-bundle
       - run: npm run verify:python-darwin-bundle
@@ -143,13 +165,7 @@ jobs:
         if: env.HAS_MAC_CERTIFICATE != 'true'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
-        run: |
-          for attempt in 1 2 3; do
-            npx electron-builder --mac dmg zip --universal --publish never && exit 0
-            if [ "$attempt" -eq 3 ]; then exit 1; fi
-            echo "macOS packaging failed on attempt ${attempt}; retrying in 15 seconds"
-            sleep 15
-          done
+        run: npx electron-builder --mac dmg zip --universal --publish never --config.mac.sign=scripts/macos/sign-native-only.cjs --config.mac.identity=- --config.mac.entitlements=scripts/macos/entitlements-adhoc.plist --config.mac.entitlementsInherit=scripts/macos/entitlements-adhoc.plist
       - name: Build signed macOS package
         if: env.HAS_MAC_CERTIFICATE == 'true'
         env:
@@ -158,12 +174,17 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: npx electron-builder --mac dmg zip --universal --publish never
+        run: npx electron-builder --mac dmg zip --universal --publish never --config.mac.sign=scripts/macos/sign-native-only.cjs
+      - name: Execute actual packaged Intel components
+        run: |
+          codesign --verify --deep --strict "release/mac-universal/心影Pro.app"
+          node scripts/macos/verify-packaged.mjs "release/mac-universal/心影Pro.app"
       - run: npm run verify:media-packaged -- "release/mac-universal/心影Pro.app"
       - run: npm run verify:codex-e2e
       - uses: actions/upload-artifact@v4
         with:
           name: macos-${{ needs.prepare.outputs.version }}
+          compression-level: 0
           if-no-files-found: error
           path: |
             release/*.dmg
@@ -171,23 +192,55 @@ jobs:
             release/*.blockmap
             release/latest-mac.yml
 
+  macos-apple-silicon:
+    needs: [prepare, macos]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-${{ needs.prepare.outputs.version }}
+          path: release-assets
+      - name: Execute the same release artifact on native Apple Silicon
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "arm64"
+          mkdir -p release/mac-universal
+          ditto -x -k release-assets/*-mac-universal.zip release/mac-universal
+          codesign --verify --deep --strict "release/mac-universal/心影Pro.app"
+          node scripts/media/verify-packaged.mjs "release/mac-universal/心影Pro.app"
+          node scripts/macos/verify-packaged.mjs "release/mac-universal/心影Pro.app"
+
   release:
-    needs: [prepare, verify, windows, macos]
+    needs: [prepare, verify, windows, macos, macos-apple-silicon]
     if: >-
       ${{ !cancelled() && needs.prepare.result == 'success' &&
           needs.verify.result == 'success' &&
           needs.windows.result == 'success' &&
-          (needs.macos.result == 'success' || needs.macos.result == 'skipped') }}
+          ((needs.macos.result == 'success' && needs.macos-apple-silicon.result == 'success') ||
+           (needs.macos.result == 'skipped' && needs.macos-apple-silicon.result == 'skipped')) }}
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
+      - name: Verify version, size and update checksums before publication
+        env:
+          RELEASE_PLATFORMS: ${{ needs.macos.result == 'success' && 'all' || 'windows' }}
+        run: node scripts/verify-release-assets.mjs artifacts "$RELEASE_VERSION" "$RELEASE_PLATFORMS"
       - name: Preserve the existing Mac update channel unchanged
         if: needs.macos.result == 'skipped'
         shell: bash
@@ -210,6 +263,6 @@ jobs:
             --target "${GITHUB_SHA}" \
             --title "心影Pro ${RELEASE_VERSION}" \
             --draft \
-            --notes-file docs/releases/windows-ai-client.md \
+            --notes-file docs/releases/v1.0.1.md \
             --generate-notes
           gh release edit "v${RELEASE_VERSION}" --repo "$GITHUB_REPOSITORY" --draft=false --latest

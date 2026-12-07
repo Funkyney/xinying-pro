@@ -14,6 +14,34 @@ const ready = (plan = planFixture(), value = input(plan)) => {
 };
 
 describe("explicit local generation-plan reference preview", () => {
+  it("remaps image aliases without normalizing spelling, prose or whitespace", () => {
+    const plan = planFixture(); plan.manifest.prompt = "\ufeffUse @图片1 only for the scene.\r\nUse @Image2 and @IMAGE2 for identity; @图1 remains scene.  ";
+    expect(ready(plan).prompt).toBe("\ufeffUse @图片2 only for the scene.\r\nUse @Image1 and @IMAGE1 for identity; @图2 remains scene.  ");
+  });
+  it("remaps mixed media aliases independently and in one pass", () => {
+    const plan = planFixture();
+    plan.manifest.materials = [file("a.png"), file("a.mp4"), file("a.wav"), file("b.png"), file("b.mp4"), file("b.wav")];
+    plan.materialLabels = ["@图1", "@视频1", "@音频1", "@图2", "@视频2", "@音频2"];
+    plan.manifest.prompt = "@图片1 @Video1 @Audio1 @Image2 @VIDEO2 @audio2";
+    expect(ready(plan).prompt).toBe("@图片2 @Video2 @Audio2 @Image1 @VIDEO1 @audio1");
+  });
+  it("preserves alias filenames and escaped tags while remapping real references", () => {
+    const plan = planFixture(); plan.manifest.prompt = "C:\\素材\\@图片1.png /tmp/@Image2.png @Image1.jpg take_@图片1 \\@Image1 @@图片2 @图片1中文 @Image2.";
+    expect(ready(plan).prompt).toBe("C:\\素材\\@图片1.png /tmp/@Image2.png @Image1.jpg take_@图片1 \\@Image1 @@图片2 @图片2中文 @Image1.");
+  });
+  it.each(["@图片1-2", "@Image1 — @Image2", "@图片1至2"])("does not silently remap alias range %s", prompt => {
+    const plan = planFixture(); plan.manifest.prompt = prompt;
+    expect(previewPlanReferenceSync(plan, input(plan))).toMatchObject({ status: "blocked", reason: expect.stringContaining("引用范围") });
+  });
+  it.each(["@图片0", "@Image3", "@Video1", "@Audio1", "@图片01", "@Image 1"])("does not silently ignore invalid or unavailable alias %s", prompt => {
+    const plan = planFixture(); plan.manifest.prompt = prompt;
+    expect(previewPlanReferenceSync(plan, input(plan)).status).toBe("blocked");
+  });
+  it.each(["", "movie.webm", "sound.m4a", "archive.zip", "picture.png.exe"])("does not invent an image slot for unsupported path %s", path => {
+    const plan = planFixture(), material = file(path);
+    expect(planMaterialKind(material, plan)).toBe("unknown");
+    expect(previewPlanReferenceSync(plan, { ...input(plan), materials: [material, ...plan.manifest.materials] }).status).toBe("blocked");
+  });
   it("swaps in one pass and preserves BOM, CRLF, spacing, punctuation and repeated references exactly", () => {
     const plan = planFixture(); plan.manifest.prompt = "\ufeff  @图1 产品\r\n\t@图2 场景；@图1走来。  \r\n";
     const original = JSON.stringify(plan), value = input(plan), source = JSON.stringify(value), result = ready(plan, value);

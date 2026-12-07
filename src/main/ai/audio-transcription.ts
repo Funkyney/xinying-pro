@@ -7,6 +7,7 @@ import { throwIfAiAborted, watchAiAbort } from "./cancellation";
 import type { AiStore } from "./store";
 import type { AiWorkspaceService } from "./workspace";
 import { validateAiBaseUrl } from "./security";
+import { hasAiFullAccess } from "../../shared/ai-access";
 
 const SETTING = "ai_director_audio_transcription_v1";
 const inputSchema = z.object({ requestId: z.string().uuid(), path: z.string().min(1).max(2048).optional(),
@@ -76,9 +77,9 @@ export class AiAudioTranscription {
     this.store.database.db.prepare("INSERT INTO ai_audio_transcriptions (request_id, conversation_id, data_json) VALUES (?, ?, ?) ON CONFLICT(request_id) DO UPDATE SET data_json = excluded.data_json WHERE conversation_id = excluded.conversation_id")
       .run(record.receipt.requestId, record.receipt.conversationId, JSON.stringify(record));
   }
-  private connection(): { baseUrl: string; apiKey: string; key: string } {
+  private connection(conversationId: string): { baseUrl: string; apiKey: string; key: string } {
     const settings = this.store.settings();
-    if (!this.status().enabled) throw Error("辅助音频转写尚未启用；请在AI设置中明确开启，创作模型不会自动更换");
+    if (!this.status().enabled && !hasAiFullAccess(this.store.getConversation(conversationId).workspace)) throw Error("辅助音频转写尚未启用；请开启聊天框下方的完全访问，或在AI设置中明确开启，创作模型不会自动更换");
     if (!settings.apiKey) throw Error("请先配置支持音频转写的API；不会读取外部Codex凭据");
     const baseUrl = validateAiBaseUrl(settings.baseUrl);
     return { baseUrl, apiKey: settings.apiKey, key: hash(`${baseUrl}\0${settings.apiKey}\0${AI_TRANSCRIPTION_MODEL}`) };
@@ -158,8 +159,14 @@ export class AiAudioTranscription {
     const text = receipt.textClearedAt ? "" : receipt.segments.filter(segment => segment.status === "completed").map(segment => segment.text ?? "").join("\n\n");
     if (offset > text.length) throw Error("转写读取位置超出文字长度");
     const end = Math.min(text.length, offset + maxCharacters);
+    const http = receipt.segments.find(segment => segment.httpStatus && segment.httpStatus >= 400)?.httpStatus
+      ?? Number(/^辅助转写服务返回HTTP (\d{3})；/.exec(receipt.error ?? "")?.[1]);
     return { ...receipt, segments: receipt.segments.map(({ text: _text, ...segment }) => segment),
       text: text.slice(offset, end), totalCharacters: text.length, offset, nextOffset: end < text.length ? end : null,
+      recovery: { kind: [502, 503, 504].includes(http) ? "service-unavailable" : http >= 400 && http < 500 ? "request-rejected"
+        : receipt.status === "unknown" ? "receipt-unknown" : receipt.status === "completed" ? "not-needed" : "incomplete",
+        automaticResend: false, originalAudioCanStillBeReferenced: true, localSignalAnalysisAvailable: true,
+        completeTranscriptAvailable: receipt.status === "completed" && !receipt.textClearedAt && text.trim().length > 0 },
       warnings: ["辅助转写可能有听错或遗漏；不是原声复核、人物审核或词级时间戳。分段边界可能切开语句。",
         "使用单独的gpt-transcribe辅助模型和已配置的API，费用与创作模型及心影分开；不上传心影。",
         ...(receipt.archive ? ["来源为此消息发送时保存的音视频副本，不是当前同名文件；原路径仅为来源标记，不授予恢复、编辑或心影生成权限。"] : []),
@@ -192,7 +199,7 @@ export class AiAudioTranscription {
       : { path: this.workspace.fileInfo(conversationId, input.path!, true).path, archive: undefined };
     const inputKey = signature(source.path);
     if (this.isBusy()) throw Error("已有音频转写或文字清理任务，请等待或停止原任务");
-    const connection = this.connection(), confirm = this.confirmation;
+    const connection = this.connection(conversationId), confirm = this.confirmation;
     if (!confirm) throw Error("原生音频上传确认尚未就绪；未发送音频");
     const now = new Date().toISOString();
     const record: StoredRequest = { inputKey, connectionKey: connection.key, receipt: { requestId: input.requestId, conversationId,
@@ -205,7 +212,7 @@ export class AiAudioTranscription {
     this.active.set(input.requestId, { conversationId, abort, completion });
     const current = () => {
       throwIfAiAborted(activeSignal); assertOwner?.();
-      if (this.confirmation !== confirm || this.connection().key !== connection.key) throw Error("音频服务或确认窗口已变化，未继续上传");
+      if (this.confirmation !== confirm || this.connection(conversationId).key !== connection.key) throw Error("音频服务或确认窗口已变化，未继续上传");
     };
     try {
       const processAudio = async (audio: PreparedAiAudio, snapshot: { sha256: string; signal: AbortSignal; assertAccess(): void }) => {
@@ -222,7 +229,7 @@ export class AiAudioTranscription {
         {
           // Cancellation closes a real native dialog via its signal, but still
           // await that callback before shutdown releases this operation.
-          const approved = await confirm({ requestId: input.requestId, path: source.path, archive: source.archive, sourceSha256: snapshot.sha256, audioSha256: audio.audioSha256,
+          const approved = await confirm({ conversationId, requestId: input.requestId, path: source.path, archive: source.archive, sourceSha256: snapshot.sha256, audioSha256: audio.audioSha256,
             baseUrl: connection.baseUrl, model: AI_TRANSCRIPTION_MODEL, startSeconds: audio.startSeconds, endSeconds: audio.endSeconds,
             durationSeconds: audio.durationSeconds, completeSource: audio.completeSource, chunks: audio.chunks.length,
             uploadBytes: audio.chunks.reduce((sum, chunk) => sum + chunk.bytes, 0) }, operationSignal);
@@ -240,6 +247,7 @@ export class AiAudioTranscription {
           segment.status = "sending"; record.receipt.status = "transcribing"; this.save(record);
           const response = await this.fetcher(`${connection.baseUrl}/audio/transcriptions`, { method: "POST", headers: { authorization: `Bearer ${connection.apiKey}` }, body: form, redirect: "error", signal: sending });
           if (!response.ok) {
+            segment.httpStatus = response.status;
             await response.body?.cancel().catch(() => undefined);
             if ([400, 401, 403, 404, 413, 415, 422, 429].includes(response.status)) segment.status = "rejected";
             throw Error(`辅助转写服务返回HTTP ${response.status}；未自动重试，请检查模型权限、格式或服务额度`);

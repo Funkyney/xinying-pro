@@ -1,28 +1,17 @@
 import type { Job } from "../shared/contracts";
 import type { XinyingService } from "../core/service";
 import { AppError, asAppError } from "../core/errors";
-import type { PlaywrightXinyingAdapter, AdapterOutcome } from "./playwright-adapter";
+import type { ExecutionOutcome as AdapterOutcome } from "./execution-outcome";
 import type { OfficialMcpService } from "./official-mcp/service";
 import { hasConfirmedGenerationReceipt } from "../cli/director-run";
 import { webGenerationReceiptMismatch } from "./web-generation-scope";
 import { proLocalExecutionPolicy } from "../shared/web-compatibility-session";
-import { recoverableWebSubmission } from "./web-submission-recovery";
-import {
-  classifyAutomationFailure,
-  type RecoveryAdvisor,
-  type RecoveryDecision,
-  type RecoveryFailure,
-} from "./recovery-engine";
-
-type AutomationViewRunner = <T>(operation: () => Promise<T>, label?: string) => Promise<T>;
-type BackgroundAutomationRunner = <T>(operation: () => Promise<T>) => Promise<T | undefined>;
+import type { RecoveryDecision, RecoveryFailure } from "./recovery-engine";
+import { knownOfficialReceiptQuery } from "../shared/official-receipt-inspection";
 
 const PORTRAIT_MONITOR_INTERVAL_MS = 5_000;
-const PORTRAIT_INSPECTION_TIMEOUT_MS = 5_000;
-const PORTRAIT_RETRY_AFTER_SKIP_MS = 3_000;
 const PORTRAIT_SUBMISSION_BATCH_SIZE = 20;
 const OFFICIAL_RESULT_INTERVAL_MS = 15_000;
-const WEB_RESULT_INTERVAL_MS = 20_000;
 
 function portraitMonitorDelay(job: Job, attempt: number, now = Date.now()): number {
   const submittedAt = Date.parse(job.submittedAt ?? job.createdAt);
@@ -56,16 +45,10 @@ export class JobWorker {
   private readonly portraitCheckAttempts = new Map<string, number>();
   private readonly officialCheckNotBefore = new Map<string, number>();
   private readonly officialCheckFailures = new Map<string, number>();
-  private readonly webCheckNotBefore = new Map<string, number>();
-  private readonly webCheckFailures = new Map<string, number>();
 
   constructor(
     private readonly service: XinyingService,
-    private readonly adapter: PlaywrightXinyingAdapter,
-    private readonly runWithAutomationView: AutomationViewRunner = async (operation) => operation(),
-    private readonly runWithBackgroundAutomation: BackgroundAutomationRunner = async (operation) => operation(),
-    private readonly recoveryAdvisor: RecoveryAdvisor | null = null,
-    private readonly officialMcp: (Pick<OfficialMcpService, "submitIfSupported" | "inspect"> & Partial<Pick<OfficialMcpService, "canInspectInBackground" | "recoverKnownReceipt">>) | null = null,
+    private readonly officialMcp: (Pick<OfficialMcpService, "submitIfSupported" | "inspect"> & Partial<Pick<OfficialMcpService, "isBusy" | "canInspectInBackground" | "recoverKnownReceipt" | "inspectRejectedReceipt" | "submitPortraitReview" | "inspectPortraitReviews">>) | null = null,
     private readonly assertSubmissionAllowed: (job: Job) => void = () => undefined,
   ) {}
 
@@ -147,7 +130,7 @@ export class JobWorker {
     if (this.processing || this.stopping) return this.service.listJobSummaries();
     this.processing = true;
     try {
-      await this.inspectGenerationJobs(ids, 20);
+      await this.inspectGenerationJobs(ids);
       return this.service.listJobSummaries();
     } finally {
       this.releaseProcessing();
@@ -167,11 +150,13 @@ export class JobWorker {
       // Unknown/no-ID submissions remain untouched and can never reach CREATE.
       for (const id of new Set(ids)) {
         const job = this.service.getJob(id);
-        if (job.kind === "generation" && job.parameters.executionEngine === "official-mcp" && !job.parameters.officialReceipt
+        if (knownOfficialReceiptQuery(job)?.recoveryAllowed === false) {
+          if (!this.officialMcp?.inspectRejectedReceipt) throw new AppError("OFFICIAL_STATUS_UNAVAILABLE", "官方原任务诊断通道不可用，未重提生成");
+          await this.officialMcp.inspectRejectedReceipt(id);
+        } else if (job.kind === "generation" && job.parameters.executionEngine === "official-mcp" && !job.parameters.officialReceipt
           && ["needs-human", "needs-login", "failed"].includes(job.status)) await this.officialMcp?.recoverKnownReceipt?.(id);
       }
-      const recoveredWebIds = await this.recoverKnownWebReceipts(ids);
-      const selected = [...new Set(ids)].filter(id => !recoveredWebIds.has(id)).map(id => this.service.getJob(id))
+      const selected = [...new Set(ids)].map(id => this.service.getJob(id))
         .filter(job => job.kind === "generation" && job.status === "running" && hasConfirmedGenerationReceipt(job));
       for (const job of selected.filter(job => job.parameters.executionEngine === "official-mcp")) {
         if (!this.officialMcp) throw new AppError("OFFICIAL_STATUS_UNAVAILABLE", "官方结果通道不可用，未改走网页或重新生成");
@@ -181,53 +166,24 @@ export class JobWorker {
           await this.applyOutcome(current, outcome, false);
         }
       }
-      const web = selected.filter(job => job.parameters.executionEngine !== "official-mcp");
-      if (web.length) {
-        const outcomes = await this.runWithBackgroundAutomation(() => this.adapter.inspectGenerationReceipts(web));
-        if (!outcomes) throw new AppError("AUTOMATION_BUSY", "网页连接当前忙，请稍后同步结果；未操作网页或重新生成");
-        for (const job of web) {
-          const outcome = outcomes.get(job.id);
-          const current = this.service.getJob(job.id);
-          if (outcome && current.status === "running" && current.platformTaskId === job.platformTaskId && current.platformExecutionId === job.platformExecutionId) {
-            await this.applyOutcome(current, outcome, false);
-          }
-        }
-        if (web.some(job => !outcomes.has(job.id))) throw new AppError("WEB_RESULT_UNVERIFIED", "部分任务暂时不能按正式编号唯一核验结果，保留原回执；未导航网页、重新生成或下载");
-      }
+      this.assertNoLegacyReceiptRefresh(ids);
       return this.service.listJobSummaries();
     } finally { this.releaseProcessing(); }
   }
 
-  /** A durable numeric ID can survive a failed response/location readback.
-   * Recover only that exact paid task; never search similar prompts, enter the
-   * editor, requeue a take or continue the remaining batch without consent. */
-  private async recoverKnownWebReceipts(ids: string[]): Promise<Set<string>> {
-    const recovered = new Set<string>();
-    const fingerprint = (job: Job) => JSON.stringify({ status: job.status, platformTaskId: job.platformTaskId,
-      platformExecutionId: job.platformExecutionId, parameters: job.parameters, prompt: job.promptSnapshot, references: job.references });
-    for (const id of new Set(ids)) {
-      const job = this.service.getJob(id);
-      if (job.kind !== "generation" || job.status !== "needs-human" || job.errorCode !== "WEB_SUBMISSION_RECEIPT_UNCONFIRMED"
-        || job.parameters.executionEngine === "official-mcp" || job.parameters.officialAttempt || job.parameters.officialReceipt || job.parameters.officialUploadPending
-        || !job.platformTaskId?.startsWith("pending-chat:") || typeof this.adapter.inspectGenerationReceipts !== "function") continue;
-      const query = recoverableWebSubmission(job);
-      if (!query) continue; // An intent alone is NOT a task identity.
-      const frozen = fingerprint(job);
-      const results = await this.runWithBackgroundAutomation(() => this.adapter.inspectGenerationReceipts([query], true));
-      if (!results) throw new AppError("AUTOMATION_BUSY", "网页连接当前忙，原任务回执保留；未操作网页或重新生成");
-      const outcome = results.get(job.id), current = this.service.getJob(job.id);
-      if (!outcome || !["running", "failed"].includes(outcome.status) || fingerprint(current) !== frozen
-        || !("platformTaskId" in outcome) || outcome.platformTaskId !== query.platformTaskId
-        || !("platformExecutionId" in outcome) || outcome.platformExecutionId !== query.platformExecutionId) {
-        throw new AppError("WEB_RESULT_UNVERIFIED", "原待确认任务未能按已保存的正式编号唯一核验，已保留回执；未重新提交");
-      }
-      await this.applyOutcome(current, outcome);
-      recovered.add(id);
+  /** A legacy browser handle is preserved, not promoted to MCP provenance.
+   * Use the official result library to retrieve old originals until the exact
+   * old receipt's project/session can be independently proven by official API. */
+  private assertNoLegacyReceiptRefresh(ids?: string[]): void {
+    const selected = ids?.length ? new Set(ids) : null;
+    if (this.service.listJobsByKind("generation").some(job => (!selected || selected.has(job.id))
+      && ["running", "needs-human", "needs-login"].includes(job.status)
+      && job.parameters.executionEngine !== "official-mcp" && !job.platformTaskId?.startsWith("official:"))) {
+      throw new AppError("OFFICIAL_LEGACY_RECEIPT_UNVERIFIED", "旧网页任务尚无可核实的官方项目／会话回执；原任务、素材和编号保留。请通过结果库的官方同步查看旧产物；未操作网页、重提生成或伪造官方身份");
     }
-    return recovered;
   }
 
-  private async inspectGenerationJobs(ids?: string[], fallbackLimit = 2): Promise<void> {
+  private async inspectGenerationJobs(ids?: string[]): Promise<void> {
     const selectedIds = ids?.length ? new Set(ids) : null;
     const selected = this.service.listJobsByKindAndStatus("generation", "running")
       .filter((job) => !selectedIds || selectedIds.has(job.id));
@@ -240,53 +196,16 @@ export class JobWorker {
         this.service.addJobEvent(job.id, "warning", "OFFICIAL_STATUS_UNAVAILABLE", "官方任务暂时无法查询，请核对官方连接或在官网查看；未通过网页重提");
       }
     }
-    const running = selected.filter(job => !job.platformTaskId?.startsWith("official:") && job.parameters.executionEngine !== "official-mcp");
-    if (!running.length) return;
-    // Prefer the scoped API even for an explicit legacy refresh. Only the
-    // user's explicit refresh below may fall back to navigating the website.
-    if (typeof this.adapter.inspectGenerationReceipts === "function") {
-      const readonlyResults = await this.runWithBackgroundAutomation(() => this.adapter.inspectGenerationReceipts(running)).catch(() => undefined);
-      if (readonlyResults) {
-        for (const job of running) {
-          const outcome = readonlyResults.get(job.id);
-          if (outcome) await this.applyOutcome(job, outcome, false);
-        }
-      }
-    }
-    const unresolved = running.filter(job => this.service.getJob(job.id).status === "running");
-    if (!unresolved.length) return;
-    const results = await this.runWithBackgroundAutomation(async () => {
-      const byExecutionId = await this.adapter.inspectGenerationJobs(unresolved).catch(() => new Map<string, AdapterOutcome>());
-      const inspected: Array<{ job: Job; outcome?: AdapterOutcome; error?: unknown }> = [];
-      const fallback: Job[] = [];
-      for (const job of unresolved) {
-        const outcome = job.platformExecutionId ? byExecutionId.get(job.platformExecutionId) : undefined;
-        if (outcome) inspected.push({ job, outcome });
-        else fallback.push(job);
-      }
-      for (const job of fallback.slice(0, fallbackLimit)) {
-        try {
-          inspected.push({ job, outcome: await this.adapter.inspectRunningJob(job) });
-        } catch (error) {
-          inspected.push({ job, error });
-        }
-      }
-      return inspected;
-    });
-    if (!results) return;
-    for (const { job, outcome, error } of results) {
-      if (error || !outcome) {
-        const appError = asAppError(error ?? new Error("心影任务状态查询未返回结果"));
-        this.service.updateJob(job.id, { lastCheckedAt: new Date().toISOString() });
-        this.service.addJobEvent(job.id, "warning", "GENERATION_MONITOR_RETRY", appError.message);
-        continue;
-      }
-      await this.applyOutcome(job, outcome, false);
-    }
+    this.assertNoLegacyReceiptRefresh(ids);
   }
 
   private async processQueue(): Promise<void> {
-    if (this.processing || this.stopping) return;
+    // Another public official operation can own the channel outside this
+    // worker (library sync, context/docs inspection). Leave new work queued:
+    // no attempted submit, human-recovery state, retry count or paid replay.
+    // Do this BEFORE acquiring processing; releaseProcessing schedules an
+    // immediate continuation and would spin while the channel stays busy.
+    if (this.processing || this.stopping || this.officialMcp?.isBusy?.()) return;
     const queuedJob = this.service.nextQueuedJob();
     if (!queuedJob) return;
     this.processing = true;
@@ -309,9 +228,7 @@ export class JobWorker {
           previousCode: job.lastRecoveryCode,
         });
       }
-      let reuseFromPlatformTaskId: string | undefined;
       if (job.kind === "generation") {
-        reuseFromPlatformTaskId = stringJobParameter(job, "reuseFromPlatformTaskId") || undefined;
         const batchId = stringJobParameter(job, "batchId");
         const takeNumber = integerJobParameter(job, "takeNumber");
         if (batchId && takeNumber && takeNumber > 1) {
@@ -333,9 +250,8 @@ export class JobWorker {
             return;
           }
           const official = predecessor.platformTaskId.startsWith("official:");
-          job = this.service.recordJobExecutionState(job.id, { executionEngine: official ? "official-mcp" : "web",
-            ...(!official ? { executionRouteReason: predecessor.parameters.executionRouteReason || "复用上一条已确认任务，沿用网页兼容通道" } : {}) });
-          reuseFromPlatformTaskId = official ? undefined : predecessor.platformTaskId;
+          if (!official) throw new AppError("OFFICIAL_LEGACY_BATCH_UNAVAILABLE", "上一条属于旧网页生成，未在纯 MCP 批次中继续操作网页或重复提交；原回执保留");
+          job = this.service.recordJobExecutionState(job.id, { executionEngine: "official-mcp" });
         }
       }
       job = this.service.updateJob(job.id, {
@@ -349,23 +265,21 @@ export class JobWorker {
       this.service.addJobEvent(
         job.id,
         "info",
-        reuseFromPlatformTaskId ? "REUSING_PREVIOUS_TAKE" : "SUBMITTING",
-        reuseFromPlatformTaskId ? "正在通过心影“重新编辑”复用上一条并再次提交" : "正在检查官方通道能力并准备提交任务",
-        reuseFromPlatformTaskId ? { sourcePlatformTaskId: reuseFromPlatformTaskId } : {},
+        "SUBMITTING",
+        job.kind === "generation" ? "正在检查官方 MCP 能力并准备提交任务；不会回退网页" : "正在准备虚拟人像审核",
       );
       let outcome: AdapterOutcome | null = null;
       if (job.kind === "generation") {
-        if (!this.officialMcp && (job.parameters.executionEngine === "official-mcp" || job.parameters.officialAttempt || job.parameters.officialUploadPending || /^official/.test(job.platformTaskId ?? ""))) throw new Error("官方任务执行通道不可用；请核对官网，不能通过网页重复提交");
-        outcome = this.officialMcp ? await this.officialMcp.submitIfSupported(job) : null;
+        if (!this.officialMcp) throw new AppError("OFFICIAL_ROUTE_UNAVAILABLE", "官方 MCP 执行通道未就绪；本次未上传、生成或回退网页");
+        outcome = await this.officialMcp.submitIfSupported(job);
         job = this.service.getJob(job.id);
-        if (!outcome && job.parameters.mode === "image-generation") throw new AppError("OFFICIAL_IMAGE_ROUTE_UNAVAILABLE", "图片生成需要可用的官方 MCP 通道；未操作视频网页表单或发起生成");
+        if (!outcome) throw new AppError("OFFICIAL_ROUTE_UNAVAILABLE", "官方 MCP 未返回明确执行结果；已停止，未操作网页或重复提交");
       }
-      if (!outcome) outcome = await this.runWithAutomationView(() => {
+      if (!outcome) {
+        if (!this.officialMcp?.submitPortraitReview) throw new AppError("OFFICIAL_PORTRAIT_ROUTE_UNAVAILABLE", "官方人像审核通道未就绪；未调用网页、上传或注册");
         this.assertSubmissionAllowed(job);
-        return job.kind === "generation" ? this.adapter.submitGeneration(job, reuseFromPlatformTaskId)
-          : this.adapter.submitPortraitReview(job, this.service.getPortrait(job.portraitId!));
-      },
-      job.kind === "generation" ? "正在向心影提交视频生成" : "正在向心影提交虚拟人像审核");
+        outcome = await this.officialMcp.submitPortraitReview(job);
+      }
       await this.applyOutcome(this.service.getJob(job.id), outcome);
     } catch (error) {
       const current = this.service.getJob(job.id);
@@ -411,24 +325,21 @@ export class JobWorker {
         submittedAt: job.submittedAt ?? submittedAt,
         progressLabel: `正在批量提交 ${jobs.length} 项虚拟人像授权`,
       });
-      this.service.addJobEvent(job.id, "info", "BATCH_SUBMITTING", `正在通过一个心影表单批量提交 ${jobs.length} 项虚拟人像`, {
+      this.service.addJobEvent(job.id, "info", "BATCH_SUBMITTING", `正在通过官方 MCP 顺序提交 ${jobs.length} 项独立虚拟人像快照`, {
         batchSize: jobs.length,
       });
       return updated;
     });
-    try {
-      const entries = active.map((job) => ({ job, portrait: this.service.getPortrait(job.portraitId!) }));
-      const outcomes = await this.runWithAutomationView(
-        () => { active.forEach(job => this.assertSubmissionAllowed(job)); return this.adapter.submitPortraitReviews(entries); },
-        `正在向心影批量提交 ${jobs.length} 项虚拟人像审核`,
-      );
-      const missing = active.find((job) => !outcomes.has(job.id));
-      if (missing) throw new Error(`心影批量提交未返回任务 ${missing.id} 的状态`);
-      for (const job of active) {
-        await this.applyOutcome(job, outcomes.get(job.id)!);
-      }
-    } catch (error) {
-      for (const job of active) {
+    for (const job of active) {
+      try {
+        // A sibling may have been cancelled while the preceding upload was
+        // awaited. Never start another registration from the stale batch list.
+        if (this.service.getJob(job.id).status !== "submitting") continue;
+        if (!this.officialMcp?.submitPortraitReview) throw new AppError("OFFICIAL_PORTRAIT_ROUTE_UNAVAILABLE", "官方人像审核通道未就绪，未操作网页或提交注册");
+        this.assertSubmissionAllowed(job);
+        const outcome = await this.officialMcp.submitPortraitReview(this.service.getJob(job.id));
+        await this.applyOutcome(this.service.getJob(job.id), outcome);
+      } catch (error) {
         const current = this.service.getJob(job.id);
         this.applyRecoveryDecision(current, await this.resolveThrownRecoveryDecision(current, error));
       }
@@ -450,43 +361,32 @@ export class JobWorker {
           return scheduled || left.createdAt.localeCompare(right.createdAt);
         });
       const due = running.slice(0, 50);
-      if (!due.length) { await this.monitorOfficialResult(); await this.monitorWebResults(); return; }
-      const results = await this.runWithBackgroundAutomation(async () => {
-        if (typeof this.adapter.inspectPortraitReviews === "function") {
-          const entries = due.map((job) => ({ job, portrait: this.service.getPortrait(job.portraitId!) }));
-          try {
-            const outcomes = await this.adapter.inspectPortraitReviews(entries, { timeoutMs: PORTRAIT_INSPECTION_TIMEOUT_MS });
-            return due.map((job) => ({ job, outcome: outcomes.get(job.id), error: undefined }));
-          } catch (error) {
-            return due.map((job) => ({ job, outcome: undefined, error }));
-          }
+      if (!due.length) { await this.monitorOfficialResult(); return; }
+      const results: Array<{ job: Job; outcome?: AdapterOutcome; error?: unknown }> = [];
+      for (const job of due) {
+        if (!job.parameters.officialPortraitReceipt || job.parameters.executionEngine !== "official-mcp") {
+          this.applyRecoveryDecision(job, await this.resolveRecoveryDecision(job, { code: "OFFICIAL_LEGACY_PORTRAIT_UNAVAILABLE", message: "旧网页审核没有可核实的官方审核编号；原素材和记录保留，未猜测授权或自动重新注册" }));
+          continue;
         }
-        const inspected: Array<{ job: Job; outcome?: AdapterOutcome; error?: unknown }> = [];
-        for (const job of due) {
-          try {
-            inspected.push({
-              job,
-              outcome: await this.adapter.inspectPortraitReview(
-                job,
-                this.service.getPortrait(job.portraitId!),
-                { timeoutMs: PORTRAIT_INSPECTION_TIMEOUT_MS },
-              ),
-            });
-          } catch (error) {
-            inspected.push({ job, error });
-          }
-        }
-        return inspected;
-      });
-      if (!results) {
-        for (const job of due) this.portraitCheckNotBefore.set(job.id, now + PORTRAIT_RETRY_AFTER_SKIP_MS);
-        return;
+        try {
+          if (!this.officialMcp?.inspectPortraitReviews) throw new AppError("OFFICIAL_PORTRAIT_ROUTE_UNAVAILABLE", "官方人像查询尚未就绪，原审核编号保留");
+          const outcomes = await this.officialMcp.inspectPortraitReviews([job]);
+          results.push({ job: this.service.getJob(job.id), outcome: outcomes.get(job.id) });
+        } catch (error) { results.push({ job, error }); }
       }
       for (const result of results) {
         const { job, outcome, error } = result;
         if (error || !outcome) {
           const appError = asAppError(error ?? new Error("心影审核状态检查未返回结果"));
           const attempt = (this.portraitCheckAttempts.get(job.id) ?? 0) + 1;
+          if (["OFFICIAL_AUTH_REQUIRED", "OFFICIAL_PORTRAIT_CONTEXT_INVALID", "OFFICIAL_PORTRAIT_RECEIPT_INVALID", "OFFICIAL_JOB_CANCELLED"].includes(appError.code)
+            || attempt >= 3 && appError.code !== "OFFICIAL_BUSY") {
+            const current = this.service.getJob(job.id);
+            if (current.status === "running") this.applyRecoveryDecision(current, await this.resolveRecoveryDecision(current, {
+              code: appError.code, message: `${appError.message}；原审核编号保留，恢复时只读核对，不重新注册`,
+            }));
+            continue;
+          }
           this.portraitCheckAttempts.set(job.id, attempt);
           this.portraitCheckNotBefore.set(job.id, Date.now() + portraitMonitorDelay(job, attempt));
           this.service.addJobEvent(job.id, "warning", "MONITOR_RETRY", appError.message);
@@ -503,7 +403,6 @@ export class JobWorker {
         }
       }
       await this.monitorOfficialResult();
-      await this.monitorWebResults();
     } finally {
       this.releaseProcessing();
     }
@@ -533,42 +432,10 @@ export class JobWorker {
     }
   }
 
-  private async monitorWebResults(): Promise<void> {
-    if (this.stopping || this.service.nextQueuedJob() || typeof this.adapter.inspectGenerationReceipts !== "function") return;
-    const timestamp = Date.now();
-    const due = this.service.listJobsByKindAndStatus("generation", "running")
-      // Explicit opt-in is saved at NEW accepted dispatch. Do not wake up all
-      // historical running records as a side effect of installing an update.
-      .filter(job => job.parameters.webResultMonitor === true && job.parameters.executionEngine !== "official-mcp"
-        && job.platformTaskId?.startsWith("chat:") && /^[1-9]\d*$/.test(job.platformExecutionId ?? ""))
-      .filter(job => Math.max(this.webCheckNotBefore.get(job.id) ?? 0,
-        (Date.parse(job.lastCheckedAt ?? job.submittedAt ?? job.createdAt) || timestamp) + WEB_RESULT_INTERVAL_MS) <= timestamp)
-      .sort((a, b) => (a.lastCheckedAt ?? a.createdAt).localeCompare(b.lastCheckedAt ?? b.createdAt));
-    if (!due.length) return;
-    const first = due[0].platformTaskId!.split(":");
-    const group = due.filter(job => { const parts = job.platformTaskId!.split(":"); return parts[1] === first[1] && parts[2] === first[2]; }).slice(0, 20);
-    let results: Map<string, AdapterOutcome> | undefined;
-    try {
-      results = await this.runWithBackgroundAutomation(() => this.adapter.inspectGenerationReceipts(group));
-    } catch { /* Preserve the paid receipts and use the same bounded backoff. */ }
-    for (const original of group) {
-      const current = this.service.getJob(original.id);
-      if (current.status !== "running" || current.platformTaskId !== original.platformTaskId || current.platformExecutionId !== original.platformExecutionId) continue;
-      const outcome = results?.get(original.id);
-      if (outcome) {
-        await this.applyOutcome(current, outcome, false);
-        this.webCheckFailures.delete(original.id); this.webCheckNotBefore.delete(original.id);
-      } else {
-        const failures = (this.webCheckFailures.get(original.id) ?? 0) + 1;
-        this.webCheckFailures.set(original.id, failures);
-        this.webCheckNotBefore.set(original.id, timestamp + Math.min(300_000, WEB_RESULT_INTERVAL_MS * 2 ** Math.min(failures, 4)));
-        this.service.updateJob(original.id, { lastCheckedAt: new Date().toISOString() });
-        if (failures === 1) this.service.addJobEvent(original.id, "warning", "WEB_BACKGROUND_STATUS_UNAVAILABLE", "后台暂时不能按正式任务编号唯一核验结果，将降低查询频率；未导航网页、重新生成或下载");
-      }
-    }
-  }
-
   private applyRecoveryDecision(job: Job, decision: RecoveryDecision): void {
+    // A late rejected upload/query must not resurrect a cancelled or already
+    // terminal job. Decisions may have awaited an external advisory/read.
+    if (["cancelled", "completed", "failed"].includes(this.service.getJob(job.id).status)) return;
     if (decision.action === "retry") {
       const retryCount = job.retryCount + 1;
       const nextRetryAt = new Date(Date.now() + decision.delayMs).toISOString();
@@ -603,6 +470,7 @@ export class JobWorker {
     if (decision.action === "manual") {
       const exhausted = decision.maxAttempts > 0 && job.retryCount >= decision.maxAttempts;
       const status = decision.category === "login" ? "needs-login" : "needs-human";
+      this.service.database.transaction(() => {
       this.service.updateJob(job.id, {
         status,
         automationStage: "attention",
@@ -611,18 +479,29 @@ export class JobWorker {
         lastRecoveryCode: decision.code,
         errorCode: decision.code,
         errorMessage: decision.message,
-        requiresHumanReason: decision.category === "login" ? "请在心影Pro完成飞书扫码登录，任务会保留当前检查点" : decision.message,
+        requiresHumanReason: decision.category === "login"
+          ? "请在心影Pro设置中恢复原官方 MCP 连接；原任务和回执保留，不会自动重提"
+          : decision.message,
         progressLabel: decision.code === "GENERATION_SESSION_ACCESS_DENIED" ? "官网拒绝访问所选会话，已停止自动操作"
           : decision.code === "WEB_SUBMISSION_RECEIPT_UNCONFIRMED" ? "提交回执待核验，已停止自动重提"
           : decision.code === "WEB_GENERATION_REJECTED" ? "官网未接受提交，已保留方案和提交记录"
+          : job.parameters.officialAttempt || job.parameters.officialPortraitAttempt || job.platformTaskId?.startsWith("official-pending:")
+            || job.platformTaskId?.startsWith("official-portrait-pending:") ? "官方提交回执待核验，不会自动重提"
+          : job.parameters.officialUploadPending ? "官方上传结果待核验，不会重复上传"
+          : decision.code.startsWith("OFFICIAL_") ? decision.message
+          : job.kind === "generation" ? decision.message
           : exhausted ? "自动修复次数已用完，等待人工确认" : "需要人工完成安全检查",
       });
+      if (job.kind === "portrait-review" && job.portraitId) {
+        this.service.updatePortraitReviewState(job.portraitId, "needs-human", decision.message);
+      }
       this.service.addJobEvent(job.id, "warning", exhausted ? "AUTO_RECOVERY_EXHAUSTED" : "AUTO_RECOVERY_NEEDS_HUMAN", decision.message, {
         category: decision.category,
         failureCode: decision.code,
         retryCount: job.retryCount,
         classifierSource: decision.source ?? "rules",
         classifierConfidence: decision.confidence ?? null,
+      });
       });
       return;
     }
@@ -651,14 +530,13 @@ export class JobWorker {
 
   private async resolveRecoveryDecision(job: Job, failure: RecoveryFailure): Promise<RecoveryDecision> {
     if (failure.code === "AI_SUBMISSION_PERMISSION_CHANGED") return { action: "manual", category: "human-approval", code: failure.code, message: failure.message, delayMs: 0, maxAttempts: 0, source: "rules" };
-    // Official requests have no documented idempotency key. Neither generic
-    // recovery nor an AI advisor may replay them or switch execution channels.
-    if (failure.code.startsWith("OFFICIAL_") || job.parameters.executionEngine === "official-mcp" || job.parameters.officialAttempt || job.parameters.officialUploadPending) {
-      return { action: failure.code === "PLATFORM_TASK_FAILED" ? "fail" : "manual", category: "human-approval", code: failure.code, message: failure.message, delayMs: 0, maxAttempts: 0, source: "rules" };
-    }
-    const fallback = classifyAutomationFailure(job, failure);
-    if (fallback.category !== "unknown" || !this.recoveryAdvisor) return fallback;
-    return this.recoveryAdvisor.advise(job, failure, fallback).catch(() => fallback);
+    // New generation dispatches are official even before the service pins the
+    // engine. An early unclassified error must not enter legacy web recovery.
+    // No documented idempotency key: neither generic recovery nor an AI advisor
+    // may replay a possibly paid request or switch execution channels.
+    return { action: ["PLATFORM_TASK_FAILED", "OFFICIAL_PORTRAIT_REVIEW_REJECTED"].includes(failure.code) ? "fail" : "manual",
+      category: failure.code === "OFFICIAL_AUTH_REQUIRED" || failure.reason === "login" ? "login" : "human-approval",
+      code: failure.code, message: failure.message, delayMs: 0, maxAttempts: 0, source: "rules" };
   }
 
   private async resolveThrownRecoveryDecision(job: Job, error: unknown): Promise<RecoveryDecision> {
@@ -671,6 +549,7 @@ export class JobWorker {
   }
 
   private async applyOutcome(job: Job, outcome: AdapterOutcome, logRunning = true): Promise<void> {
+    if (["cancelled", "completed", "failed"].includes(this.service.getJob(job.id).status)) return;
     if (outcome.status === "needs-login") {
       this.applyRecoveryDecision(job, await this.resolveRecoveryDecision(job, {
         code: "NEEDS_LOGIN",
@@ -693,6 +572,7 @@ export class JobWorker {
     }
     if (outcome.status === "failed") {
       const decision = await this.resolveRecoveryDecision(job, { code: outcome.code, message: outcome.message });
+      if (["cancelled", "completed", "failed"].includes(this.service.getJob(job.id).status)) return;
       if (decision.action !== "fail") {
         this.applyRecoveryDecision(job, decision);
         return;
@@ -720,6 +600,12 @@ export class JobWorker {
       return;
     }
     if (outcome.status === "completed") {
+      if (job.kind === "portrait-review" && (!outcome.platformPortrait?.officialPortraitId || !outcome.platformPortrait.available
+        || !job.parameters.officialPortraitReceipt || job.parameters.executionEngine !== "official-mcp"
+        || !(job.parameters.officialPortraitReceipt as { items?: Array<{ portraitId: string }> }).items?.some(item => item.portraitId === outcome.platformPortrait!.officialPortraitId))) {
+        throw new AppError("OFFICIAL_PORTRAIT_RECEIPT_INVALID", "审核完成结果缺少已验证的官方人像编号，未把普通成功提示当作授权");
+      }
+      this.service.database.transaction(() => {
       this.service.updateJob(job.id, {
         status: "completed",
         automationStage: "completed",
@@ -739,10 +625,11 @@ export class JobWorker {
         requiresHumanReason: null,
       });
       if (job.kind === "portrait-review" && job.portraitId) {
-        if (outcome.platformPortrait) this.service.approvePortraitFromPlatform(job.portraitId, outcome.platformPortrait, outcome.message);
-        else this.service.updatePortraitReviewState(job.portraitId, "approved", outcome.message);
+        if (outcome.platformPortrait) this.service.approvePortraitFromPlatform(job.portraitId, outcome.platformPortrait, outcome.message, job.references[0]?.sha256);
+        else throw new AppError("OFFICIAL_PORTRAIT_RECEIPT_INVALID", "未收到可关联的官方人像编号，未标记已授权");
       }
       this.service.addJobEvent(job.id, "info", "COMPLETED", outcome.message);
+      });
       return;
     }
     this.service.updateJob(job.id, {

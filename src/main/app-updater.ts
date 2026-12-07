@@ -123,12 +123,12 @@ function startWindowsRelaunchGuardian(targetVersion: string): void {
   guardian.unref();
 }
 
-export function registerAppUpdater(getWindow: () => BrowserWindow | null, handoff?: (install: () => void) => Promise<boolean>): void {
+export function registerAppUpdater(getWindow: () => BrowserWindow | null, handoff?: (install: () => void) => Promise<boolean>, options: { localPreview?: boolean } = {}): void {
   if (registered) return;
   registered = true;
-  if (isLocalAiPreviewVersion(app.getVersion())) {
+  if (options.localPreview === true || isLocalAiPreviewVersion(app.getVersion())) {
     state = { status: "unsupported", currentVersion: app.getVersion(), installMode: "manual",
-      message: "本地 AI 预览版不检查、下载或安装正式渠道更新；体验版请手动安装经确认的本地新包。" };
+      message: "本地体验版不检查、下载或安装正式渠道更新；请使用经确认的本地新包。" };
     // Also block explicit renderer actions. Suppressing only the startup timer
     // or autoDownload still leaves a route back to the public stable channel.
     for (const channel of [IPC.updateState, IPC.updateCheck, IPC.updateDownload, IPC.updateInstall]) {

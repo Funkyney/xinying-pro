@@ -4,7 +4,7 @@ import type { AiDocumentReadOptions, AiDocumentText, AiDocumentWindow, AiDocumen
 import { throwIfAiAborted, watchAiAbort } from "./cancellation";
 import { resolveAiDocumentWindow, validateAiDocumentWindowResult } from "./document-window";
 
-export const AI_DOCUMENT_EXTENSIONS = new Set([".pdf", ".docx", ".xlsx"]);
+export const AI_DOCUMENT_EXTENSIONS = new Set([".pdf", ".docx", ".xlsx", ".pptx", ".zip"]);
 export const AI_DOCUMENT_MAX_BYTES = 32 * 1024 * 1024;
 export interface AiDocumentReader {
   parse(bytes: Uint8Array, extension: string, signal?: AbortSignal): Promise<AiDocumentText>;
@@ -28,7 +28,7 @@ export class AiDocumentParser implements AiDocumentReader {
   }
   private async run(bytes: Uint8Array, extension: string, window: AiDocumentWindowOptions | undefined, signal?: AbortSignal): Promise<AiDocumentText> {
     throwIfAiAborted(signal);
-    if (!AI_DOCUMENT_EXTENSIONS.has(extension)) throw new Error("暂不支持该文档格式；请使用 PDF、DOCX 或 XLSX");
+    if (!AI_DOCUMENT_EXTENSIONS.has(extension)) throw new Error("暂不支持该文档格式；请使用 PDF、DOCX、XLSX、PPTX 或 ZIP");
     if (!bytes.length || bytes.byteLength > AI_DOCUMENT_MAX_BYTES) throw new Error("文档为空或超过单次 32 MB 解析上限");
     if (this.running >= 2) throw new Error("已有文档正在解析，请稍后再试");
     this.running++;

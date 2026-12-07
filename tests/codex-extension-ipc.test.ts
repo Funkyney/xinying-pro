@@ -23,7 +23,7 @@ describe("optional external Codex extension IPC", () => {
     status.mockResolvedValue({ installed: true, skillPath: target });
     install.mockResolvedValue({ state: "installed" }); fixture.openPath.mockResolvedValue("");
     registerIpcHandlers({ isDestroyed: () => closed, webContents: { id: 97, isDestroyed: () => contentsClosed, mainFrame: frame, on: vi.fn() } } as any,
-      {} as any, {} as any, {} as any, { status, install } as any, {} as any, {} as any);
+      {} as any, {} as any, { status, install } as any, {} as any, {} as any);
   });
   afterEach(() => { vi.restoreAllMocks(); });
 
@@ -63,6 +63,12 @@ describe("optional external Codex extension IPC", () => {
     await expect(invoke(IPC.codexExtensionOpenFolder, trusted())).resolves.toBe(target);
     expect(mkdir).toHaveBeenCalledWith(target, { recursive: true }); expect(fixture.openPath).toHaveBeenCalledWith(target);
     expect(install).not.toHaveBeenCalled();
+  });
+  it("does not create or open any external directory when the preview disables integration", async () => {
+    status.mockResolvedValue({ state: "disabled", skillPath: "", message: "体验版不修改外部配置" });
+    const mkdir = vi.spyOn(fs.promises, "mkdir").mockResolvedValue(undefined);
+    await expect(invoke(IPC.codexExtensionOpenFolder, trusted())).rejects.toThrow("体验版不修改");
+    expect(mkdir).not.toHaveBeenCalled(); expect(fixture.openPath).not.toHaveBeenCalled();
   });
 
   it("does not create a directory if the window closes during status lookup", async () => {

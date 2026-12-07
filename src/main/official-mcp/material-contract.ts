@@ -40,3 +40,14 @@ export function officialMaterialUploadFailure(reference: Pick<ReferenceAsset, "n
   if (!rule.formats.includes(extension)) return "素材格式不符合官方模型限制";
   return null;
 }
+
+/** Directory-only preflight for the picker, not approval of an actual file. */
+export function officialImageUploadIssue(models: JsonObject[], name: string, variant?: string): string | undefined {
+  const matching = models.filter(model => model.model_name === name && (!variant || model.model_variant === variant));
+  const functions = matching.flatMap(model => Array.isArray(model.function_list) ? model.function_list : [])
+    .filter(fn => fn?.inner_task_type === "txt2img");
+  if (functions.length !== 1) return "参考图上传契约尚未唯一确认";
+  const validation = functions[0].inputConfig?.imageValidation;
+  const extension = Array.isArray(validation?.formats) && typeof validation.formats[0] === "string" ? validation.formats[0] : "png";
+  return officialMaterialUploadFailure({ name: `reference.${extension}`, fileSize: 1 }, validation) ?? undefined;
+}

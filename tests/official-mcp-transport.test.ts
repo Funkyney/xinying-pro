@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { OfficialMcpTransport, toolData } from "../src/main/official-mcp/transport";
+import { AppError } from "../src/core/errors";
+import { OfficialMcpTransport, officialToolWasNotDispatched, toolData } from "../src/main/official-mcp/transport";
 
 function harness(reply: (id: number) => Response | Promise<Response>) {
   const requests: any[] = [];
@@ -12,6 +13,39 @@ function harness(reply: (id: number) => Response | Promise<Response>) {
   return { transport: new OfficialMcpTransport(async () => "fixture-token", request), requests, request };
 }
 describe("official Streamable HTTP transport", () => {
+  it("proves only a pre-dispatch token failure, preserving its safe classification without a business request", async () => {
+    let tokens = 0;
+    const original = new AppError("OFFICIAL_AUTH_REQUIRED", "请重新连接");
+    const request = vi.fn(async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      if (body.method === "initialize") return Response.json({ id: body.id, result: { protocolVersion: "2025-03-26" } });
+      if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+      throw Error("Must not dispatch the paid business request");
+    }) as typeof fetch;
+    const transport = new OfficialMcpTransport(async () => { if (++tokens === 3) throw original; return "fixture"; }, request);
+    const error = await transport.callTool("blue_exec_api").catch(value => value);
+    expect(error).toMatchObject({ code: "OFFICIAL_AUTH_REQUIRED" }); expect(officialToolWasNotDispatched(error)).toBe(true);
+    expect(officialToolWasNotDispatched(original)).toBe(false); expect(error).not.toBe(original);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+  it.each(["request-throw", "http-auth", "rpc-error", "upstream-proof"])("never claims a sent business request was not dispatched (%s)", async scenario => {
+    const { transport, requests } = harness(id => {
+      if (scenario === "request-throw") throw new AppError("OFFICIAL_AUTH_REQUIRED", "fixture");
+      if (scenario === "http-auth") return new Response(null, { status: 401 });
+      if (scenario === "rpc-error") return Response.json({ id, error: { code: -32603 } });
+      return Response.json({ id, result: { isError: true, structuredContent: { error: "denied", officialToolWasNotDispatched: true } } });
+    });
+    const error = await transport.callTool("blue_exec_api").catch(value => value);
+    expect(error).toBeInstanceOf(AppError); expect(officialToolWasNotDispatched(error)).toBe(false);
+    expect(officialToolWasNotDispatched(JSON.parse(JSON.stringify(error)))).toBe(false);
+    expect(requests.filter(item => item.method === "tools/call")).toHaveLength(1);
+  });
+  it("proves initialization failure does not mean the business CREATE was sent", async () => {
+    const request = vi.fn(async () => new Response(null, { status: 500 })) as typeof fetch;
+    const error = await new OfficialMcpTransport(async () => "fixture", request).callTool("blue_exec_api").catch(value => value);
+    expect(error).toMatchObject({ code: "OFFICIAL_MCP_HTTP_ERROR" }); expect(officialToolWasNotDispatched(error)).toBe(true);
+    expect(request).toHaveBeenCalledOnce();
+  });
   it("initializes once, preserves MCP headers and decodes JSON", async () => {
     const { transport, requests } = harness(id => Response.json({ id, result: { structuredContent: { data: "okay" } } }));
     expect(await transport.callTool("first")).toEqual({ data: "okay" }); await transport.callTool("second");
@@ -109,6 +143,17 @@ describe("official Streamable HTTP transport", () => {
     const { transport } = harness(id => Response.json({ id: id + 1, result: {} }));
     await expect(transport.callTool("test")).rejects.toMatchObject({ code: "OFFICIAL_MCP_INVALID_RESPONSE" });
     expect(() => toolData({ content: [{ type: "text", text: "not json" }] })).toThrow();
+  });
+  it.each([false, true])("identifies an oversized response without raising the 8 MiB cap, leaking content or replaying (SSE=%s)", async sse => {
+    let canceled = 0;
+    const { transport, requests } = harness(id => {
+      const value = JSON.stringify({ id, result: { structuredContent: { privateData: "x".repeat(8 * 1024 * 1024) } } });
+      const bytes = new TextEncoder().encode(sse ? `data: ${value}\n\n` : value);
+      return new Response(new ReadableStream({ start(controller) { controller.enqueue(bytes); }, cancel() { canceled++; } }),
+        { headers: { "content-type": sse ? "text/event-stream" : "application/json" } });
+    });
+    await expect(transport.callTool("blue_exec_api")).rejects.toMatchObject({ code: "OFFICIAL_MCP_RESPONSE_TOO_LARGE", message: "官方 MCP 响应超过安全大小限制" });
+    expect(canceled).toBe(1); expect(requests.filter(item => item.method === "tools/call")).toHaveLength(1);
   });
   it.each([{ isError: true }, { structuredContent: { code: 1001 } }, { structuredContent: { status: "fail" } }])("rejects business errors safely", response => {
     expect(() => toolData(response)).toThrow();

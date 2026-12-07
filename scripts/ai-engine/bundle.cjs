@@ -1,7 +1,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { Parser } = require("tar");
+const { entries: tarEntries } = require("tar");
+const { Readable, Writable } = require("node:stream");
+const { pipeline } = require("node:stream/promises");
+const { createGunzip } = require("node:zlib");
 
 const targets = { "darwin-x64": "x86_64-apple-darwin", "darwin-arm64": "aarch64-apple-darwin" };
 const digest = (bytes, algorithm = "sha256", encoding = "hex") => createHash(algorithm).update(bytes).digest(encoding);
@@ -28,10 +31,15 @@ function safeName(raw, directory) {
  * Only bytes from the exact locked npm archive can authorize bundle writes. */
 async function inspectArchive(bytes, source) {
   if (bytes.length > 200 * 1024 * 1024 || `sha512-${digest(bytes, "sha512", "base64")}` !== source.integrity) throw Error("Codex archive integrity mismatch");
+  // Tar's end marker alone does not validate the complete gzip trailer.
+  let expanded = 0;
+  await pipeline(Readable.from([bytes]), createGunzip(), new Writable({ write(chunk, _encoding, done) {
+    expanded += chunk.length;
+    done(expanded > 700 * 1024 * 1024 + 4096 * 2048 + 1024 || expanded > Math.max(1024 * 1024, bytes.length * 1000)
+      ? Error("Codex archive expansion limit") : null);
+  } }));
   const entries = new Map(), folded = new Set(); let total = 0;
-  await new Promise((resolve, reject) => {
-    const parser = new Parser({ strict: true, maxMetaEntrySize: 4096, maxDecompressionRatio: 1000, onReadEntry(entry) {
-      try {
+  for await (const entry of tarEntries(bytes, { strict: true, maxMetaEntrySize: 4096, maxDecompressionRatio: 1000 })) {
         if (!["File", "Directory"].includes(entry.type) || entry.invalid || entry.unsupported || (entry.mode ?? 0) & 0o7000 || entry.linkpath) throw Error("Unsupported Codex archive entry");
         const name = safeName(entry.path, entry.type === "Directory");
         if (name !== safeName(entry.header.path ?? "", entry.type === "Directory") || folded.has(name.toLowerCase()) || entries.size >= 4096) throw Error("Ambiguous Codex archive entry");
@@ -39,14 +47,9 @@ async function inspectArchive(bytes, source) {
         total += entry.size; if (total > 700 * 1024 * 1024) throw Error("Codex archive expansion limit");
         const item = { name, directory: entry.type === "Directory", mode: (entry.mode ?? 0) & 0o111 ? 0o755 : 0o644, bytes: Buffer.alloc(0) };
         entries.set(name, item); folded.add(name.toLowerCase());
-        const chunks = []; let size = 0;
-        entry.on("data", chunk => { size += chunk.length; if (size > entry.size) parser.abort(Error("Invalid Codex entry content")); else chunks.push(chunk); });
-        entry.on("end", () => { if (size !== entry.size) parser.abort(Error("Truncated Codex entry")); else item.bytes = Buffer.concat(chunks); });
-        entry.resume();
-      } catch (error) { parser.abort(error); }
-    } });
-    parser.once("error", reject); parser.once("end", resolve); parser.end(bytes);
-  });
+        item.bytes = Buffer.from(await entry.bytes());
+        if (item.bytes.length !== entry.size) throw Error("Truncated Codex entry");
+  }
   const files = new Map();
   for (const item of entries.values()) {
     for (let parent = path.posix.dirname(item.name); parent !== "."; parent = path.posix.dirname(parent)) if (entries.has(parent) && !entries.get(parent).directory) throw Error("Codex archive file used as parent");

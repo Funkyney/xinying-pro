@@ -233,6 +233,21 @@ export class AiAttachmentArchive {
       check(); const value = await consume(file, onChunk || item.kind === "audio" || item.kind === "video" ? undefined : Buffer.concat(chunks), check); check(); return value;
     } finally { await handle.close(); }
   }
+  async openPlayback(conversationId: string, messageId: string, attachmentId: string) {
+    const { openAiPlaybackFile } = await import("./media-preview");
+    const record = this.record(conversationId, messageId, attachmentId), signature = JSON.stringify(record), item = record.attachment;
+    if (item.kind !== "video" && item.kind !== "audio") throw Error("只有音视频附件支持播放");
+    const check = () => {
+      this.assertAvailable();
+      if (JSON.stringify(this.record(conversationId, messageId, attachmentId)) !== signature) throw Error("附件身份已变化");
+      this.file(record); // Includes recycling and symlink checks.
+    };
+    return this.limited(() => this.workspace.attachmentArchiveOperation(conversationId, item.path, (signal, access) =>
+      this.verified(record, signal, access, async (file, _bytes, unchanged) => {
+        const source = await openAiPlaybackFile(file, () => this.workspace.attachmentArchiveOperation(conversationId, item.path, async () => { check(); }));
+        try { unchanged(); return source; } catch (error) { await source.close(); throw error; }
+      })));
+  }
   async preview(conversationId: string, messageId: string, attachmentId: string, options: { signal?: AbortSignal; cloud?: boolean } = {}): Promise<AiAttachmentArchivePreview> {
     const record = this.record(conversationId, messageId, attachmentId); const item = record.attachment;
     return this.limited(() => this.workspace.attachmentArchiveOperation(conversationId, item.path, (signal, assertAccess) => this.verified(record, signal, assertAccess, async (file, bytes) => {

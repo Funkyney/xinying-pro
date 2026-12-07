@@ -44,6 +44,23 @@ describe("durable optional paid audio transcription", () => {
   });
   const enable = () => transcription.configure(true);
   const stored = (requestId: string) => JSON.parse((db.db.prepare("SELECT data_json FROM ai_audio_transcriptions WHERE request_id = ?").get(requestId) as any).data_json);
+  it("allows explicit unified analysis consent without globally enabling the auxiliary service", async () => {
+    workspace.grant(id, { ...grant(), mode: "full-access", automaticAnalysis: true });
+    expect(transcription.status().enabled).toBe(false);
+    const result = await transcription.request(id, request()); expect(result.status).toBe("completed");
+    expect(confirm.mock.calls[0][0].conversationId).toBe(id); expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(transcription.status().enabled).toBe(false);
+  });
+  it("does not treat legacy full access as auxiliary upload consent", async () => {
+    workspace.grant(id, { ...grant(), mode: "full-access" });
+    await expect(transcription.request(id, request())).rejects.toThrow("尚未启用"); expect(fetcher).not.toHaveBeenCalled();
+  });
+  it("revoking unified analysis between chunks stops the remaining audio upload", async () => {
+    workspace.grant(id, { ...grant(), mode: "full-access", automaticAnalysis: true });
+    fetcher.mockImplementationOnce(async () => { workspace.revoke(id); return new Response(JSON.stringify({ text: "received before revoke" })); });
+    const input = request(); await expect(transcription.request(id, input)).rejects.toThrow();
+    expect(fetcher).toHaveBeenCalledOnce(); expect(stored(input.requestId).receipt.status).not.toBe("completed");
+  });
   it("defaults off without model changes or network calls; configuring is a separate explicit local setting", async () => {
     expect(transcription.status()).toMatchObject({ enabled: false, configured: true, model: "gpt-transcribe", busy: false });
     await expect(transcription.request(id, request())).rejects.toThrow("尚未启用"); expect(fetcher).not.toHaveBeenCalled(); expect(confirm).not.toHaveBeenCalled();
@@ -150,11 +167,21 @@ describe("durable optional paid audio transcription", () => {
     expect((await transcription.request(id, input)).status).toBe("unknown");
     expect((await transcription.request(id, request())).status).toBe("failed"); expect(confirm).toHaveBeenCalledOnce(); expect(fetcher).toHaveBeenCalledTimes(2);
   });
-  it.each([400, 401, 403, 404, 413, 415, 422, 429, 500, 502])("does not retry HTTP %i or persist an echoed provider body", async status => {
+  it.each([400, 401, 403, 404, 413, 415, 422, 429, 500, 502, 503, 504])("does not retry HTTP %i or persist an echoed provider body", async status => {
     enable(); fetcher.mockResolvedValueOnce(new Response("fixture-secret-never-return-to-model and echoed private request", { status }));
     const result = await transcription.request(id, request());
     expect(result.status).toBe(status >= 500 ? "unknown" : "failed"); expect(result.segments[0].status).toBe(status >= 500 ? "unknown" : "rejected");
     expect(result.error).toContain(String(status)); expect(JSON.stringify(result)).not.toContain("fixture-secret"); expect(fetcher).toHaveBeenCalledOnce();
+  });
+  it("returns a typed optional-analysis recovery path on 503 while preserving the unknown paid receipt", async () => {
+    enable(); fetcher.mockResolvedValueOnce(new Response("private provider detail", { status: 503 }));
+    const input = request(), result = await transcription.request(id, input);
+    expect(result).toMatchObject({ status: "unknown", recovery: { kind: "service-unavailable", automaticResend: false, originalAudioCanStillBeReferenced: true, localSignalAnalysisAvailable: true, completeTranscriptAvailable: false } });
+    expect(result.segments[0].httpStatus).toBe(503); expect(fetcher).toHaveBeenCalledOnce();
+    const legacy = stored(input.requestId); delete legacy.receipt.segments[0].httpStatus;
+    db.db.prepare("UPDATE ai_audio_transcriptions SET data_json = ? WHERE request_id = ?").run(JSON.stringify(legacy), input.requestId);
+    expect(transcription.read(id, input.requestId).recovery?.kind).toBe("service-unavailable");
+    expect((await transcription.request(id, input)).status).toBe("unknown"); expect(fetcher).toHaveBeenCalledOnce();
   });
   it.each(["invalid-json", "missing-text", "oversize", "bad-language", "bad-utf8"])("treats %s returned data as unknown, not a success to replay", async kind => {
     enable(); const response = kind === "invalid-json" ? "invalid" : kind === "missing-text" ? "{}" : kind === "oversize" ? "x".repeat(300_000)

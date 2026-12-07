@@ -45,7 +45,7 @@ app.whenReady().then(async()=>{
   throw Error('Unexpected fixture API '+name+' '+args.api_code);
  }};
  const official=new OfficialMcpService(core,{store:{available:()=>true,read:()=>({clientId:'fixture-client'})},connecting:false},{available:async()=>true,upload:()=>{throw Error('NO UPLOAD');},install:()=>{throw Error('NO INSTALL');}},transport,job=>ai.generationSubmissions.assertJobAllowed(job));
- const worker=new JobWorker(core,{},action=>action(),undefined,null,official,job=>ai.generationSubmissions.assertJobAllowed(job));
+ const worker=new JobWorker(core,official,job=>ai.generationSubmissions.assertJobAllowed(job));
  ai.configureGenerationExecution(core,{ensureAppReady:async()=>({ready:true}),timeoutMs:10000,sleep:async()=>{await worker.processQueue();}});
  ai.generationSubmissions.configureReceipts({describe:(jobId,selection)=>official.receiptSelection(jobId,selection),candidates:(jobId,cursor,guard)=>official.submissionCandidates(jobId,cursor,guard),bind:(jobId,selection,guard)=>official.bindSubmissionReceipt(jobId,selection,guard)});
  const window=new BrowserWindow({width:1440,height:1000,show:false,webPreferences:{preload:path.join(root,'dist-electron/main/preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
@@ -57,7 +57,7 @@ app.whenReady().then(async()=>{
   throw Error('Unexpected native dialog '+options.title);
  };
  const idle={phase:'idle',label:'',detail:'',pendingCount:0,current:null,total:null,startedAt:null};
- registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{sessionState:async()=>({status:'logged-in',accountLabel:'隔离验收',checkedAt:stamp}),listPlatformConversations:async()=>[]},{},{kick:()=>{throw Error('NO MANUAL DISPATCH');}},{});
+ registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{},{kick:()=>{throw Error('NO MANUAL DISPATCH');}},{});
  registerAiIpc(window,ai);ipcMain.handle(IPC.updateState,()=>({status:'unsupported',currentVersion:'fixture',message:'隔离验收'}));
  globalThis.fixture={ai,stats:()=>({creates,queries,associationDialogs,continuationDialogs,jobs:core.listJobsByKind('generation').map(job=>({id:job.id,prompt:job.promptSnapshot,status:job.status,request:job.parameters.directorRunKey,receipt:job.parameters.officialReceipt})),submission:ai.generationSubmissions.latest(id),project:core.getProject(project.id)}),allowAssociation:()=>{allowAssociation=true;},allowContinuation:()=>{allowContinuation=true;}};
  await window.loadFile(path.join(root,'dist/index.html'));

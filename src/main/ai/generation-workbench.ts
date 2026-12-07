@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { hashMediaFile, copyMediaFile } from "../../core/media-io";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -47,12 +48,9 @@ export class AiGenerationWorkbenchService {
   private verify(file: string, reference: ReferenceAsset, root: string): void {
     const safe = this.owned(file, root); const before = fs.lstatSync(safe);
     if (!before.isFile() || before.size !== reference.fileSize || !/^[a-f0-9]{64}$/.test(reference.sha256)) throw new Error(`素材副本缺失或已变化：${reference.name}`);
-    const fd = fs.openSync(safe, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
-    const hash = createHash("sha256"); const buffer = Buffer.allocUnsafe(1024 * 1024);
-    try { let length: number; while ((length = fs.readSync(fd, buffer, 0, buffer.length, null))) hash.update(buffer.subarray(0, length)); }
-    finally { fs.closeSync(fd); }
+    const digest = hashMediaFile(safe, true);
     const after = fs.lstatSync(this.owned(safe, root));
-    if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || hash.digest("hex") !== reference.sha256) throw new Error(`素材副本校验失败：${reference.name}`);
+    if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || digest !== reference.sha256) throw new Error(`素材副本校验失败：${reference.name}`);
   }
   private mediaPath(row: StoredBackup, reference: ReferenceAsset): { file: string; root: string } {
     if (reference.projectId !== row.value.project.id) throw new Error("备份素材不属于原项目");
@@ -81,7 +79,7 @@ export class AiGenerationWorkbenchService {
         if (!referenceMediaKindForPath(reference.filePath)) throw new Error("备份素材格式无效");
         this.verify(reference.filePath, reference, path.join(this.core.paths.assetsDir, project.id));
         const fileName = `${reference.id}${extension}`; const destination = path.join(directory, fileName);
-        fs.copyFileSync(reference.filePath, destination, fs.constants.COPYFILE_EXCL); created.push(destination);
+        copyMediaFile(reference.filePath, destination, fs.constants.COPYFILE_EXCL); created.push(destination);
         this.verify(destination, reference, this.core.paths.dataDir);
         return { referenceId: reference.id, fileName };
       });

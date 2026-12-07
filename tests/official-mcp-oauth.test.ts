@@ -129,4 +129,95 @@ describe("independent desktop OAuth", () => {
     await expect(refresh).rejects.toMatchObject({ code: "OFFICIAL_AUTH_REQUIRED" });
     expect(store.read()).toBeNull(); expect(store.write).not.toHaveBeenCalled();
   });
+
+  it.each(["not a URL: fixture-private-secret", null, {}, 42])("sanitizes malformed authorization metadata URLs (%j)", value => {
+    let failure: unknown;
+    try { trustedOfficialUrl(value); } catch (error) { failure = error; }
+    expect(failure).toMatchObject({ code: "OFFICIAL_OAUTH_METADATA_INVALID" });
+    expect(JSON.stringify(failure)).not.toContain("fixture-private-secret");
+  });
+
+  it.each([
+    { label: "HTML", body: "<html>fixture-private-secret</html>" },
+    { label: "truncated JSON", body: '{"access_token":"fixture-private-secret"' },
+    { label: "array", body: '["fixture-private-secret"]' },
+    { label: "null", body: "null" },
+    { label: "scalar", body: '"fixture-private-secret"' },
+  ])("sanitizes successful but invalid OAuth $label responses without replacing the saved grant", async ({ body }) => {
+    const initial = { clientId: "own-client", accessToken: "expired", refreshToken: "own-refresh", expiresAt: 1, scope: OFFICIAL_SCOPES };
+    const store = storage(initial), browser = vi.fn();
+    const request = vi.fn(async (url: string | URL | Request) => String(url).includes(".well-known")
+      ? Response.json(metadata) : new Response(body));
+    const oauth = new OfficialOAuth(store, browser, request as typeof fetch);
+    const error = await oauth.accessToken().catch(value => value);
+    expect(error).toMatchObject({ code: "OFFICIAL_OAUTH_INVALID_RESPONSE" });
+    expect(`${error.message}\n${JSON.stringify(error)}`).not.toContain("fixture-private-secret");
+    expect(store.read()).toEqual(initial); expect(store.write).not.toHaveBeenCalled(); expect(store.clear).not.toHaveBeenCalled();
+    expect(browser).not.toHaveBeenCalled(); expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("limits streamed OAuth bodies and releases rejected responses without awaiting stalled teardown", async () => {
+    const initial = { clientId: "own-client", accessToken: "expired", refreshToken: "own-refresh", expiresAt: 1, scope: OFFICIAL_SCOPES };
+    const store = storage(initial), browser = vi.fn(); let cancellations = 0, release!: () => void;
+    const teardown = new Promise<void>(resolve => { release = resolve; });
+    const request = vi.fn(async (url: string | URL | Request) => String(url).includes(".well-known") ? Response.json(metadata)
+      : new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new TextEncoder().encode('{"access_token":"' + "x".repeat(64 * 1024))); },
+        cancel() { cancellations++; return teardown; },
+      })));
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([new OfficialOAuth(store, browser, request as typeof fetch).accessToken().catch(value => value),
+        new Promise(resolve => { timeout = setTimeout(() => resolve("stalled"), 500); })]);
+      expect(result).toMatchObject({ code: "OFFICIAL_OAUTH_RESPONSE_TOO_LARGE" }); expect(cancellations).toBe(1);
+      expect(store.read()).toEqual(initial); expect(store.write).not.toHaveBeenCalled(); expect(browser).not.toHaveBeenCalled();
+    } finally { clearTimeout(timeout); release(); }
+  });
+
+  it("identifies only an explicit invalid_grant refresh rejection as requiring reconnect, without deleting credentials or replay", async () => {
+    const initial = { clientId: "own-client", accessToken: "expired", refreshToken: "own-refresh", expiresAt: 1, scope: OFFICIAL_SCOPES };
+    const store = storage(initial), browser = vi.fn();
+    const request = vi.fn(async (url: string | URL | Request) => String(url).includes(".well-known") ? Response.json(metadata)
+      : Response.json({ error: "invalid_grant", error_description: "fixture-private-secret" }, { status: 400 }));
+    const oauth = new OfficialOAuth(store, browser, request as typeof fetch);
+    const results = await Promise.all([oauth.accessToken().catch(value => value), oauth.accessToken().catch(value => value)]);
+    for (const error of results) {
+      expect(error).toMatchObject({ code: "OFFICIAL_AUTH_REQUIRED" }); expect(error.message).toContain("重新连接");
+      expect(JSON.stringify(error)).not.toContain("fixture-private-secret");
+    }
+    expect(request).toHaveBeenCalledTimes(2); expect(browser).not.toHaveBeenCalled();
+    expect(store.read()).toEqual(initial); expect(store.write).not.toHaveBeenCalled(); expect(store.clear).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { status: 400, body: { error: "invalid_client", error_description: "invalid_grant fixture-private-secret" } },
+    { status: 400, body: { error: { code: "invalid_grant" } } },
+    { status: 400, body: { message: "invalid_grant fixture-private-secret" } },
+    { status: 429, body: { error: "invalid_grant" } },
+    { status: 500, body: { error: "invalid_grant" } },
+  ])("does not infer an expired grant from ambiguous or non-authoritative refresh failure (%j)", async ({ status, body }) => {
+    const initial = { clientId: "own-client", accessToken: "expired", refreshToken: "own-refresh", expiresAt: 1, scope: OFFICIAL_SCOPES };
+    const store = storage(initial), request = vi.fn(async (url: string | URL | Request) => String(url).includes(".well-known")
+      ? Response.json(metadata) : Response.json(body, { status }));
+    const error = await new OfficialOAuth(store, vi.fn(), request as typeof fetch).accessToken().catch(value => value);
+    expect(error).toMatchObject({ code: "OFFICIAL_OAUTH_REJECTED" });
+    expect(`${error.message}\n${JSON.stringify(error)}`).not.toContain("fixture-private-secret");
+    expect(request).toHaveBeenCalledTimes(2); expect(store.read()).toEqual(initial); expect(store.write).not.toHaveBeenCalled();
+  });
+
+  it("sanitizes a stream interruption after OAuth response headers", async () => {
+    const initial = { clientId: "own-client", accessToken: "expired", refreshToken: "own-refresh", expiresAt: 1, scope: OFFICIAL_SCOPES };
+    const store = storage(initial), request = vi.fn(async (url: string | URL | Request) => String(url).includes(".well-known") ? Response.json(metadata)
+      : new Response(new ReadableStream({ start(controller) { controller.error(Error("fixture-private-secret")); } })));
+    const error = await new OfficialOAuth(store, vi.fn(), request as typeof fetch).accessToken().catch(value => value);
+    expect(error).toMatchObject({ code: "OFFICIAL_OAUTH_NETWORK_ERROR" });
+    expect(`${error.message}\n${JSON.stringify(error)}`).not.toContain("fixture-private-secret");
+    expect(store.read()).toEqual(initial); expect(store.write).not.toHaveBeenCalled(); expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects a string pretending to be the PKCE method list before registration", async () => {
+    const store = storage(), browser = vi.fn(), request = vi.fn(async () => Response.json({ ...metadata, code_challenge_methods_supported: "not-S256" }));
+    await expect(new OfficialOAuth(store, browser, request as typeof fetch).connect()).rejects.toMatchObject({ code: "OFFICIAL_OAUTH_METADATA_INVALID" });
+    expect(request).toHaveBeenCalledOnce(); expect(browser).not.toHaveBeenCalled(); expect(store.write).not.toHaveBeenCalled();
+  });
 });

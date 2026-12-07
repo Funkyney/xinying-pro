@@ -8,11 +8,13 @@ import type { XinyingDatabase } from "./database";
 import { AppError } from "./errors";
 
 export const RESULT_EDIT_REQUEST = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-export interface ResultEditScope { resultId: string; requestId: string; sourceJobId: string; projectId: string }
-const formats: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
+export interface ResultEditScope { resultId: string; requestId: string; sourceJobId: string; projectId: string; mixedMedia?: boolean }
+const formats: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+  ".mp4": "video/mp4", ".mov": "video/quicktime", ".mp3": "audio/mpeg", ".wav": "audio/wav" };
 const sameFile = (a: fs.Stats, b: fs.Stats) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 
-/** Native-picked files only. This registry is separate from the workbench and shared library. */
+/** Native-picked files or host-resolved result originals only. This registry
+ * is separate from the workbench and shared library. */
 export class ResultReuseImports {
   readonly root: string;
   constructor(private db: XinyingDatabase, dataDir: string) { this.root = path.join(dataDir, "result-edit-imports"); }
@@ -40,7 +42,7 @@ export class ResultReuseImports {
       return reference;
     });
   }
-  async add(scope: ResultEditScope, filePaths: string[], stillAllowed: () => boolean, revalidate: () => void = () => {}): Promise<ReferenceAsset[]> {
+  async add(scope: ResultEditScope, filePaths: string[], stillAllowed: () => boolean, revalidate: () => void = () => {}, names?: string[], original?: ReferenceAsset["resultEditOriginal"]): Promise<ReferenceAsset[]> {
     const previous = this.list(scope);
     if (!filePaths.length) return [];
     if (filePaths.length > 100 || previous.length + filePaths.length > 256) throw new AppError("RESULT_EDIT_IMPORT_LIMIT", "一次最多导入100张，单份编辑草稿最多缓存256张；请先整理草稿");
@@ -52,8 +54,8 @@ export class ResultReuseImports {
         if (!stillAllowed()) throw new AppError("RESULT_EDIT_CLOSED", "编辑窗口已失效，未导入");
         const extension = path.extname(filePath).toLowerCase(), mimeType = formats[extension];
         const source = fs.lstatSync(filePath);
-        if (!mimeType || !source.isFile() || source.isSymbolicLink() || source.size <= 0 || source.size > 500 * 1024 * 1024) {
-          throw new AppError("RESULT_EDIT_FILE_INVALID", "仅支持不超过500MB的 PNG、JPEG、WebP 普通图片文件");
+        if (!mimeType || !scope.mixedMedia && !mimeType.startsWith("image/") || !source.isFile() || source.isSymbolicLink() || source.size <= 0 || source.size > 500 * 1024 * 1024) {
+          throw new AppError("RESULT_EDIT_FILE_INVALID", scope.mixedMedia ? "仅支持不超过500MB的 PNG、JPEG、WebP、MP4、MOV、MP3、WAV 普通文件" : "仅支持不超过500MB的 PNG、JPEG、WebP 普通图片文件");
         }
         const handle = await fs.promises.open(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
         const id = crypto.randomUUID(), destination = path.join(directory, `${id}${extension}`);
@@ -62,7 +64,10 @@ export class ResultReuseImports {
           const header = Buffer.alloc(16); await handle.read(header, 0, header.length, 0);
           const valid = extension === ".png" ? header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
             : extension === ".webp" ? header.toString("ascii", 0, 4) === "RIFF" && header.toString("ascii", 8, 12) === "WEBP"
-              : header[0] === 255 && header[1] === 216 && header[2] === 255;
+            : extension === ".mp4" || extension === ".mov" ? header.toString("ascii", 4, 8) === "ftyp"
+            : extension === ".wav" ? header.toString("ascii", 0, 4) === "RIFF" && header.toString("ascii", 8, 12) === "WAVE"
+            : extension === ".mp3" ? header.toString("ascii", 0, 3) === "ID3" || header[0] === 255 && (header[1] & 0xe0) === 0xe0
+            : header[0] === 255 && header[1] === 216 && header[2] === 255;
           if (!valid) throw new AppError("RESULT_EDIT_FILE_INVALID", "图片文件内容与格式不符，未作为参考图导入");
           const hash = crypto.createHash("sha256");
           // Open the destination exclusively before recording ownership for cleanup.
@@ -79,8 +84,8 @@ export class ResultReuseImports {
             if (!sameFile(source, await handle.stat()) || !sameFile(source, fs.lstatSync(filePath)) || fs.lstatSync(filePath).isSymbolicLink()) throw new AppError("REFERENCE_CHANGED", "复制期间图片已变化，未导入");
             await output.sync();
           } finally { inputStream?.destroy(); outputStream?.destroy(); await output.close(); }
-          prepared.push({ id, projectId: scope.projectId, sourceSharedMediaId: null, name: path.basename(filePath), filePath: destination,
-            mimeType, fileSize: source.size, position: 0, role: "other", sha256: hash.digest("hex"), createdAt: new Date().toISOString() });
+          prepared.push({ id, projectId: scope.projectId, sourceSharedMediaId: null, name: path.basename(names?.[prepared.length] ?? filePath), filePath: destination,
+            mimeType, fileSize: source.size, position: 0, role: "other", sha256: hash.digest("hex"), createdAt: new Date().toISOString(), ...(original ? { resultEditOriginal: original } : {}) });
         } finally { await handle.close(); }
       }
       if (!stillAllowed()) throw new AppError("RESULT_EDIT_CLOSED", "编辑窗口已失效，未导入");

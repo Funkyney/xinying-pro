@@ -6,12 +6,13 @@ import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { packagedLayout } from "./packaging/package-layout.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 if (process.argv.length !== 3) throw Error("Usage: node scripts/verify-ai-packaged-conversation.mjs <win-unpacked-directory>");
 assert.equal(process.platform, "win32", "This packaged director probe is currently Windows-only");
 const directory = fs.realpathSync(path.resolve(process.argv[2]));
-const executable = path.join(directory, "心影Pro.exe"), resources = path.join(directory, "resources");
+const { executable, resources } = packagedLayout(directory);
 assert.ok(fs.statSync(executable).isFile()); assert.ok(fs.statSync(path.join(resources, "app.asar")).isFile());
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-ai-conversation-"));
 const sha256 = async file => {

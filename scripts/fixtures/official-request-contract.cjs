@@ -98,7 +98,7 @@ function assertNotDispatched(id, state) {
 
     const unavailable = makeTask(), offline = harness({ contract(read) { if (read > 1) throw Error("synthetic documents offline"); return schema(); } });
     const web = { submitGeneration: async () => { throw Error("Web fallback is forbidden"); } };
-    core.updateJob(unavailable.id, { status: "queued" }); const worker = new JobWorker(core, web, undefined, undefined, null, offline.official);
+    core.updateJob(unavailable.id, { status: "queued" }); const worker = new JobWorker(core, offline.official);
     await worker.processQueue(); worker.stop(); await worker.drain();
     assert.equal(core.getJob(unavailable.id).status, "needs-human"); assertNotDispatched(unavailable.id, offline.state);
 
@@ -183,7 +183,7 @@ function assertNotDispatched(id, state) {
         if (problem === "duplicate-prompt") slots.push({ slot: "prompt", max_length: 1 });
         core.recordJobExecutionState(task.id, { executionEngine: "official-mcp" }); core.updateJob(task.id, { status: "queued" });
         const h = harness({ model }), web = { submitGeneration: async () => { throw Error("No browser fallback for a pinned task"); } };
-        const worker = new JobWorker(core, web, undefined, undefined, null, h.official);
+        const worker = new JobWorker(core, h.official);
         await worker.processQueue(); await worker.processQueue(); worker.stop(); await worker.drain();
         const current = core.getJob(task.id);
         assert.equal(current.status, "needs-human"); assert.equal(current.retryCount, 0);

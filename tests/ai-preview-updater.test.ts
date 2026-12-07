@@ -21,4 +21,12 @@ describe("local AI preview update-channel isolation", () => {
       verified: true, automaticAndExplicitUpdatesBlocked: true, productionUpdaterOperations: 0,
     });
   });
+  it("blocks the stable-version local MCP preview by explicit build policy, not by version spoofing", () => {
+    const source = ts.transpileModule(fs.readFileSync("src/main/app-updater.ts", "utf8"), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+    }).outputText;
+    expect(verifyPreviewUpdater(source, "1.0.0", IPC, { localPreview: true })).toEqual({
+      verified: true, automaticAndExplicitUpdatesBlocked: true, productionUpdaterOperations: 0,
+    });
+  });
 });

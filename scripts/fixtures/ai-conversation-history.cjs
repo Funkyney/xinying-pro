@@ -49,7 +49,14 @@ app.whenReady().then(async () => {
   const originalHistory = store.history.bind(store), changes = () => db.db.prepare("SELECT total_changes() AS count").get().count;
   store.history = input => {
     const before = changes(), result = originalHistory(input); assert.equal(changes(), before);
-    for (const item of result.items) assert.deepEqual(Object.keys(item).sort(), ["createdAt", "id", "projectId", "title", "updatedAt"]);
+    for (const item of result.items) {
+      const coreKeys = ["createdAt", "id", "projectId", "title", "updatedAt"], organization = ["groupId", "pinned", "status", "color"];
+      assert.deepEqual(Object.keys(item).filter(key => !organization.includes(key)).sort(), coreKeys);
+      for (const key of Object.keys(item)) assert.ok([...coreKeys, ...organization].includes(key));
+      if ("pinned" in item) assert.equal(typeof item.pinned, "boolean");
+      if ("status" in item) assert.ok(["none", "working", "done"].includes(item.status));
+      if ("color" in item) assert.ok(["none", "blue", "green", "amber", "purple", "red"].includes(item.color));
+    }
     reads.push({ query: input?.query ?? "", cursor: input?.cursor ?? null, count: result.items.length, bytes: Buffer.byteLength(JSON.stringify(result)) });
     if (holdQuery !== undefined && input?.query === holdQuery) {
       holdQuery = undefined; return new Promise(resolve => { held = () => { held = undefined; resolve(result); }; });
@@ -59,7 +66,7 @@ app.whenReady().then(async () => {
   dialog.showMessageBox = async () => { confirmations++; throw Error("No confirmation expected"); };
   const window = new BrowserWindow({ width: 1440, height: 1000, show: false, webPreferences: { preload: path.join(repo, "dist-electron/main/preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   const idle = { phase: "idle", label: "", detail: "", pendingCount: 0, current: null, total: null, startedAt: null };
-  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, { sessionState: async () => ({ status: "logged-in", accountLabel: "fixture", checkedAt: stamp }) }, {}, { kick() { confirmations++; throw Error("No generation"); } }, {});
+  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, {}, { kick() { confirmations++; throw Error("No generation"); } }, {});
   const dispose = registerAiIpc(window, ai);
   ipcMain.handle(IPC.updateState, () => ({ status: "unsupported", currentVersion: "fixture", message: "isolated" }));
   ipcMain.handle(IPC.managedBackupState, () => ({ phase: "idle", message: "" }));
@@ -67,6 +74,28 @@ app.whenReady().then(async () => {
     jobs: core.listJobs().length, network, subprocesses, confirmations, holding: Boolean(held), reads, runtime: { electron: process.versions.electron, node: process.versions.node } });
   globalThis.fixture = {
     initial: () => ({ id, original, workbench, expectedIds, recentBytes: Buffer.byteLength(JSON.stringify(recent)), legacyBytes: Buffer.byteLength(JSON.stringify(store.list())) }), stats,
+    // Opt-in extension for the organization/delivery visual check. This fixture
+    // owns a synthetic profile; it never starts production main or an engine.
+    prepareDirectorFeatures: () => {
+      store.update(id, { title: "JIN · 演唱企划" });
+      store.changeConversationGroup({ action: "create", name: "AIDOL · 制作中" });
+      store.changeConversationGroup({ action: "create", name: "已交付" });
+      const group = store.conversationGroups()[0];
+      store.changeConversationGroup({ action: "update", id: group.id, pinned: true });
+      store.organizeConversation(id, { groupId: group.id, pinned: true, status: "working", color: "purple" });
+      const a = path.join(temporary, "content", "JIN-portrait.png"), b = path.join(temporary, "content", "stage-reference.png");
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOioAAAAASUVORK5CYII=", "base64");
+      fs.writeFileSync(a, png); fs.writeFileSync(b, Buffer.concat([png, Buffer.from("synthetic-stage-reference")]));
+      const saved = store.generationPlan(id), prompt = "@图1 锁定女孩形象，@图2 仅参考舞台布光。\n女孩面向镜头自然演唱，机位缓慢推进，保留原歌曲音轨。\n手部自然，眼神与呼吸连贯，不增加字幕。";
+      const plan = ai.generationPlans.save(id, { prompt, count: 1, materials: [{ kind: "file", path: a, role: "character" }, { kind: "file", path: b, role: "scene" }], settings: { aspectRatio: "9:16", duration: 6 } }, saved.revision);
+      const reply = { id: randomUUID(), conversationId: id, role: "assistant", text: "已将镜头调整为缓慢推进，素材顺序保持不变。右侧方案已同步，可继续对话调整。\n\n```json\n{\"aspectRatio\": \"9:16\", \"duration\": 6}\n```", status: "completed", planDelivery: { planId: plan.id, revision: plan.revision, prompt }, createdAt: stamp };
+      store.saveMessage(reply); return { id, groupId: group.id, reply, plan };
+    },
+    updateDirectorPlan: () => {
+      const before = store.generationPlan(id), prompt = before.manifest.prompt + "\n结尾保持微笑。";
+      const plan = ai.generationPlans.save(id, { prompt, count: 2, materials: before.manifest.materials, settings: before.manifest.settings }, before.revision);
+      ai.emitEvent({ type: "generation-plan", conversationId: id, plan }); return plan;
+    },
     hold: query => { assert.equal(held, undefined); holdQuery = query; }, release: () => { assert.ok(held); held(); },
     shutdown: async () => {
       held?.(); dispose(); await ai.shutdown(); db.close();

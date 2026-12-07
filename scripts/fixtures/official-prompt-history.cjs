@@ -65,7 +65,7 @@ function harness(kind, variant) {
       core.addReferences(project.id, [file]); const initial = core.submitGeneration(project.id);
       const task = core.recordJobExecutionState(initial.id, { executionEngine: 'official-mcp' }), before = core.getProject(project.id), h = harness(kind, variant);
       const web = { submitGeneration: async () => { webCalls++; throw Error('No web fallback'); } }, advisor = { advise: async () => { advisorCalls++; throw Error('No model advisor'); } };
-      const worker = new JobWorker(core, web, undefined, undefined, advisor, h.official);
+      const worker = new JobWorker(core, h.official);
       try { await worker.processQueue(); await worker.processQueue(); } finally { worker.stop(); await worker.drain(); }
       const saved = core.getJob(task.id), accepted = variant === 'accepted';
       assert.equal(saved.status, accepted ? 'running' : 'needs-human', JSON.stringify({ kind, variant, errorCode: saved.errorCode, errorMessage: saved.errorMessage }));
@@ -84,7 +84,7 @@ function harness(kind, variant) {
       assert.deepEqual(core.getJob(task.id), saved); assert.deepEqual(core.getProject(project.id), before);
       const restarted = harness(kind, variant);
       if (accepted) assert.equal((await restarted.official.submitIfSupported(core.getJob(task.id))).status, 'running');
-      else { const resumed = new JobWorker(core, web, undefined, undefined, advisor, restarted.official); try { await resumed.processQueue(); } finally { resumed.stop(); await resumed.drain(); } }
+      else { const resumed = new JobWorker(core, restarted.official); try { await resumed.processQueue(); } finally { resumed.stop(); await resumed.drain(); } }
       assert.equal(restarted.state.calls, 0); assert.equal(restarted.state.uploads, 0); assert.equal(restarted.state.creates, 0); assert.deepEqual(core.getJob(task.id), saved);
       results.push({ kind, variant, status: saved.status, promptHistoryOriginalPreserved: true, uploads: h.state.uploads, creates: h.state.creates, reopenedWithoutReplay: true });
     }

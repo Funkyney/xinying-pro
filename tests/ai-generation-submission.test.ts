@@ -13,15 +13,17 @@ import { JobWorker } from "../src/main/job-worker";
 import type { AiGenerationPlanInput, AiGenerationSubmission } from "../src/shared/ai-contracts";
 import type { PlaywrightXinyingAdapter } from "../src/main/playwright-adapter";
 import { OfficialMcpService } from "../src/main/official-mcp/service";
-import { context, model, properties } from "./official-mcp-fixture";
+import { context, model, properties, normalizedOfficialGenerationInput } from "./official-mcp-fixture";
+import { materialDetailDoc, materialDetailResult } from "./official-material-fixture";
 import { prepareWebCompatibilitySession } from "../src/main/web-compatibility-session";
+import { pngImageFixture } from "./fixtures/png-image";
 
 describe("AI approved plan → shared director executor (fixtures only, zero network)", () => {
   let root: string; let content: string; let db: XinyingDatabase; let core: XinyingService; let store: AiStore;
   let workspace: AiWorkspaceService; let plans: AiGenerationPlanService; let runs: AiGenerationSubmissionService;
   let conversationId: string; let projectId: string; let events: AiGenerationSubmission[];
   const codec = { available: () => false, encrypt: (value: string) => value, decrypt: (value: string) => value };
-  const file = (name: string) => { const target = path.join(content, name); fs.writeFileSync(target, name); return target; };
+  const file = (name: string) => { const target = path.join(content, name); fs.writeFileSync(target, name.endsWith(".png") ? pngImageFixture(name) : name); return target; };
   const grant = (upload: boolean) => workspace.grant(conversationId, { root: content, mode: "read-only", cloudAnalysis: false, platformUpload: upload });
   const proposal = (patch: Partial<AiGenerationPlanInput> = {}) => plans.save(conversationId, {
     prompt: "  @图1 产品\n@图2 空间，保留原文。\n", count: 2,
@@ -53,6 +55,18 @@ describe("AI approved plan → shared director executor (fixtures only, zero net
     expect(() => runs.start(conversationId, plan.revision, true)).toThrow("云端模型分析权限不等于心影上传");
     expect(core.listJobs()).toHaveLength(0); expect(core.getProject(projectId)).toEqual(before); expect(store.latestSubmission(conversationId)).toBeNull();
   });
+  it("checks the approved model and mode again at worker dispatch, without substituting another model", async () => {
+    let release!: () => void;
+    executor({ sleep: () => new Promise<void>(resolve => { release = resolve; }) });
+    const plan = proposal(); runs.start(conversationId, plan.revision, true);
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    const jobs = core.listJobsByKind("generation"); expect(jobs).toHaveLength(2);
+    const job = jobs[0]; expect(() => runs.assertJobAllowed(job)).not.toThrow();
+    expect(() => runs.assertJobAllowed({ ...job, parameters: { ...job.parameters, modelName: "not-the-approved-model" } })).toThrow("禁止自动更换模型");
+    expect(() => runs.assertJobAllowed({ ...job, parameters: { ...job.parameters, mode: "image-generation" } })).toThrow("任务模型或生成模式");
+    expect(core.getJob(job.id)).toEqual(job); expect(fetch).not.toHaveBeenCalled();
+    confirmJobs(); release(); await runs.drain();
+  });
   it("fails closed without a native gate and never treats a cancelled request as approval", async () => {
     const plan = proposal();
     await expect(runs.request(conversationId, plan.revision)).rejects.toThrow("原生生成确认尚未就绪");
@@ -61,12 +75,59 @@ describe("AI approved plan → shared director executor (fixtures only, zero net
     expect(confirm).toHaveBeenCalledExactlyOnceWith(plan, expect.any(AbortSignal));
     expect(core.listJobs()).toHaveLength(0); expect(store.latestSubmission(conversationId)).toBeNull();
   });
-  it("does not ask for fees or infer upload permission from cloud analysis when uploads are disabled", async () => {
+  it.each(["read-only", "full-access"] as const)("obtains native plan-only upload consent with %s access without enabling general uploads", async mode => {
     const plan = proposal(); grant(false);
-    workspace.grant(conversationId, { ...store.getConversation(conversationId).workspace!, cloudAnalysis: true });
+    const permissions = workspace.grant(conversationId, { ...store.getConversation(conversationId).workspace!, mode, cloudAnalysis: true });
     const confirm = vi.fn(async () => true); runs.setConfirmation(confirm);
-    await expect(runs.request(conversationId, plan.revision)).rejects.toThrow("云端模型分析权限不等于心影上传");
-    expect(confirm).not.toHaveBeenCalled(); expect(core.listJobs()).toHaveLength(0); expect(store.latestSubmission(conversationId)).toBeNull();
+    const approved = await runs.request(conversationId, plan.revision); await runs.drain();
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(plan, expect.any(AbortSignal));
+    expect(approved.uploadConsent).toEqual({ scope: "confirmed-plan", fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(runs.latest(conversationId)).toMatchObject({ status: "submitted", successBoundary: "heart-generating", uploadConsent: approved.uploadConsent });
+    expect(store.getConversation(conversationId).workspace).toEqual(permissions);
+    const next = plans.save(conversationId, { prompt: "另一个方案", count: 1, materials: plan.manifest.materials }, plan.revision);
+    expect(() => runs.start(conversationId, next.revision, true)).toThrow("心影上传权限");
+    expect(core.listJobsByKind("generation")).toHaveLength(2); expect(fetch).not.toHaveBeenCalled();
+  });
+  it("cancels plan-only upload consent without granting permissions or creating jobs", async () => {
+    const plan = proposal(); grant(false); const before = store.getConversation(conversationId).workspace;
+    const confirm = vi.fn(async () => false); runs.setConfirmation(confirm);
+    await expect(runs.request(conversationId, plan.revision)).rejects.toThrow("已取消生成");
+    expect(confirm).toHaveBeenCalledOnce(); expect(store.getConversation(conversationId).workspace).toEqual(before);
+    expect(core.listJobs()).toHaveLength(0); expect(store.latestSubmission(conversationId)).toBeNull();
+    expect(() => runs.start(conversationId, plan.revision, true)).toThrow("心影上传权限");
+  });
+  it.each(["revoke", "root", "mode", "cloud", "upload"] as const)("rejects %s changes during the scoped native upload confirmation", async change => {
+    const plan = proposal(); grant(false);
+    runs.setConfirmation(async () => {
+      const permission = store.getConversation(conversationId).workspace!;
+      if (change === "revoke") workspace.revoke(conversationId);
+      else workspace.grant(conversationId, { ...permission,
+        ...(change === "root" ? { root } : {}), ...(change === "mode" ? { mode: "full-access" } : {}),
+        ...(change === "cloud" ? { cloudAnalysis: true } : {}), ...(change === "upload" ? { platformUpload: true } : {}),
+      });
+      return true;
+    });
+    await expect(runs.request(conversationId, plan.revision)).rejects.toThrow("心影上传权限已变化");
+    expect(core.listJobs()).toHaveLength(0); expect(store.latestSubmission(conversationId)).toBeNull();
+  });
+  it("rechecks scoped upload consent at dispatch and preserves it without auto-replaying after SQLite reopen", async () => {
+    let release!: () => void; executor({ sleep: () => new Promise<void>(resolve => { release = resolve; }) });
+    const plan = proposal(); grant(false); runs.setConfirmation(async () => true);
+    const submitted = await runs.request(conversationId, plan.revision);
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    const jobs = core.listJobsByKind("generation"); expect(jobs).toHaveLength(2);
+    for (const job of jobs) expect(() => runs.assertJobAllowed(job)).not.toThrow();
+    workspace.revoke(conversationId);
+    for (const job of jobs) expect(() => runs.assertJobAllowed(job)).toThrow("原确认不再有效");
+    const official = { submitIfSupported: vi.fn(), inspect: vi.fn() };
+    const worker = new JobWorker(core, official, job => runs.assertJobAllowed(job));
+    await (worker as any).processQueue(); expect(official.submitIfSupported).not.toHaveBeenCalled();
+    release(); await runs.drain(); await runs.shutdown();
+    const paths = core.paths; db.close(); db = new XinyingDatabase(paths.databasePath); core = new XinyingService(db, paths);
+    store = new AiStore(db, codec); workspace = new AiWorkspaceService(store, db); plans = new AiGenerationPlanService(store, workspace, core); executor();
+    expect(store.submission(submitted.id).submission.uploadConsent).toEqual(submitted.uploadConsent);
+    expect(core.listJobsByKind("generation").map(job => job.id)).toEqual(jobs.map(job => job.id));
+    for (const job of jobs) expect(() => runs.assertJobAllowed(job)).toThrow("APP 已重启");
   });
   it("shares one approval gate, waits for existing execution once and never resubmits the same revision", async () => {
     const plan = proposal(); const confirm = vi.fn(async () => true); runs.setConfirmation(confirm);
@@ -76,6 +137,17 @@ describe("AI approved plan → shared director executor (fixtures only, zero net
     expect((await runs.request(conversationId, plan.revision)).id).toBe(approved.id);
     expect((await runs.wait(approved.id)).id).toBe(approved.id);
     expect(confirm).toHaveBeenCalledOnce(); expect(core.listJobsByKind("generation")).toHaveLength(2);
+  });
+  it.each(["one", "all"])("marks deleted %s batch members as attention after SQLite reopen and never resubmits", async damage => {
+    const plan = proposal(), submitted = runs.start(conversationId, plan.revision, true); await runs.drain();
+    const original = runs.refresh(submitted.id); expect(original.status).toBe("submitted");
+    for (const id of damage === "one" ? original.generationJobIds.slice(0, 1) : original.generationJobIds) db.db.prepare("DELETE FROM jobs WHERE id=?").run(id);
+    await runs.shutdown(); const paths = core.paths; db.close(); db = new XinyingDatabase(paths.databasePath); core = new XinyingService(db, paths);
+    store = new AiStore(db, codec); workspace = new AiWorkspaceService(store, db); plans = new AiGenerationPlanService(store, workspace, core); executor();
+    const restored = runs.refresh(submitted.id);
+    expect(restored).toMatchObject({ status: "attention", successBoundary: null, continuationCount: 0, generationJobIds: original.generationJobIds });
+    expect(restored.error).toMatch(/记录不完整/); expect(runs.start(conversationId, plan.revision, true).id).toBe(submitted.id);
+    expect(core.listJobsByKind("generation")).toHaveLength(damage === "one" ? 1 : 0);
   });
   it("rejects concurrent confirmation requests without stacking another native fee dialog", async () => {
     const plan = proposal(); let release!: (approved: boolean) => void;
@@ -154,6 +226,101 @@ describe("AI approved plan → shared director executor (fixtures only, zero net
     runs.start(conversationId, applied.plan.revision, true); await runs.drain();
     expect(runs.latest(conversationId)?.status).toBe("submitted");
   });
+  it("explicitly repeats an accepted batch with exact content, a fresh request, and durable replay protection", async () => {
+    const sleep = async () => { for (const job of core.listJobsByKind("generation").filter(item => item.status === "queued")) core.updateJob(job.id, { status: "running", platformTaskId: `official:fixture-${job.id}` }); };
+    executor({ sleep });
+    const plan = proposal(); const first = runs.start(conversationId, plan.revision, true); await runs.drain();
+    const oldJobs = core.listJobsByKind("generation");
+    const confirmation = vi.fn(async () => true); runs.setConfirmation(confirmation);
+    const next = await runs.repeat(conversationId, plan.revision, first.id); await runs.drain();
+    expect(next.plan.revision).toBe(plan.revision + 1); expect(next.plan.manifest).toEqual(plan.manifest);
+    expect(next.plan.sources).toEqual(plan.sources); expect(next.plan.materialLabels).toEqual(plan.materialLabels);
+    expect(next.submission).toMatchObject({ repeatedFromSubmissionId: first.id, planRevision: next.plan.revision });
+    expect(next.submission.requestId).not.toBe(first.requestId); expect(confirmation).toHaveBeenCalledOnce();
+    expect(confirmation).toHaveBeenCalledWith(next.plan, expect.any(AbortSignal), true);
+    expect(runs.latest(conversationId)?.status).toBe("submitted");
+    expect(core.listJobsByKind("generation")).toHaveLength(4);
+    for (const original of oldJobs) expect(core.getJob(original.id)).toEqual(original);
+    const repeated = core.listJobsByKind("generation").filter(job => job.parameters.directorRunKey === next.submission.requestId);
+    expect(repeated).toHaveLength(2);
+    for (const job of repeated) {
+      expect(job.promptSnapshot).toBe(plan.manifest.prompt);
+      expect(job.references.map(asset => asset.name)).toEqual(["second.png", "first.png"]);
+      expect(job.parameters.modelName).toBe(plan.manifest.settings?.modelName);
+    }
+    expect((await runs.request(conversationId, next.plan.revision)).id).toBe(next.submission.id);
+    // Simulate restart plus a lost IPC reply: the old intent still returns the exact batch.
+    await runs.shutdown(); executor({ sleep }); runs.setConfirmation(confirmation);
+    const replay = await runs.repeat(conversationId, plan.revision, first.id);
+    expect(replay.submission.id).toBe(next.submission.id); expect(replay.plan).toEqual(next.plan);
+    expect(confirmation).toHaveBeenCalledOnce(); expect(core.listJobsByKind("generation")).toHaveLength(4);
+    const third = await runs.repeat(conversationId, next.plan.revision, next.submission.id); await runs.drain();
+    expect(third.submission.id).not.toBe(next.submission.id); expect(confirmation).toHaveBeenCalledTimes(2);
+    expect(core.listJobsByKind("generation")).toHaveLength(6); expect(fetch).not.toHaveBeenCalled();
+  });
+  it("cancelling a repeat neither advances the plan nor reserves an intent, and can be confirmed later", async () => {
+    const plan = proposal(); const first = runs.start(conversationId, plan.revision, true); await runs.drain();
+    runs.setConfirmation(async () => false);
+    await expect(runs.repeat(conversationId, plan.revision, first.id)).rejects.toThrow("已取消生成");
+    expect(store.generationPlan(conversationId)).toEqual(plan); expect(store.repeatedSubmission(first.id)).toBeNull();
+    expect(core.listJobs()).toHaveLength(2);
+    runs.setConfirmation(async () => true); await runs.repeat(conversationId, plan.revision, first.id); await runs.drain();
+    expect(core.listJobs()).toHaveLength(4);
+  });
+  it("blocks concurrent repeat dialogs and accepts a new batch while the previous outputs are still rendering", async () => {
+    const plan = proposal(); const first = runs.start(conversationId, plan.revision, true); await runs.drain();
+    let approve!: (value: boolean) => void;
+    const confirmation = vi.fn(() => new Promise<boolean>(resolve => { approve = resolve; })); runs.setConfirmation(confirmation);
+    const requested = runs.repeat(conversationId, plan.revision, first.id);
+    await vi.waitFor(() => expect(confirmation).toHaveBeenCalledOnce());
+    await expect(runs.repeat(conversationId, plan.revision, first.id)).rejects.toThrow("正在等待原生生成确认");
+    expect(core.listJobsByKind("generation").every(job => job.status === "running")).toBe(true);
+    approve(true); await requested; await runs.drain();
+    expect(core.listJobs()).toHaveLength(4); expect(confirmation).toHaveBeenCalledOnce();
+  });
+  it.each(["plan", "model", "target", "file", "workbench", "permission", "owner"] as const)("rejects %s changes during repeat consent without advancing the plan or creating a batch", async change => {
+    const plan = proposal(); const first = runs.start(conversationId, plan.revision, true); await runs.drain();
+    let owner = true;
+    runs.setConfirmation(async () => {
+      if (change === "plan") plans.save(conversationId, { prompt: "更新的人工方案", count: 1, materials: [], settings: { mode: "text-to-video" } }, plan.revision);
+      if (change === "model") store.ensureGenerationModels(conversationId);
+      if (change === "target") store.update(conversationId, { targetRevision: 99 });
+      if (change === "file") fs.appendFileSync(plan.sources[0].path, "changed");
+      if (change === "workbench") core.updateProject(projectId, { prompt: "原生确认期间外部编辑" });
+      if (change === "permission") workspace.grant(conversationId, { ...store.getConversation(conversationId).workspace!, platformUpload: false });
+      if (change === "owner") owner = false;
+      return true;
+    });
+    await expect(runs.repeat(conversationId, plan.revision, first.id, () => { if (!owner) throw Error("owner closed"); })).rejects.toThrow();
+    expect(store.generationPlan(conversationId)?.revision).toBe(change === "plan" ? 2 : 1);
+    expect(store.repeatedSubmission(first.id)).toBeNull(); expect(core.listJobs()).toHaveLength(2);
+  });
+  it("rolls back both revision and repeat intent when durable batch creation fails", async () => {
+    const plan = proposal(); const first = runs.start(conversationId, plan.revision, true); await runs.drain();
+    runs.setConfirmation(async () => true);
+    const failure = vi.spyOn(store, "createSubmission").mockImplementation(() => { throw Error("synthetic storage failure"); });
+    await expect(runs.repeat(conversationId, plan.revision, first.id)).rejects.toThrow("synthetic storage failure");
+    expect(store.generationPlan(conversationId)).toEqual(plan); expect(store.repeatedSubmission(first.id)).toBeNull();
+    expect(core.listJobs()).toHaveLength(2); failure.mockRestore();
+    await runs.repeat(conversationId, plan.revision, first.id); await runs.drain(); expect(core.listJobs()).toHaveLength(4);
+  });
+  it.each(["incomplete", "wrong-target"])("permits a human-approved new batch after %s receipts without claiming or changing the old task", async failure => {
+    const plan = proposal(); const first = runs.start(conversationId, plan.revision, true); await runs.drain();
+    const confirmation = vi.fn(async () => true); runs.setConfirmation(confirmation);
+    const other = store.create(projectId).conversation.id;
+    await expect(runs.repeat(other, plan.revision, first.id)).rejects.toThrow("不属于");
+    const job = core.listJobsByKind("generation")[0];
+    core.updateJob(job.id, failure === "incomplete" ? { status: "needs-human", platformTaskId: `official-pending:${job.id}` }
+      : { status: "running", platformTaskId: "chat:other-project:other-session:1" });
+    const frozen = core.getJob(job.id);
+    executor({ sleep: async () => core.listJobsByKind("generation").filter(value => value.status === "queued")
+      .forEach(value => core.updateJob(value.id, { status: "running", platformTaskId: `official:new-${value.id}` })) });
+    runs.setConfirmation(confirmation);
+    const next = await runs.repeat(conversationId, plan.revision, first.id); await runs.drain();
+    expect(next.submission.requestId).not.toBe(first.requestId); expect(next.plan.manifest).toEqual(plan.manifest);
+    expect(confirmation).toHaveBeenCalledOnce(); expect(core.listJobs()).toHaveLength(4); expect(core.getJob(job.id)).toEqual(frozen);
+    expect(runs.refresh(first.id).jobs.find(value => value.id === job.id)?.receiptConfirmed).not.toBe(true);
+  });
   it("projects actual upload/audit steps from the shared executor without changing the approved plan or making another call", async () => {
     const steps = ["心影参考素材 1/2：正在上传/解析", "素材已确认，正在填写提示词并校验实际素材编号", "正在等待官网自动图片审核和正式任务回执"];
     executor({ sleep: async () => {
@@ -177,14 +344,118 @@ describe("AI approved plan → shared director executor (fixtures only, zero net
     const plan = proposal({ prompt: "固定镜头海浪", materials: [], settings: { mode: "text-to-video" } }); workspace.revoke(conversationId);
     runs.start(conversationId, plan.revision, true); await runs.drain(); expect(runs.latest(conversationId)?.status).toBe("submitted");
   });
-  it("coalesces double clicks before preparation and blocks another conversation's unresolved batch", async () => {
+  it("coalesces double clicks and blocks only live shared-workbench submission, not stale old tasks", async () => {
     let release!: () => void; executor({ ensureAppReady: () => new Promise<void>(resolve => { release = resolve; }) });
     const plan = proposal(); const first = runs.start(conversationId, plan.revision, true);
     expect(runs.start(conversationId, plan.revision, true).id).toBe(first.id);
     const other = store.create(projectId).conversation.id;
     plans.save(other, { prompt: "another", count: 1, materials: [], settings: { mode: "text-to-video" } }, 0);
-    expect(() => runs.start(other, 1, true)).toThrow("待确认的生成提交");
+    expect(() => runs.start(other, 1, true)).toThrow("正在提交上一批");
     await Promise.resolve(); release(); await runs.drain(); expect(core.listJobsByKind("generation")).toHaveLength(2);
+  });
+  const terminalRejectedBatch = async () => {
+    executor();
+    const plan = proposal({ prompt: "旧的独立请求", count: 1, materials: [], settings: { mode: "text-to-video" } });
+    const submission = runs.start(conversationId, plan.revision, true); await runs.drain();
+    store.saveSubmission({ ...store.submission(submission.id).submission, status: "attention", successBoundary: null });
+    const job = core.listJobsByKind("generation")[0];
+    core.recordJobExecutionState(job.id, { executionEngine: "official-mcp", officialAttempt: { state: "sending", receiptRejected: true,
+      returnedIdEvidence: { taskId: 2286845 }, returnedIds: { taskId: 2286845 }, body: { aspect: "21:9" } },
+      officialReceiptInspection: { taskId: 2286845, status: "SUCCESS", checkedAt: new Date().toISOString(), receiptStillRejected: true,
+        mismatches: [{ field: "aspect", label: "画面比例", expected: "21:9", returned: "3136x1344" }], optionMismatch: false, materialMismatch: false } },
+    { status: "needs-human", platformTaskId: `official-pending:${job.id}`, errorCode: "OFFICIAL_SUBMISSION_UNKNOWN", errorMessage: "旧回执尚未通过" });
+    runs.refresh(submission.id);
+    executor({ sleep: async () => { for (const value of core.listJobsByKind("generation").filter(value => value.status === "queued")) core.updateJob(value.id, { status: "running", platformTaskId: `official:fixture-${value.id}` }); } });
+    return { plan, submission, job: core.getJob(job.id) };
+  };
+  it("allows an independently native-approved new batch without a special old-task acknowledgement", async () => {
+    const old = await terminalRejectedBatch();
+    const plan = plans.save(conversationId, { prompt: "新的独立请求", count: 1, materials: [], settings: { mode: "text-to-video" } }, old.plan.revision);
+    const confirm = vi.fn(async () => true); runs.setConfirmation(confirm);
+    const next = await runs.request(conversationId, plan.revision); await runs.drain();
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(plan, expect.any(AbortSignal));
+    expect(next.id).not.toBe(old.submission.id); expect(next.requestId).not.toBe(old.submission.requestId);
+    expect(next.priorSubmissionConsent).toBeUndefined();
+    expect(runs.latest(conversationId)?.status).toBe("submitted");
+    expect(core.getJob(old.job.id)).toEqual(old.job); expect(store.submission(old.submission.id).plan).toEqual(old.plan);
+    expect(runs.refresh(old.submission.id)).toMatchObject({ status: "attention", successBoundary: null });
+    expect((await runs.request(conversationId, plan.revision)).id).toBe(next.id); expect(confirm).toHaveBeenCalledOnce();
+    expect(core.listJobsByKind("generation")).toHaveLength(2); expect(fetch).not.toHaveBeenCalled();
+  });
+  it("cancelling standard generation confirmation keeps the new plan and old evidence without a new job", async () => {
+    const old = await terminalRejectedBatch();
+    const plan = plans.save(conversationId, { prompt: "新请求", count: 1, materials: [] }, old.plan.revision);
+    runs.setConfirmation(async () => false);
+    await expect(runs.request(conversationId, plan.revision)).rejects.toThrow("已取消生成");
+    expect(store.generationPlan(conversationId)).toEqual(plan); expect(core.getJob(old.job.id)).toEqual(old.job);
+    expect(core.listJobsByKind("generation")).toHaveLength(1);
+  });
+  it.each(["missing-inspection", "not-terminal", "wrong-id", "not-rejected", "bad-time"] as const)(
+    "does not let %s old receipt evidence block a separately approved new batch", async change => {
+      const old = await terminalRejectedBatch(), p = structuredClone(old.job.parameters);
+      if (change === "missing-inspection") delete p.officialReceiptInspection;
+      if (change === "not-terminal") p.officialReceiptInspection.status = "PROCESSING";
+      if (change === "wrong-id") p.officialReceiptInspection.taskId = 999;
+      if (change === "not-rejected") p.officialAttempt.receiptRejected = false;
+      if (change === "bad-time") p.officialReceiptInspection.checkedAt = "not-a-date";
+      core.recordJobExecutionState(old.job.id, { officialAttempt: p.officialAttempt, officialReceiptInspection: p.officialReceiptInspection ?? null });
+      const frozen = core.getJob(old.job.id);
+      const plan = plans.save(conversationId, { prompt: "明确新增的独立生成", count: 1, materials: [] }, old.plan.revision);
+      const confirm = vi.fn(async () => true); runs.setConfirmation(confirm);
+      const next = await runs.request(conversationId, plan.revision); await runs.drain();
+      expect(next.requestId).not.toBe(old.submission.requestId); expect(confirm).toHaveBeenCalledOnce();
+      expect(core.listJobsByKind("generation")).toHaveLength(2); expect(core.getJob(old.job.id)).toEqual(frozen);
+    });
+  it("does not invalidate an independently approved new batch when an old task status changes during the dialog", async () => {
+    const old = await terminalRejectedBatch();
+    const plan = plans.save(conversationId, { prompt: "新请求", count: 1, materials: [] }, old.plan.revision);
+    runs.setConfirmation(async () => {
+      core.recordJobExecutionState(old.job.id, { officialReceiptInspection: { ...old.job.parameters.officialReceiptInspection, status: "FAILED" } });
+      return true;
+    });
+    const next = await runs.request(conversationId, plan.revision); await runs.drain();
+    expect(next.requestId).not.toBe(old.submission.requestId); expect(core.listJobsByKind("generation")).toHaveLength(2);
+    expect(core.getJob(old.job.id).parameters.officialReceiptInspection.status).toBe("FAILED");
+  });
+  it("never turns a request for the same original revision into a new batch or another approval", async () => {
+    const old = await terminalRejectedBatch(), confirm = vi.fn(async () => true); runs.setConfirmation(confirm);
+    expect((await runs.request(conversationId, old.plan.revision)).id).toBe(old.submission.id);
+    expect(confirm).not.toHaveBeenCalled(); expect(core.getJob(old.job.id)).toEqual(old.job);
+  });
+  it("permits a new batch in another creative conversation despite a stale pending task in the same project", async () => {
+    const old = await terminalRejectedBatch(), other = store.create(projectId).conversation.id;
+    const plan = plans.save(other, { prompt: "另一创作对话的新请求", count: 1, materials: [], settings: { mode: "text-to-video" } }, 0);
+    expect(store.pendingSubmissions(projectId).map(value => value.id)).toContain(old.submission.id);
+    const confirm = vi.fn(async () => true); runs.setConfirmation(confirm);
+    const next = await runs.request(other, plan.revision); await runs.drain();
+    expect(next.conversationId).toBe(other); expect(next.requestId).not.toBe(old.submission.requestId);
+    expect(runs.latest(other)?.status).toBe("submitted"); expect(confirm).toHaveBeenCalledOnce();
+    expect(core.getJob(old.job.id)).toEqual(old.job); expect(core.listJobsByKind("generation")).toHaveLength(2);
+  });
+  it.each(["prequeue-failure", "unknown-receipt"])("allows human regeneration of %s after reopening SQLite while replaying a lost new-batch reply idempotently", async failure => {
+    const sleep = async () => { for (const job of core.listJobsByKind("generation").filter(item => item.status === "queued")) core.updateJob(job.id, { status: "running", platformTaskId: `official:new-${job.id}` }); };
+    executor(failure === "prequeue-failure" ? { ensureAppReady: async () => { throw Error("fixture readiness failed"); } }
+      : { sleep: async () => {
+        for (const job of core.listJobsByKind("generation")) core.updateJob(job.id, { status: "running", platformTaskId: `official-pending:${job.id}` });
+        // Deterministic lost-receipt boundary, not a 5ms scheduling race that
+        // could expire before the synthetic worker ever sees the queued job.
+        throw Error("fixture receipt wait interrupted");
+      } });
+    const plan = proposal({ prompt: "固定机位拍摄海浪", count: 1, materials: [], settings: { mode: "text-to-video" } });
+    const first = runs.start(conversationId, plan.revision, true); await runs.drain();
+    const previous = runs.latest(conversationId)!;
+    expect(previous.status, previous.error ?? "").toBe(failure === "prequeue-failure" ? "failed" : "attention");
+    const frozen = core.listJobsByKind("generation"), paths = core.paths;
+    await runs.shutdown(); db.close(); db = new XinyingDatabase(paths.databasePath); core = new XinyingService(db, paths);
+    store = new AiStore(db, codec); workspace = new AiWorkspaceService(store, db); plans = new AiGenerationPlanService(store, workspace, core);
+    executor({ sleep }); const confirm = vi.fn(async () => true); runs.setConfirmation(confirm);
+    const next = await runs.repeat(conversationId, plan.revision, first.id); await runs.drain();
+    expect(next.submission.requestId).not.toBe(first.requestId); const completed = runs.latest(conversationId)!;
+    expect(completed.status, completed.error ?? "").toBe("submitted");
+    for (const job of frozen) expect(core.getJob(job.id)).toEqual(job);
+    const replay = await runs.repeat(conversationId, plan.revision, first.id);
+    expect(replay.submission.id).toBe(next.submission.id); expect(confirm).toHaveBeenCalledOnce();
+    expect(core.listJobsByKind("generation")).toHaveLength(frozen.length + 1); expect(fetch).not.toHaveBeenCalled();
   });
   it.each(["session", "draft", "source", "revision", "permission"] as const)("revalidates %s after asynchronous readiness, without overwriting or submitting stale content", async change => {
     let release!: () => void; executor({ ensureAppReady: () => new Promise<void>(resolve => { release = resolve; }) });
@@ -399,10 +670,10 @@ describe("AI approved plan → shared director executor (fixtures only, zero net
   it("worker rechecks upload permission and never auto-recovers a revoked grant", async () => {
     let release!: () => void; executor({ sleep: () => new Promise<void>(resolve => { release = resolve; }) });
     const plan = proposal(); runs.start(conversationId, plan.revision, true);
-    for (let i = 0; i < 20 && !release; i++) await Promise.resolve();
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
     grant(false);
     const official = { submitIfSupported: vi.fn(), inspect: vi.fn() }; const advisor = { advise: vi.fn() };
-    const worker = new JobWorker(core, {} as PlaywrightXinyingAdapter, async action => action(), async action => action(), advisor, official, job => runs.assertJobAllowed(job));
+    const worker = new JobWorker(core, official, job => runs.assertJobAllowed(job));
     await (worker as any).processQueue();
     expect(official.submitIfSupported).not.toHaveBeenCalled(); expect(advisor.advise).not.toHaveBeenCalled();
     expect(core.listJobsByKind("generation").some(job => job.status === "needs-human" && job.lastRecoveryCode === "AI_SUBMISSION_PERMISSION_CHANGED")).toBe(true);
@@ -412,42 +683,74 @@ describe("AI approved plan → shared director executor (fixtures only, zero net
     let sleeping = false;
     executor({ sleep: async () => { sleeping = true; await new Promise(resolve => setTimeout(resolve, 2)); } });
     const plan = proposal(); runs.start(conversationId, plan.revision, true);
-    for (let i = 0; i < 20 && !sleeping; i++) await Promise.resolve();
+    await vi.waitFor(() => expect(sleeping).toBe(true));
     await runs.shutdown(); const jobs = core.listJobsByKind("generation"); expect(jobs).toHaveLength(2);
     expect(runs.latest(conversationId)?.status).toBe("attention");
     executor(); expect(() => runs.assertJobAllowed(jobs[0])).toThrow("APP 已重启");
     expect(runs.start(conversationId, plan.revision, true).generationJobIds).toHaveLength(2); expect(core.listJobsByKind("generation")).toHaveLength(2);
   });
-  it.each(["official", "web-audit-fallback"] as const)("runs the real shared worker and official preflight: %s, without model calls or result polling", async route => {
+  it.each(["text", "auto-portrait-audit", "portrait-replacement", "native-upload-consent"] as const)("runs the real shared worker purely through official preflight: %s, without model calls or result polling", async route => {
     let creates = 0;
     const transport = { reset: vi.fn(), callTool: vi.fn(async (name: string, args: Record<string, any> = {}) => {
       if (name === "get_current_context") return { active_context: { ...context, avp_session_id: "official-session" } };
+      if (name === "blue_query_api_docs" && args.api_code === "material_detail") return { data: materialDetailDoc() };
+      if (name === "blue_exec_api" && args.api_code === "material_detail") return materialDetailResult(args.body.material_id, "image");
+      if (name === "create_runtime_lease") return { runtime_endpoint: "https://www.blueaivideo.com/runtime", runtime_lease: "synthetic-lease" };
       if (name === "blue_query_api_docs") return { data: { api_code: args.api_code, operation: args.api_code === "t2v_session_task_create" ? "create" : "query", request_schema: { properties: args.api_code === "model_list" ? { select_tag_list: {} } : args.api_code === "t2v_session_task_create" ? properties : {} } } };
       if (name === "blue_exec_api" && args.api_code === "model_list") return { data: { models: [model] } };
-      if (name === "blue_exec_api" && args.api_code === "t2v_session_task_create") { creates++; return { data: { id: 100 + creates, data: { base_task_id: 200 + creates, project_id: context.project_id, avp_session_id: "official-session" } } }; }
+      if (name === "blue_exec_api" && args.api_code === "t2v_session_task_create") { creates++; return { data: { id: null, data: {
+        base_task_id: 200 + creates, project_id: context.project_id, avp_session_id: "official-session",
+        task_data: { input_params: normalizedOfficialGenerationInput(args.body) },
+        ...(route !== "text" ? { auto_portrait_audit: { enabled: args.body.auto_portrait_audit } } : {}) } } }; }
       throw new Error(`Unexpected fixture call: ${name} ${args.api_code}`);
     }) };
     const oauth = { store: { available: () => true, read: () => ({ clientId: "fixture-client" }) }, connecting: false, accessToken: vi.fn() };
-    const runtime = { available: vi.fn(async () => true), upload: vi.fn(), install: vi.fn() };
+    let uploaded = 41;
+    const runtime = { available: vi.fn(async () => true), upload: vi.fn(async () => ++uploaded), install: vi.fn() };
     const official = new OfficialMcpService(core, oauth as any, runtime, transport, job => runs.assertJobAllowed(job));
     const createWebSession = vi.fn(async () => "https://blueaivideo.com/agentlab?tab=generation&projectId=remote-project&sessionId=owned-web-session");
-    const web = { submitGeneration: vi.fn(async (job: any) => {
-      await prepareWebCompatibilitySession(job, core, createWebSession);
-      return { status: "running", platformTaskId: `chat:remote-project:owned-web-session:${Number(job.parameters.takeNumber) - 1}`, platformExecutionId: String(900 + Number(job.parameters.takeNumber)), message: "fixture accepted" };
-    }) };
-    const worker = new JobWorker(core, web as unknown as PlaywrightXinyingAdapter, async action => action(), undefined, null, official, job => runs.assertJobAllowed(job));
+    const web = { submitGeneration: vi.fn() };
+    const worker = new JobWorker(core, official, job => runs.assertJobAllowed(job));
     executor({ sleep: async () => { await (worker as any).processQueue(); } });
-    const plan = proposal({ prompt: route === "official" ? "固定镜头海浪" : "@图1 人物挥手", materials: route === "official" ? [] : [{ kind: "file", path: file("person-image.png"), containsPerson: true }],
-      settings: { mode: route === "official" ? "text-to-video" : "reference-to-video", smartBalance: true, networkEnabled: false, duration: 5, resolution: "720p", videoFormat: "mp4" } });
-    runs.start(conversationId, plan.revision, true); await runs.drain(); const result = runs.latest(conversationId)!;
+    let plan = proposal({ prompt: route === "text" ? "固定镜头海浪" : "@图1 人物挥手", materials: route === "text" ? [] : [{ kind: "file", path: file("person-image.png"), containsPerson: true }],
+      settings: { mode: route === "text" ? "text-to-video" : "reference-to-video", smartBalance: true, networkEnabled: false, duration: 5, resolution: "720p", videoFormat: "mp4" } });
+    let originalPortrait: unknown;
+    if (route === "portrait-replacement") {
+      const [portrait] = core.syncPlatformPortraits([{ id: "replaced-portrait", officialPortraitId: "portrait-old", displayName: "旧授权人物", workspaceId: "team", mediaKind: "image",
+        previewUrl: "https://media.bluemediacdn.com/old.png", platformAssetId: "old-asset", available: true, lastSeenAt: new Date().toISOString() }]);
+      const scene = file("scene.png"), prop = file("prop.png"), replacement = file("replacement-person.png");
+      plan = proposal({ prompt: "@图1 人物，@图2 场景，@图3 道具", materials: [{ kind: "platform-portrait", portraitId: portrait.id }, { kind: "file", path: scene }, { kind: "file", path: prop }], settings: plan.manifest.settings });
+      originalPortrait = structuredClone(core.listPlatformPortraits("team"));
+      // Matches the human editor's explicit local replacement + reorder. The
+      // previous cloud portrait must never survive in the queued snapshot.
+      plan = proposal({ prompt: "@图1 道具，@图2 新人物，@图3 场景", materials: [{ kind: "file", path: prop }, { kind: "file", path: replacement }, { kind: "file", path: scene }], settings: plan.manifest.settings });
+      plan = plans.confirmReferences(conversationId, plan.revision);
+    }
+    if (route === "native-upload-consent") { grant(false); runs.setConfirmation(async () => true); await runs.request(conversationId, plan.revision); }
+    else runs.start(conversationId, plan.revision, true);
+    await runs.drain(); const result = runs.latest(conversationId)!;
     expect(result.status, JSON.stringify(result)).toBe("submitted"); expect(result.jobs).toHaveLength(2);
-    expect(creates).toBe(route === "official" ? 2 : 0); expect(web.submitGeneration).toHaveBeenCalledTimes(route === "official" ? 0 : 2);
-    expect(createWebSession).toHaveBeenCalledTimes(route === "official" ? 0 : 1);
+    expect(creates).toBe(2); expect(web.submitGeneration).not.toHaveBeenCalled();
+    expect(createWebSession).not.toHaveBeenCalled();
     expect(core.getProject(projectId).platformUrl).toBe(plan.target.platformUrl);
-    if (route === "web-audit-fallback") expect(result.jobs.every(job => job.receiptTarget?.association === "pro-local" && job.receiptTarget.status === "matched")).toBe(true);
-    expect(result.jobs.every(job => job.engine === (route === "official" ? "official-mcp" : "web"))).toBe(true);
-    if (route !== "official") expect(result.jobs.every(job => Boolean(job.routeReason))).toBe(true);
+    expect(result.jobs.every(job => job.receiptTarget?.association === "pro-local" && job.receiptTarget.status === "matched")).toBe(true);
+    expect(result.jobs.every(job => job.engine === "official-mcp")).toBe(true);
+    expect(result.authorizationJobIds).toEqual([]);
+    if (route !== "text") {
+      const calls = transport.callTool.mock.calls.filter(([, args]) => args?.api_code === "t2v_session_task_create" && args.body);
+      expect(calls).toHaveLength(2);
+      const expectedIds = route === "portrait-replacement" ? [42, 43, 44] : [42];
+      for (const [, args] of calls) expect(args.body).toMatchObject({ prompt: plan.manifest.prompt, auto_portrait_audit: true, image: expectedIds.map(material_id => ({ material_id })) });
+      if (route === "portrait-replacement") {
+        expect(core.listPlatformPortraits("team")).toEqual(originalPortrait);
+        for (const job of core.listJobsByKind("generation")) {
+          expect(job.parameters.platformPortraits).toEqual([]);
+          expect((job.parameters.materialOrder as string[]).map(key => job.references.find(reference => key === `reference:${reference.id}`)?.name))
+            .toEqual(["prop.png", "replacement-person.png", "scene.png"]);
+        }
+      }
+    }
     expect(transport.callTool.mock.calls.some(([, args]) => args?.api_code === "task_status")).toBe(false);
-    expect(runtime.upload).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
+    expect(runtime.upload).toHaveBeenCalledTimes(route === "text" ? 0 : route === "portrait-replacement" ? 3 : 1); expect(fetch).not.toHaveBeenCalled();
   });
 });

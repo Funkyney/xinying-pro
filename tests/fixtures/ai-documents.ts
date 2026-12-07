@@ -1,10 +1,10 @@
 import { crc32 } from "node:zlib";
 
 /** Small genuine OOXML/PDF fixtures, not file extensions wrapped around text. */
-export function documentZip(entries: Record<string, string>): Buffer {
+export function documentZip(entries: Record<string, string | Uint8Array>): Buffer {
   const records: Buffer[] = []; const central: Buffer[] = []; let offset = 0;
   for (const [file, text] of Object.entries(entries)) {
-    const name = Buffer.from(file); const bytes = Buffer.from(text); const checksum = crc32(bytes);
+    const name = Buffer.from(file); const bytes = typeof text === "string" ? Buffer.from(text) : Buffer.from(text); const checksum = crc32(bytes);
     const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50); local.writeUInt16LE(20, 4);
     local.writeUInt32LE(checksum, 14); local.writeUInt32LE(bytes.length, 18); local.writeUInt32LE(bytes.length, 22); local.writeUInt16LE(name.length, 26);
     const header = Buffer.alloc(46); header.writeUInt32LE(0x02014b50); header.writeUInt16LE(20, 6);

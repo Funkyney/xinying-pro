@@ -58,8 +58,7 @@ app.whenReady().then(async () => {
   dialog.showMessageBox = dialog.showOpenDialog = async () => { mutations++; throw Error("No dialogs/mutations allowed"); };
   const window = new BrowserWindow({ width: 1440, height: 1000, show: false, webPreferences: { preload: path.join(repo, "dist-electron/main/preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   const stamp = new Date().toISOString(), idle = { phase: "idle", label: "", detail: "", pendingCount: 0, current: null, total: null, startedAt: null };
-  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() },
-    { sessionState: async () => ({ status: "logged-in", accountLabel: "synthetic", checkedAt: stamp }) }, {},
+  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, {},
     { kick() { mutations++; throw Error("No generation worker"); } }, {});
   const disposeAi = registerAiIpc(window, ai);
   ipcMain.handle(IPC.updateState, () => ({ status: "unsupported", currentVersion: "fixture", message: "isolated" }));

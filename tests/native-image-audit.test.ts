@@ -10,8 +10,8 @@ import { runDirectorManifest } from "../src/cli/director-run";
 import { parseDirectorManifest } from "../src/core/director-manifest";
 import { parseGenerationCapabilities } from "../src/shared/generation-capabilities";
 import type { DirectorManifest } from "../src/shared/contracts";
-import { generationOptions, nativeImageAuditEnabled } from "../src/shared/generation-options";
-import { modelProfile } from "../src/shared/model-profiles";
+import { generationOptions, nativeImageAuditEnabled, usesDirectImageReferences } from "../src/shared/generation-options";
+import { modelProfile, XINYING_IMAGE_PROFILES } from "../src/shared/model-profiles";
 
 describe("official automatic image portrait review", () => {
   let dir: string;
@@ -78,6 +78,33 @@ describe("official automatic image portrait review", () => {
     const prepared = service.prepareDirectorRun(input);
     expect(prepared.authorizationCount).toBe(1);
     expect(prepared.preview.ready).toBe(false);
+  });
+
+  it.each(XINYING_IMAGE_PROFILES)("routes native image references without video portrait-library jobs: $name", async profile => {
+    for (const autoPortraitAudit of [true, false]) {
+      const image = file(`person-${autoPortraitAudit}.png`);
+      service.updateProject(projectId, { modelName: profile.name, mode: "image-generation", aspectRatio: profile.aspectRatios[0], resolution: profile.resolutions[0], autoPortraitAudit, prompt: "@图1 衣服改为黑色" });
+      const beforeCache = service.mediaAnalysisCache([image]);
+      const input = { ...manifest([{ kind: "file" as const, path: image, role: "character" as const, containsPerson: true, authorizeAsPortrait: true }]), prompt: "@图1 衣服改为黑色" };
+      const advisor = { assess: vi.fn(async () => []) }, routed = await resolveDirectorMaterialRouting(service, input, advisor);
+      const prepared = service.prepareDirectorRun(routed.manifest);
+      expect(prepared.authorizationCount).toBe(0); expect(prepared.authorizationReferenceIds).toEqual([]); expect(prepared.preview.ready).toBe(true);
+      expect(service.listPortraits()).toEqual([]); expect(advisor.assess).not.toHaveBeenCalled();
+      expect(service.mediaAnalysisCache([image])).toEqual(beforeCache); expect(service.getProject(projectId).autoPortraitAudit).toBe(autoPortraitAudit);
+      expect(service.submitGeneration(projectId).parameters).toMatchObject({ mode: "image-generation", modelName: profile.name, autoPortraitAudit });
+    }
+  });
+
+  it("never turns a previous positive person finding into a person-free authorization", () => {
+    const image = file("known-person.png"), known = service.mediaAnalysisCache([image])[0];
+    db.db.prepare("INSERT INTO media_analysis_cache (sha256,mime_type,contains_person,checked_at) VALUES (?,?,1,?)").run(known.sha256, known.mimeType, "fixture");
+    service.updateProject(projectId, { modelName: "Seedream 5.5", mode: "image-generation", aspectRatio: "1:1", resolution: "2K", autoPortraitAudit: false, prompt: "@图1 换装" });
+    const input = { ...manifest([{ kind: "file" as const, path: image }]), prompt: "@图1 换装" };
+    expect(service.prepareDirectorRun(input).authorizationCount).toBe(0);
+    expect(service.mediaAnalysisCache([image])[0].containsPerson).toBe(true);
+    service.updateProject(projectId, { modelName: "Seedance 2.5 全能参考", mode: "reference-to-video", aspectRatio: "16:9", resolution: "720p", autoPortraitAudit: false });
+    expect(() => service.validateDirectorRun(input)).toThrow("containsPerson");
+    expect(usesDirectImageReferences(service.getProject(projectId))).toBe(false);
   });
 
   it("routes Seedance 2.0 images through official review and preserves an explicit opt-out", () => {

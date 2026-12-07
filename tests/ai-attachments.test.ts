@@ -114,6 +114,37 @@ describe("durable AI attachments and guarded model preparation", () => {
     vi.spyOn(workspace, "inspectMedia").mockImplementation(async (_id, file) => ({ path: file, kind: file.endsWith("wav") ? "audio" : "video", size: 7, format: "fixture", warnings: [] }));
     const result = await prepare(); expect(result.context).toContain("未分析全片或转写声音"); expect(result.images).toEqual([]);
   });
+  it("aligns actual automatic video samples with image inputs and limits automatic sampling to two videos", async () => {
+    grant(); for (const name of ["first.png", "a.mp4", "b.mp4", "c.mp4"]) fs.writeFileSync(path.join(content, name), "fixture");
+    attachments.add(id, ["first.png", "a.mp4", "b.mp4", "c.mp4"]);
+    vi.spyOn(workspace, "viewImage").mockResolvedValue({ path: "first.png", mimeType: "image/jpeg", data: "first", width: 2, height: 2, originalWidth: 2, originalHeight: 2, warnings: [] });
+    vi.spyOn(workspace, "inspectMedia").mockImplementation(async (_id, file) => ({ path: file, kind: "video", size: 7, format: "fixture", warnings: [] }));
+    const frames = vi.spyOn(workspace, "videoStoryboard").mockImplementation(async (_id, file) => ({ path: file, size: 7, durationSeconds: 6, startSeconds: 0, endSeconds: 6, sampling: "uniform-midpoints", warnings: [], frames: [1, 3, 5].map(seconds => ({ seconds, mimeType: "image/jpeg", data: `${path.basename(file)}-${seconds}`, width: 2, height: 2 })) }));
+    const result = await prepare(); expect(frames).toHaveBeenCalledTimes(2); expect(result.images).toHaveLength(7);
+    expect(result.images[1].url).toContain("a.mp4-1"); expect(result.images[6].url).toContain("b.mp4-5");
+    expect(result.context).toContain('"imageInput":7'); expect(result.context).toContain("此视频尚未查看画面");
+    expect(store.getConversation(id).workspace!.platformUpload).toBe(false);
+  });
+  it("rejects access revocation during optional video sampling instead of treating it as a harmless sampling failure", async () => {
+    grant(); fs.writeFileSync(path.join(content, "a.mp4"), "fixture"); attachments.add(id, ["a.mp4"]);
+    vi.spyOn(workspace, "inspectMedia").mockResolvedValue({ path: "a.mp4", kind: "video", size: 7, format: "fixture", warnings: [] });
+    vi.spyOn(workspace, "videoStoryboard").mockImplementation(async () => { workspace.revoke(id); throw Error("stopped"); });
+    await expect(prepare()).rejects.toThrow();
+  });
+  it("numbers user image references independently of text, audio and video sampled image inputs", async () => {
+    grant(); for (const name of ["a.png", "clip.mp4", "b.png", "voice.wav"]) fs.writeFileSync(path.join(content, name), "fixture");
+    attachments.add(id, ["script.txt", "a.png", "clip.mp4", "b.png", "voice.wav"]);
+    vi.spyOn(workspace, "viewImage").mockImplementation(async (_id, file) => ({ path: file, mimeType: "image/jpeg", data: path.basename(file), width: 2, height: 2, originalWidth: 2, originalHeight: 2, warnings: [] }));
+    vi.spyOn(workspace, "inspectMedia").mockImplementation(async (_id, file) => ({ path: file, kind: file.endsWith("wav") ? "audio" : "video", size: 7, format: "fixture", warnings: [] }));
+    vi.spyOn(workspace, "videoStoryboard").mockResolvedValue({ path: "clip.mp4", size: 7, durationSeconds: 6, startSeconds: 0, endSeconds: 6, sampling: "uniform-midpoints", warnings: [], frames: [1, 3, 5].map(seconds => ({ seconds, mimeType: "image/jpeg", data: `frame-${seconds}`, width: 2, height: 2 })) });
+    const result = await prepare();
+    const records = JSON.parse(result.context.split("\n").find(line => line.startsWith("[{"))!);
+    expect(records.map((item: any) => [item.name, item.referenceLabel, item.imageInput])).toEqual([
+      ["script.txt", undefined, undefined], ["a.png", "@图1", 1], ["clip.mp4", "@视频1", undefined], ["b.png", "@图2", 5], ["voice.wav", "@音频1", undefined],
+    ]);
+    const ids = attachments.forSend(id).map(item => item.id); attachments.reorder(id, { expectedIds: ids, attachmentIds: [ids[3], ids[2], ids[1], ids[4], ids[0]] });
+    const reordered = await prepare(); expect(reordered.images[0].url).toContain("b.png"); expect(reordered.images[4].url).toContain("a.png");
+  });
   it("rejects source changes before preparation and after successful preparation", async () => {
     grant(); const item = attachments.add(id, ["script.txt"]).draftAttachments![0]; const result = await prepare(); fs.writeFileSync(item.path, "changed-content");
     expect(result.assertCurrent).toThrow("附件已变化"); await expect(prepare()).rejects.toThrow("附件已变化"); expect(() => attachments.add(id, [item.path])).toThrow("先移除");

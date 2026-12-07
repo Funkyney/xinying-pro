@@ -20,7 +20,7 @@ describe("batch result refresh trusted IPC boundary", () => {
     } };
     event = { sender: { id: 83 }, senderFrame: frame };
     worker = { refreshGenerationReceipts: vi.fn(async ids => ids) };
-    registerIpcHandlers(window, {} as any, {} as any, {} as any, {} as any, worker, {} as any);
+    registerIpcHandlers(window, {} as any, {} as any, {} as any, worker, {} as any);
   });
   const invoke = (value: any) => fixture.handlers.get(IPC.jobsRefreshReceipts)!(value, ["batch-job-1", "batch-job-2"]);
   it("forwards only explicit IDs to the read-only worker route", async () => {

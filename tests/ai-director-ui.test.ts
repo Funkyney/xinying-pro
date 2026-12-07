@@ -8,9 +8,11 @@ import { flushQuitDrafts } from "../src/renderer/quit-drafts";
 import { AI_MODEL, type AiApi, type AiContentSearchPage, type AiConversation, type AiConversationDetail, type AiConversationHistoryPage, type AiEvent, type AiExecutionRecord, type AiFileSearchPage, type AiGenerationTargetState, type AiSkill, type AiWorkspaceGrant } from "../src/shared/ai-contracts";
 import type { XinyingApi } from "../src/shared/contracts";
 import { planFixture } from "./ai-generation-plan-fixture";
+import { AI_CHAT_RESULT_MIME } from "../src/shared/ai-chat-references";
 
 let host: HTMLDivElement; let root: Root; let api: AiApi;
 let records: AiConversationDetail[]; let notify: (event: AiEvent) => void;
+let deletedIds: Set<string>;
 const workspace: AiWorkspaceGrant = { root: "C:\\fixture\\project", mode: "read-only", cloudAnalysis: false, platformUpload: false };
 const first: AiConversation = { id: "first", title: "宣传片构思", projectId: null, engineThreadId: null, workspace, skillName: "seedance-20", draft: "保存的草稿", createdAt: "", updatedAt: "" };
 const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === text)!;
@@ -29,24 +31,36 @@ const deferred = <T,>() => {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); localStorage.clear();
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function (this: HTMLDialogElement) { this.open = false; } });
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   records = [{ conversation: { ...first }, messages: [] }, { conversation: { ...first, id: "second", title: "另一段创作", draft: "第二段草稿", workspace: null, skillName: null }, messages: [] }];
+  deletedIds = new Set();
+  const listeners = new Set<(event: AiEvent) => void>(); notify = event => { for (const listener of listeners) listener(event); };
   api = {
     status: vi.fn().mockResolvedValue({ configured: true, supportedEfforts: [] }),
     conversations: vi.fn(async () => records.map(item => item.conversation)),
-    conversationHistory: vi.fn(async () => ({ items: records.map(({ conversation: { id, title, projectId, createdAt, updatedAt } }) => ({ id, title, projectId, createdAt, updatedAt })), nextCursor: null })),
-    conversation: vi.fn(async id => structuredClone(records.find(item => item.conversation.id === id)!)),
+    conversationHistory: vi.fn(async input => ({ items: records.filter(item => deletedIds.has(item.conversation.id) === Boolean(input?.deleted)).map(({ conversation: { id, title, projectId, createdAt, updatedAt } }) => ({ id, title, projectId, createdAt, updatedAt })), nextCursor: null })),
+    conversation: vi.fn(async id => { if (deletedIds.has(id)) throw Error("AI_CONVERSATION_REMOVED · AI 对话已删除"); return structuredClone(records.find(item => item.conversation.id === id)!); }),
+    createConversation: vi.fn(async projectId => { const next = { conversation: { ...first, id: "created", title: "新的导演对话", projectId: projectId ?? null, draft: "" }, messages: [] }; records.push(next); return next; }),
+    removeConversations: vi.fn(async input => { input.ids.forEach(id => deletedIds.add(id)); return input.ids; }),
+    restoreConversations: vi.fn(async input => { input.ids.forEach(id => deletedIds.delete(id)); return input.ids; }),
     generationTarget: vi.fn(async id => ({ conversation: structuredClone(records.find(item => item.conversation.id === id)!.conversation), target: null, workbenchTarget: null, matchesWorkbench: true, revision: 0, projects: [], pendingCreation: null })),
     generationConversations: vi.fn().mockResolvedValue([]), selectGenerationProject: vi.fn(), selectGenerationConversation: vi.fn(),
     updateConversation: vi.fn(async (id, update) => { const record = records.find(item => item.conversation.id === id)!; record.conversation = { ...record.conversation, ...update }; return structuredClone(record.conversation); }),
     skills: vi.fn().mockResolvedValue([{ name: "seedance-20", enabled: true, missingReferences: [], version: "6.6.0" } as unknown as AiSkill]),
     send: vi.fn().mockResolvedValue(undefined), retryReply: vi.fn().mockResolvedValue(undefined), compactContext: vi.fn().mockResolvedValue(undefined), interrupt: vi.fn().mockResolvedValue(undefined),
+    setFullAccess: vi.fn(async (id, enabled) => { const record = records.find(item => item.conversation.id === id)!; record.conversation.workspace = enabled ? { ...workspace, mode: "full-access", cloudAnalysis: true, automaticAnalysis: true } : null; return structuredClone(record.conversation.workspace); }),
     addAttachments: vi.fn(async (id, paths) => { const record = records.find(item => item.conversation.id === id)!; record.conversation.draftAttachments = paths.map((file, index) => ({ id: `attachment-${index}`, name: file.split("\\").at(-1)!, path: file, kind: "text", size: 20, sourceVersion: "a".repeat(64) })); return structuredClone(record.conversation); }),
     removeAttachment: vi.fn(async (id, attachmentId) => { const record = records.find(item => item.conversation.id === id)!; record.conversation.draftAttachments = record.conversation.draftAttachments?.filter(item => item.id !== attachmentId); return structuredClone(record.conversation); }),
     reorderAttachments: vi.fn(async (id, input) => { const record = records.find(item => item.conversation.id === id)!, items = record.conversation.draftAttachments!; if (JSON.stringify(input.expectedIds) !== JSON.stringify(items.map(item => item.id))) throw Error("附件草稿已变化，请重新查看后排序"); record.conversation.draftAttachments = input.attachmentIds.map(key => items.find(item => item.id === key)!); return structuredClone(record.conversation); }),
     pickAttachments: vi.fn().mockResolvedValue(null), droppedFilePath: vi.fn().mockReturnValue(`${workspace.root}\\script.txt`),
     previewAttachmentArchive: vi.fn().mockResolvedValue({ source: "archive", sha256: "a".repeat(64), createdAt: "", file: { path: `${workspace.root}\\script.txt`, text: "发送时保存的原件" } }),
     exportAttachmentArchive: vi.fn().mockResolvedValue(null),
+    openMediaPlayback: vi.fn().mockResolvedValue({ token: "12345678-1234-4234-8234-123456789abc", url: "xinying-media://ai-preview/12345678-1234-4234-8234-123456789abc", type: "video/mp4" }),
+    closeMediaPlayback: vi.fn().mockResolvedValue(undefined),
     listFiles: vi.fn().mockResolvedValue({ path: workspace.root, entries: [{ name: "script.txt", path: `${workspace.root}\\script.txt`, directory: false, size: 20 }], nextCursor: null }),
     readFile: vi.fn().mockResolvedValue({ path: `${workspace.root}\\script.txt`, text: "仅在本机查看的脚本" }),
     viewImage: vi.fn().mockResolvedValue({ path: `${workspace.root}\\reference.png`, mimeType: "image/jpeg", data: "/9j/2Q==", width: 240, height: 360, originalWidth: 240, originalHeight: 360, warnings: ["原图不变，未上传心影"] }),
@@ -63,17 +77,312 @@ beforeEach(() => {
     stopWorkspaceOperations: vi.fn().mockResolvedValue(undefined),
     fileOperations: vi.fn().mockResolvedValue([]),
     organizeFile: vi.fn(async (_id, input) => ({ requestId: input.requestId, action: input.action, path: input.path, ...(input.action !== "mkdir" && input.action !== "trash" ? { destination: input.destination } : {}), status: "completed", message: "文件整理已完成", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() })),
-    configureWorkspace: vi.fn(async (_id, grant) => grant),
+    configureWorkspace: vi.fn(async (_id, grant) => grant), pickWorkspace: vi.fn().mockResolvedValue(null),
     revokeWorkspace: vi.fn().mockResolvedValue(undefined), fileAudit: vi.fn().mockResolvedValue([]),
-    onEvent: vi.fn(listener => { notify = listener; return () => undefined; }),
+    onEvent: vi.fn(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }),
   } as unknown as AiApi;
   window.xinying = { ai: api } as XinyingApi;
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+describe("single Agent with human-owned generation model choices", () => {
+  const render = async () => { act(() => root.render(createElement(AiDirectorPage, { onSettings: vi.fn() }))); await settle(); };
+  const prepare = () => {
+    for (const record of records) Object.assign(record.conversation, { generationModels: { imageModel: "Nanobanana 2.1 稳定版", videoModel: "Seedance 2.5 全能参考" }, generationModelsRevision: 1 });
+    api.quickGenerate = vi.fn();
+    vi.mocked(api.updateConversation).mockImplementation(async (id, update) => {
+      const record = records.find(item => item.conversation.id === id)!;
+      const { expectedGenerationModelsRevision: _expected, ...patch } = update;
+      record.conversation = { ...record.conversation, ...patch, ...(patch.generationModels ? { generationModelsRevision: record.conversation.generationModelsRevision! + 1 } : {}) };
+      return structuredClone(record.conversation);
+    });
+  };
+  const choose = async (label: string, value: string) => { await act(async () => input(`[aria-label="${label}"]`, value)); };
+  it("has only Agent, and defaults to Banana 2.1 stable and Seedance 2.5 domestic", async () => {
+    prepare(); await render();
+    expect(host.querySelector('[aria-label="创作模式"]')).toBeNull();
+    expect(host.querySelector(".ai-agent-badge")!.textContent).toBe("Agent");
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="生图模型"]')!.value).toBe("Nanobanana 2.1 稳定版");
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="视频模型"]')!.value).toBe("Seedance 2.5 全能参考");
+    expect(host.querySelector("textarea")!.compareDocumentPosition(host.querySelector(".ai-agent-models")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(api.send).not.toHaveBeenCalled(); expect(api.quickGenerate).not.toHaveBeenCalled();
+  });
+  it("keeps both generation models in the shared toolbar, with Skill and effort under more", async () => {
+    prepare(); vi.mocked(api.status).mockResolvedValue({ configured: true, supportedEfforts: ["medium", "high"] } as any); await render();
+    const toolbar = host.querySelector(".ai-composer-toolbar")!;
+    for (const selector of ['[aria-label="生图模型"]', '[aria-label="视频模型"]', '[aria-label="添加对话附件"]', '[role="switch"][aria-label="完全访问"]', 'button[type="submit"]']) expect(toolbar.querySelector(selector)).not.toBeNull();
+    for (const label of ["本次对话 Skill", "推理强度"]) expect(toolbar.querySelector(`[aria-label="${label}"]`)!.closest("details")).toBe(toolbar.querySelector(".ai-composer-reasoning"));
+    expect(host.querySelector('[aria-label="AI 执行状态"]')!.className).toBe("sr-only");
+    expect(api.setFullAccess).not.toHaveBeenCalled();
+  });
+  it("persists the exact choice with a version, without sending, generating or replacing the draft", async () => {
+    prepare(); await render(); await choose("生图模型", "MiniMax H3 Image");
+    expect(api.updateConversation).toHaveBeenCalledWith("first", { generationModels: { imageModel: "MiniMax H3 Image", videoModel: "Seedance 2.5 全能参考" }, expectedGenerationModelsRevision: 1 });
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe(first.draft);
+    expect(api.send).not.toHaveBeenCalled(); expect(api.quickGenerate).not.toHaveBeenCalled();
+  });
+  it("saves pending human plan edits before changing models, so the next Agent turn is not stranded", async () => {
+    prepare();
+    const initial = { ...planFixture(), conversationId: "first", generationModelsRevision: 1 };
+    records[0].generationPlan = initial;
+    api.saveGenerationPlan = vi.fn(async (_id, value, revision) => {
+      const next = { ...initial, revision: revision + 1, manifest: { ...initial.manifest, ...value } };
+      records[0].generationPlan = next; return next;
+    });
+    await render();
+    act(() => input('[aria-label="生成方案提示词"]', "我的本地方案修改"));
+    await choose("视频模型", "Seedance 2.5 全能参考(海外版)");
+    expect(api.saveGenerationPlan).toHaveBeenCalledWith("first", expect.objectContaining({ prompt: "我的本地方案修改", settings: expect.objectContaining({ modelName: "Seedance 2.5 全能参考" }) }), 1);
+    expect(vi.mocked(api.saveGenerationPlan).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(api.updateConversation).mock.invocationCallOrder[0]);
+    expect(host.textContent).toContain("模型选择已变化");
+    expect(button("确认生成").disabled).toBe(true);
+    await act(async () => button("发送").click());
+    expect(api.send).toHaveBeenCalledWith(expect.objectContaining({ expectedGenerationModelsRevision: 2 }));
+    expect(api.quickGenerate).not.toHaveBeenCalled();
+  });
+  it("sends generation requests through the Agent, carrying the displayed model revision", async () => {
+    prepare(); await render(); act(() => input("#ai-director-prompt", "用两张图生成海报，不用可灵"));
+    await act(async () => button("发送").click());
+    expect(api.send).toHaveBeenCalledExactlyOnceWith({ conversationId: "first", text: "用两张图生成海报，不用可灵", attachmentIds: [], expectedGenerationModelsRevision: 1 });
+    expect(api.quickGenerate).not.toHaveBeenCalled();
+    expect(records[0].conversation.generationModels!.imageModel).toBe("Nanobanana 2.1 稳定版");
+  });
+  it("requires the director API rather than silently bypassing the Agent", async () => {
+    prepare(); vi.mocked(api.status).mockResolvedValue({ configured: false, supportedEfforts: [] } as any); await render();
+    expect(button("发送").disabled).toBe(true); expect(api.quickGenerate).not.toHaveBeenCalled();
+  });
+  it("serializes model saves and blocks send/hotkey until the exact save settles", async () => {
+    prepare(); const pending = deferred<AiConversation>(); vi.mocked(api.updateConversation).mockReturnValueOnce(pending.promise); await render();
+    act(() => input('[aria-label="生图模型"]', "MiniMax H3 Image")); await settle();
+    expect(button("发送").disabled).toBe(true);
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="视频模型"]')!.matches(":disabled")).toBe(true);
+    await act(async () => host.querySelector(".ai-composer")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(api.send).not.toHaveBeenCalled();
+    await act(async () => pending.resolve({ ...records[0].conversation, generationModels: { imageModel: "MiniMax H3 Image", videoModel: "Seedance 2.5 全能参考" }, generationModelsRevision: 2 }));
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="生图模型"]')!.value).toBe("MiniMax H3 Image");
+    expect(button("发送").disabled).toBe(false);
+  });
+  it("retains the saved model and text if the preference write fails", async () => {
+    prepare(); vi.mocked(api.updateConversation).mockRejectedValueOnce(Error("模型选择已变化，未覆盖")); await render();
+    await choose("生图模型", "MiniMax H3 Image");
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="生图模型"]')!.value).toBe("Nanobanana 2.1 稳定版");
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe(first.draft);
+    expect(host.textContent).toContain("模型选择已变化");
+    expect(api.send).not.toHaveBeenCalled();
+  });
+  it("isolates choices per chat and restores them without localStorage quick-mode migration", async () => {
+    prepare(); localStorage.setItem("xinying:ai-composer-mode:first", JSON.stringify({ mode: "text-image" })); await render();
+    await choose("生图模型", "MiniMax H3 Image"); await choose("视频模型", "Seedance 2.5 全能参考(海外版)");
+    await act(async () => button("另一段创作").click());
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="生图模型"]')!.value).toBe("Nanobanana 2.1 稳定版");
+    await act(async () => button("宣传片构思").click());
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="生图模型"]')!.value).toBe("MiniMax H3 Image");
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="视频模型"]')!.value).toBe("Seedance 2.5 全能参考(海外版)");
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe(first.draft);
+    expect(api.quickGenerate).not.toHaveBeenCalled();
+  });
+  it("does not apply an old chat's late preference receipt to another chat", async () => {
+    prepare(); const pending = deferred<AiConversation>(); vi.mocked(api.updateConversation).mockReturnValueOnce(pending.promise); await render();
+    act(() => input('[aria-label="生图模型"]', "MiniMax H3 Image")); await settle();
+    await act(async () => button("另一段创作").click());
+    await act(async () => pending.resolve({ ...records[0].conversation, generationModels: { imageModel: "MiniMax H3 Image", videoModel: "Seedance 2.5 全能参考" }, generationModelsRevision: 2 }));
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="生图模型"]')!.value).toBe("Nanobanana 2.1 稳定版");
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("第二段草稿");
+  });
+  it("keeps attachments in the Agent request instead of selecting a raw-prompt route", async () => {
+    prepare(); records[0].conversation.workspace = { ...workspace, cloudAnalysis: true };
+    records[0].conversation.draftAttachments = [{ id: "image", path: "C:\\fixture\\ref.png", sourceVersion: "v1", size: 1, kind: "image", name: "ref.png" }];
+    await render(); await act(async () => button("发送").click());
+    expect(api.send).toHaveBeenCalledWith(expect.objectContaining({ attachmentIds: ["image"], expectedGenerationModelsRevision: 1 }));
+    expect(api.quickGenerate).not.toHaveBeenCalled();
+  });
+});
+
 describe("AI director conversation and workspace UI", () => {
   const renderChat = async () => { act(() => root.render(createElement(AiDirectorPage, { onSettings: vi.fn() }))); await settle(); };
+  it("names the browser local files and keeps directory permissions in closed advanced settings", async () => {
+    await renderChat();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="切换本地文件工作区"]')!.click());
+    expect(host.querySelector('.ai-director-dock [role="tab"][aria-selected="true"]')!.textContent).toBe("本地文件");
+    expect(host.querySelector(".ai-file-title h2")!.textContent).toBe("本地文件");
+    const advanced = host.querySelector<HTMLDetailsElement>(".ai-file-advanced")!;
+    expect(advanced.open).toBe(false); expect(advanced.querySelector("summary")!.textContent).toBe("高级设置");
+    for (const selector of ['[aria-label="工作区文件夹路径"]', '[aria-label="文件权限"]', '.ai-file-apply']) expect(advanced.querySelector(selector)).not.toBeNull();
+    for (const selector of ['.ai-file-list', '.ai-file-search', '.ai-file-pick']) expect(host.querySelector(selector)!.closest(".ai-file-advanced")).toBeNull();
+    expect(api.configureWorkspace).not.toHaveBeenCalled(); expect(api.revokeWorkspace).not.toHaveBeenCalled(); expect(api.setFullAccess).not.toHaveBeenCalled();
+  });
+  it("opening and closing advanced settings preserves grants, chat drafts and generation plans", async () => {
+    records[0].conversation.workspace = { ...workspace, mode: "full-access", cloudAnalysis: true, platformUpload: true };
+    records[0].generationPlan = { ...planFixture(), conversationId: "first" };
+    const saved = structuredClone(records[0]); await renderChat();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="切换本地文件工作区"]')!.click());
+    const advanced = host.querySelector<HTMLDetailsElement>(".ai-file-advanced")!;
+    act(() => advanced.querySelector("summary")!.click()); expect(advanced.open).toBe(true);
+    expect(host.querySelector(".ai-file-grant-status")!.textContent).toContain("完全访问 · 云端分析已允许");
+    act(() => advanced.querySelector("summary")!.click()); expect(advanced.open).toBe(false);
+    expect(records[0]).toEqual(saved); expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe(saved.conversation.draft);
+    expect(api.configureWorkspace).not.toHaveBeenCalled(); expect(api.revokeWorkspace).not.toHaveBeenCalled(); expect(api.setFullAccess).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
+  });
+  it("keeps the folder picker available without opening advanced settings, and preserves cancellation", async () => {
+    const changed = vi.fn();
+    await act(async () => root.render(createElement(AiWorkspacePanel, { conversation: { ...first, workspace: null }, onChanged: changed, onReference: vi.fn() })));
+    expect(host.querySelector<HTMLDetailsElement>(".ai-file-advanced")!.open).toBe(false);
+    expect(host.querySelector(".ai-file-empty")!.textContent).toContain("不是 AI 分析的必经步骤");
+    await act(async () => button("选择文件夹").click());
+    expect(api.pickWorkspace).toHaveBeenCalledExactlyOnceWith("first"); expect(changed).not.toHaveBeenCalled(); expect(api.configureWorkspace).not.toHaveBeenCalled(); expect(api.listFiles).not.toHaveBeenCalled();
+    vi.mocked(api.pickWorkspace).mockResolvedValueOnce(workspace);
+    await act(async () => button("选择文件夹").click());
+    expect(changed).toHaveBeenCalledExactlyOnceWith(workspace); expect(api.setFullAccess).not.toHaveBeenCalled();
+  });
+  it("previews and references files while advanced settings remain closed, without sending or changing access", async () => {
+    await renderChat(); await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="切换本地文件工作区"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".ai-file-list button")!.click());
+    expect(host.querySelector(".ai-file-preview pre")!.textContent).toContain("仅在本机查看的脚本");
+    await act(async () => button("引用到消息").click());
+    expect(host.querySelector<HTMLDetailsElement>(".ai-file-advanced")!.open).toBe(false);
+    expect(api.addAttachments).toHaveBeenCalledExactlyOnceWith("first", [`${workspace.root}\\script.txt`]);
+    expect(api.configureWorkspace).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
+  });
+  it("updates the proposal without stealing the open file pane, and clears the unread badge after viewing", async () => {
+    records[0].generationPlan = { ...planFixture(), conversationId: "first" };
+    await renderChat();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="切换本地文件工作区"]')!.click());
+    const latest = { ...planFixture(2), conversationId: "first" }; latest.manifest.prompt = "调整后的方案";
+    act(() => notify({ type: "generation-plan", conversationId: "first", plan: latest }));
+    expect(host.querySelector('.ai-director-dock [role="tab"][aria-selected="true"]')!.textContent).toBe("本地文件");
+    expect(host.textContent).toContain("生成方案 · 已更新");
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="切换生成方案"]')!.click());
+    expect(host.textContent).not.toContain("生成方案 · 已更新");
+    expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe(latest.manifest.prompt);
+    expect(api.send).not.toHaveBeenCalled();
+  });
+  const accessSwitch = () => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="完全访问"]')!;
+  it("places full access under the composer, enabling analysis without a folder picker or consuming the draft", async () => {
+    records[0].conversation.workspace = null; await renderChat();
+    expect(host.querySelector(".ai-composer")!.contains(accessSwitch())).toBe(true); expect(accessSwitch().getAttribute("aria-checked")).toBe("false");
+    act(() => input("#ai-director-prompt", "N:\\AIDOL企划\\JIN歌曲演唱，查看素材写提示词"));
+    await act(async () => accessSwitch().click());
+    expect(api.setFullAccess).toHaveBeenCalledExactlyOnceWith("first", true); expect(accessSwitch().getAttribute("aria-checked")).toBe("true");
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")!.value).toContain("JIN歌曲演唱");
+    expect(api.pickWorkspace).not.toHaveBeenCalled(); expect(api.configureWorkspace).not.toHaveBeenCalled(); expect(api.listFiles).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
+    await act(async () => accessSwitch().click()); expect(api.setFullAccess).toHaveBeenLastCalledWith("first", false); expect(accessSwitch().getAttribute("aria-checked")).toBe("false");
+  });
+  it("uses the real grant after native cancellation or failure, not an optimistic enabled state", async () => {
+    records[0].conversation.workspace = null; vi.mocked(api.setFullAccess).mockResolvedValueOnce(null).mockRejectedValueOnce(Error("grant failed"));
+    await renderChat(); await act(async () => accessSwitch().click()); expect(accessSwitch().getAttribute("aria-checked")).toBe("false");
+    await act(async () => accessSwitch().click()); expect(accessSwitch().getAttribute("aria-checked")).toBe("false"); expect(host.querySelector(".ai-composer-access [role=alert]")!.textContent).toContain("grant failed");
+  });
+  it("serializes double-clicks and blocks sending until permission confirmation settles", async () => {
+    const gate = deferred<AiWorkspaceGrant | null>(); vi.mocked(api.setFullAccess).mockReturnValueOnce(gate.promise); await renderChat();
+    act(() => { accessSwitch().click(); accessSwitch().click(); });
+    expect(api.setFullAccess).toHaveBeenCalledOnce(); expect(accessSwitch().getAttribute("aria-checked")).toBe("false"); expect(button("发送").disabled).toBe(true);
+    await act(async () => host.querySelector(".ai-composer")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); expect(api.send).not.toHaveBeenCalled();
+    await act(async () => gate.resolve({ ...workspace, mode: "full-access", cloudAnalysis: true, automaticAnalysis: true }));
+    expect(accessSwitch().getAttribute("aria-checked")).toBe("true"); expect(button("发送").disabled).toBe(false);
+  });
+  it("does not apply a late permission result to a different conversation", async () => {
+    const gate = deferred<AiWorkspaceGrant | null>(); vi.mocked(api.setFullAccess).mockReturnValueOnce(gate.promise); await renderChat();
+    act(() => accessSwitch().click()); await act(async () => button("另一段创作").click());
+    await act(async () => gate.resolve({ ...workspace, mode: "full-access", cloudAnalysis: true, automaticAnalysis: true }));
+    expect(accessSwitch().getAttribute("aria-checked")).toBe("false"); expect(records[1].conversation.workspace).toBeNull();
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("第二段草稿");
+  });
+  it("allows revocation while streaming but not newly enabling access mid-turn", async () => {
+    records[0].conversation.workspace = { ...workspace, mode: "full-access", cloudAnalysis: true, automaticAnalysis: true };
+    records[0].messages.push({ id: "stream", conversationId: "first", role: "assistant", text: "正在读素材", status: "streaming", createdAt: "" });
+    await renderChat(); expect(accessSwitch().disabled).toBe(false); await act(async () => accessSwitch().click());
+    expect(accessSwitch().getAttribute("aria-checked")).toBe("false"); expect(accessSwitch().disabled).toBe(true); expect(api.interrupt).not.toHaveBeenCalled();
+  });
   const engineStatus = (supportedEfforts: string[] = []) => ({ configured: true, secureStorageAvailable: true, baseUrl: "https://fixture.invalid/v1", maskedKey: "••••ture", model: AI_MODEL, runtimeVersion: "fixture", runtimeAvailable: true, running: true, supportedEfforts, modelVerified: false, verificationNote: "合成状态，不是真实模型验证" });
+  const managementButton = (label: string) => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+  const deleteDialog = () => document.querySelector<HTMLDialogElement>(".ai-conversation-delete-dialog")!;
+  const confirmDelete = async () => act(async () => [...deleteDialog().querySelectorAll("button")].find(node => node.textContent === "删除对话")!.click());
+  it("offers an explicit single-delete confirmation with cancel focused, without a browser confirm or any mutation", async () => {
+    const confirm = vi.spyOn(window, "confirm"); await renderChat();
+    await act(async () => managementButton(`删除对话：${first.title}`).click());
+    expect(deleteDialog().open).toBe(true); expect(deleteDialog().textContent).toContain(first.title);
+    expect(deleteDialog().textContent).toContain("不会删除心影官网会话"); expect(document.activeElement?.textContent).toBe("取消");
+    await act(async () => deleteDialog().dispatchEvent(new Event("cancel", { cancelable: true })));
+    expect(deleteDialog()).toBeNull(); expect(api.removeConversations).not.toHaveBeenCalled(); expect(confirm).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe(first.draft);
+  });
+  it("saves the current draft, deletes only the confirmed chat, and selects an existing survivor without creating a new one", async () => {
+    await renderChat(); act(() => input("#ai-director-prompt", "删除前最后的草稿"));
+    await act(async () => managementButton(`删除对话：${first.title}`).click()); await confirmDelete();
+    expect(api.removeConversations).toHaveBeenCalledExactlyOnceWith({ ids: [first.id], confirm: true });
+    expect(records[0].conversation.draft).toBe("删除前最后的草稿"); expect(api.updateConversation).toHaveBeenCalledBefore(vi.mocked(api.removeConversations));
+    expect(host.querySelector('[title="重命名导演对话"]')!.textContent).toBe("另一段创作");
+    expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe("第二段草稿");
+    expect(localStorage.getItem("xinying:ai-conversation")).toBe("second"); expect(api.createConversation).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
+    expect(deleteDialog()).toBeNull(); expect(host.textContent).toContain("已将 1 个对话移到最近删除");
+  });
+  it("keeps the current composer when another chat is deleted, and restores from recently deleted without switching targets", async () => {
+    await renderChat(); act(() => input("#ai-director-prompt", "继续编辑当前草稿"));
+    await act(async () => managementButton("删除对话：另一段创作").click()); await confirmDelete();
+    expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe("继续编辑当前草稿");
+    await act(async () => button("最近删除").click());
+    expect(api.conversationHistory).toHaveBeenLastCalledWith({ query: "", deleted: true });
+    expect(button("另一段创作").disabled).toBe(true);
+    await act(async () => managementButton("恢复对话：另一段创作").click());
+    expect(api.restoreConversations).toHaveBeenCalledExactlyOnceWith({ ids: ["second"], confirm: true }); expect(host.textContent).toContain("最近删除为空");
+    await act(async () => button("返回对话").click()); expect(button("另一段创作").disabled).toBe(false);
+    expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe("继续编辑当前草稿");
+    expect(api.selectGenerationConversation).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
+  });
+  it("batch-deletes only explicitly selected visible chats and leaves an empty state without auto-creating", async () => {
+    await renderChat(); await act(async () => button("管理").click());
+    expect(button("删除所选").disabled).toBe(true); await act(async () => button("全选已显示").click());
+    expect(host.textContent).toContain("已选 2 个"); await act(async () => button("删除所选").click());
+    expect(deleteDialog().querySelectorAll("li")).toHaveLength(2); await confirmDelete();
+    expect(api.removeConversations).toHaveBeenCalledExactlyOnceWith({ ids: [first.id, "second"], confirm: true });
+    expect(host.textContent).toContain("还没有导演对话"); expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.disabled).toBe(true);
+    expect(localStorage.getItem("xinying:ai-conversation")).toBeNull(); expect(api.createConversation).not.toHaveBeenCalled();
+    await act(async () => button("最近删除").click()); await act(async () => button("管理").click()); await act(async () => button("全选已显示").click()); await act(async () => button("恢复所选").click());
+    expect(api.restoreConversations).toHaveBeenCalledExactlyOnceWith({ ids: [first.id, "second"], confirm: true });
+    expect(api.createConversation).not.toHaveBeenCalled();
+  });
+  it("keeps the dialog and draft on delete failure, with no automatic retry", async () => {
+    vi.mocked(api.removeConversations).mockRejectedValue(Error("本机删除未完成")); await renderChat();
+    await act(async () => managementButton(`删除对话：${first.title}`).click()); await confirmDelete();
+    expect(deleteDialog().querySelector('[role="alert"]')!.textContent).toContain("本机删除未完成");
+    expect(api.removeConversations).toHaveBeenCalledTimes(1); expect(button(first.title)).toBeDefined();
+    expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe(first.draft);
+    await act(async () => [...deleteDialog().querySelectorAll("button")].find(node => node.textContent === "取消")!.click());
+  });
+  it("deduplicates confirmed deletes and prevents dialog cancellation while saving", async () => {
+    const waiting = deferred<string[]>(); vi.mocked(api.removeConversations).mockReturnValue(waiting.promise); await renderChat();
+    await act(async () => managementButton(`删除对话：${first.title}`).click());
+    await act(async () => { const confirm = [...deleteDialog().querySelectorAll("button")].find(node => node.textContent === "删除对话")!; confirm.click(); confirm.click(); });
+    expect(api.removeConversations).toHaveBeenCalledTimes(1); expect(host.querySelector(".ai-chat")!.hasAttribute("inert")).toBe(true);
+    await act(async () => deleteDialog().dispatchEvent(new Event("cancel", { cancelable: true }))); expect(deleteDialog()).not.toBeNull();
+    await act(async () => { deletedIds.add(first.id); waiting.resolve([first.id]); });
+    expect(deleteDialog()).toBeNull(); expect(host.querySelector(".ai-chat")!.hasAttribute("inert")).toBe(false);
+  });
+  it("blocks management while AI is streaming or a generation is pending", async () => {
+    records[0].messages.push({ id: "streaming", conversationId: first.id, role: "assistant", text: "正在回复", status: "streaming", createdAt: "" });
+    await renderChat(); expect(managementButton(`删除对话：${first.title}`).disabled).toBe(true); expect(button("管理").disabled).toBe(true);
+    expect(api.removeConversations).not.toHaveBeenCalled();
+  });
+  it("recovers a deleted remembered selection by opening an existing active chat, without a new conversation", async () => {
+    deletedIds.add(first.id); localStorage.setItem("xinying:ai-conversation", first.id); await renderChat();
+    expect(host.querySelector('[title="重命名导演对话"]')!.textContent).toBe("另一段创作");
+    expect(localStorage.getItem("xinying:ai-conversation")).toBe("second"); expect(api.createConversation).not.toHaveBeenCalled();
+  });
+  it("does not treat a transient remembered-chat read failure as deletion or silently select another chat", async () => {
+    localStorage.setItem("xinying:ai-conversation", "second"); vi.mocked(api.conversation).mockRejectedValue(Error("临时读取失败"));
+    await renderChat(); expect(api.conversation).toHaveBeenCalledExactlyOnceWith("second");
+    expect(localStorage.getItem("xinying:ai-conversation")).toBe("second"); expect(host.textContent).toContain("临时读取失败");
+    expect(api.removeConversations).not.toHaveBeenCalled(); expect(api.createConversation).not.toHaveBeenCalled();
+  });
+  it("creates one local chat from recently deleted while preserving the outgoing draft and current project", async () => {
+    await act(async () => root.render(createElement(AiDirectorPage, { projectId: "fixture-project", onSettings: vi.fn() })));
+    act(() => input("#ai-director-prompt", "切换前的草稿")); await act(async () => button("最近删除").click());
+    await act(async () => { button("新建导演对话").click(); button("新建导演对话").click(); });
+    expect(api.createConversation).toHaveBeenCalledExactlyOnceWith("fixture-project"); expect(records[0].conversation.draft).toBe("切换前的草稿");
+    expect(host.querySelector('[title="重命名导演对话"]')!.textContent).toBe("新的导演对话");
+    expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe(""); expect(button("最近删除")).toBeDefined();
+    expect(api.send).not.toHaveBeenCalled(); expect(api.selectGenerationProject).not.toHaveBeenCalled();
+  });
   it("shows cold-start reasoning capabilities without remounting, polling or sending a model request", async () => {
     await renderChat(); expect(host.querySelector('[aria-label="推理强度"]')).toBeNull();
     await act(async () => notify({ type: "status", status: engineStatus(["medium", "high"]), sequence: 10 }));
@@ -161,7 +470,7 @@ describe("AI director conversation and workspace UI", () => {
     expect(api.conversationHistory).toHaveBeenCalledTimes(2); expect(api.conversationHistory).toHaveBeenLastCalledWith({ query: "", cursor });
     act(() => input("#ai-director-prompt", "翻历史时继续写的草稿"));
     await act(async () => wait.resolve({ items: [first, records[2].conversation], nextCursor: null }));
-    expect([...host.querySelectorAll(".ai-conversation-items > button")].map(node => node.textContent)).toEqual([first.title, "更早的创作"]);
+    expect([...host.querySelectorAll(".ai-conversation-items .ai-conversation-open")].map(node => node.textContent)).toEqual([first.title, "更早的创作"]);
     await act(async () => button("更早的创作").click());
     expect(records[0].conversation.draft).toBe("翻历史时继续写的草稿");
     expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe("旧对话草稿"); expect(api.send).not.toHaveBeenCalled();
@@ -174,7 +483,7 @@ describe("AI director conversation and workspace UI", () => {
     act(() => input('[aria-label="按标题搜索 AI 对话"]', "最新条件"));
     await act(async () => newer.resolve({ items: [{ ...first, id: "latest-result", title: "最新结果" }], nextCursor: null }));
     await act(async () => older.reject(Error("过时搜索失败")));
-    expect(host.querySelector(".ai-conversation-items")!.textContent).toBe("最新结果"); expect(host.textContent).not.toContain("过时搜索失败");
+    expect([...host.querySelectorAll(".ai-conversation-items .ai-conversation-open")].map(node => node.textContent)).toEqual(["最新结果"]); expect(host.textContent).not.toContain("过时搜索失败");
     expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe("搜索期间保留原草稿");
     expect(host.querySelector('[title="重命名导演对话"]')!.textContent).toBe(first.title);
     expect(api.conversation).toHaveBeenCalledTimes(1); expect(api.send).not.toHaveBeenCalled();
@@ -186,7 +495,7 @@ describe("AI director conversation and workspace UI", () => {
     await renderChat(); await act(async () => button("加载更早的对话").click());
     act(() => input('[aria-label="按标题搜索 AI 对话"]', "查找")); await settle();
     await act(async () => wait.resolve({ items: [{ ...first, id: "stale", title: "过时的旧页" }], nextCursor: cursor }));
-    expect(host.querySelector(".ai-conversation-items")!.textContent).toBe("查找结果"); expect(button("加载更早的对话")).toBeUndefined();
+    expect([...host.querySelectorAll(".ai-conversation-items .ai-conversation-open")].map(node => node.textContent)).toEqual(["查找结果"]); expect(button("加载更早的对话")).toBeUndefined();
   });
   it("keeps the selected old chat available when search is empty, and clearing search does not replace its draft", async () => {
     await renderChat(); act(() => input("#ai-director-prompt", "  未发送的新内容\n"));
@@ -205,10 +514,10 @@ describe("AI director conversation and workspace UI", () => {
     expect(host.textContent).not.toContain("列表暂时读取失败"); expect(api.conversation).toHaveBeenCalledExactlyOnceWith("second");
     expect(api.send).not.toHaveBeenCalled(); expect(api.updateConversation).not.toHaveBeenCalled();
   });
-  it("returns from auxiliary panels to the history search without changing the active conversation", async () => {
+  it("opens history independently of the right workspace without changing the active conversation", async () => {
     await renderChat(); await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="切换本地文件工作区"]')!.click());
-    expect(host.querySelector(".ai-workspace-with-files")).not.toBeNull(); await act(async () => button("对话历史").click());
-    expect(host.querySelector(".ai-workspace-with-files")).toBeNull(); expect(document.activeElement).toBe(host.querySelector('[aria-label="按标题搜索 AI 对话"]'));
+    expect(host.querySelector('.ai-workspace[data-dock-open="true"]')).not.toBeNull(); await act(async () => button("对话历史").click());
+    expect(host.querySelector('.ai-workspace[data-dock-open="true"]')).not.toBeNull(); expect(document.activeElement).toBe(host.querySelector('[aria-label="按标题搜索 AI 对话"]'));
     expect(host.querySelector('[title="重命名导演对话"]')!.textContent).toBe(first.title); expect(api.send).not.toHaveBeenCalled();
   });
   it("refetches an overlapping search after rename and rejects the page captured before the title write", async () => {
@@ -221,7 +530,7 @@ describe("AI director conversation and workspace UI", () => {
     await act(async () => button("保存名称").click());
     await act(async () => old.resolve({ items: [{ ...first, id: "stale-result", title: "写入前的旧查询" }], nextCursor: null }));
     expect(api.conversationHistory).toHaveBeenCalledTimes(2);
-    expect(host.querySelector(".ai-conversation-items")!.textContent).toBe("改名后的宣传片另一段创作");
+    expect([...host.querySelectorAll(".ai-conversation-items .ai-conversation-open")].map(node => node.textContent)).toEqual(["改名后的宣传片", "另一段创作"]);
     expect(host.textContent).not.toContain("写入前的旧查询"); expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe(first.draft);
   });
   it.each(["failed", "interrupted"] as const)("offers an explicit answer-only retry for the latest %s reply without sending the composer", async status => {
@@ -239,6 +548,14 @@ describe("AI director conversation and workspace UI", () => {
   it.each(["completed", "streaming"] as const)("does not offer retry for a %s reply or an older failed reply", async status => {
     records[0].messages = [{ id: "old-failure", conversationId: "first", role: "assistant", text: "较早失败", status: "failed", createdAt: "" }, { id: "latest", conversationId: "first", role: "assistant", text: "新回复", status, createdAt: "" }];
     await renderChat(); expect(button("重试回复")).toBeUndefined(); expect(api.retryReply).not.toHaveBeenCalled();
+  });
+  it("does not let a background result card mask a failed reply retry or overwrite the live reply stage", async () => {
+    records[0].messages = [{ id: "failed-reply", conversationId: "first", role: "assistant", text: "原先未完成", status: "failed", createdAt: "" }];
+    await renderChat();
+    act(() => notify({ type: "stage", conversationId: "first", label: "正在分析新一轮资料" }));
+    act(() => notify({ type: "message", message: { id: "card", conversationId: "first", role: "assistant", text: "", status: "completed", createdAt: "", operation: "generation-delivery",
+      generationDelivery: { submissionId: "submission", revision: 1, mediaKind: "image", status: "generating", jobs: [], results: [] } } }));
+    expect(host.textContent).toContain("正在分析新一轮资料"); expect(button("重试回复")).toBeTruthy();
   });
   it("does not save an already-persisted next draft again when a reply-only retry receipt arrives", async () => {
     records[0].messages = [{ id: "failed-reply", conversationId: "first", role: "assistant", text: "保留的失败回复", status: "failed", createdAt: "" }];
@@ -270,33 +587,58 @@ describe("AI director conversation and workspace UI", () => {
     expect(host.querySelector('[role="alert"]')!.textContent).toContain("回复请求已接受"); expect(api.retryReply).toHaveBeenCalledTimes(1); expect(api.send).not.toHaveBeenCalled();
     expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe(first.draft);
   });
-  it("references existing project media without replacing the composer, title or permission with a stale attachment receipt", async () => {
+  it("references conversation media without replacing the composer, title or permission with a stale attachment receipt", async () => {
     records[0].conversation.projectId = "project";
     records[0].conversation.workspace = { ...workspace, mode: "workspace-write" };
-    api.projectMedia = vi.fn().mockResolvedValue({ projectId: "project", projectName: "宣传片", items: [{ kind: "result", id: "result", name: "成片.mp4", mediaKind: "video", size: 100, token: "a".repeat(64), issue: null, createdAt: "" }], total: 1, nextPage: null });
-    api.referenceProjectMedia = vi.fn(async id => ({ ...records.find(item => item.conversation.id === id)!.conversation, title: "不能恢复旧名称", workspace: null, draft: "不能恢复旧稿", draftAttachments: [{ id: "copied", path: "C:\\fixture\\project\\成片.mp4", name: "成片.mp4", kind: "video", size: 100, sourceVersion: "b".repeat(64) }] }));
+    api.conversationMedia = vi.fn().mockResolvedValue({ conversationId: "first", items: [{ messageId: "source", submissionId: "source", resultId: "result", name: "成片.mp4", mediaKind: "video", previewUrl: null, canDownload: true, canReedit: false, createdAt: "" }], total: 1, nextCursor: null });
+    api.referenceChatMedia = vi.fn(async id => ({ ...records.find(item => item.conversation.id === id)!.conversation, title: "不能恢复旧名称", workspace: null, draft: "不能恢复旧稿", draftAttachments: [{ id: "copied", path: "C:\\fixture\\project\\成片.mp4", name: "成片.mp4", kind: "video", size: 100, sourceVersion: "b".repeat(64) }] }));
     await renderChat(); act(() => input("#ai-director-prompt", "引用时保留的最新导演提示"));
-    await act(async () => button("工作台素材／已有结果").click());
-    await act(async () => host.querySelector<HTMLInputElement>('[aria-label="选择成片.mp4"]')!.click());
-    await act(async () => button("复制并引用 1 项").click());
-    expect(api.referenceProjectMedia).toHaveBeenCalledWith("first", [{ kind: "result", id: "result", token: "a".repeat(64) }]);
+    await act(async () => button("对话素材").click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="引用 成片.mp4"]')!.click());
+    expect(api.referenceChatMedia).toHaveBeenCalledWith("first", "source", "result", []);
     expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe("引用时保留的最新导演提示");
     expect(host.querySelector('[title="重命名导演对话"]')!.textContent).toBe("宣传片构思"); expect(host.textContent).not.toContain("不能恢复旧名称");
-    expect(host.querySelector('[aria-label="预览附件 成片.mp4"]')).not.toBeNull(); expect(host.textContent).toContain("尚未发送给模型");
+    expect(host.querySelector('[aria-label="预览附件 成片.mp4"]')).not.toBeNull(); expect(host.textContent).toContain("已加入聊天附件");
     expect(api.send).not.toHaveBeenCalled(); expect(api.configureWorkspace).not.toHaveBeenCalled();
   });
-  it("does not start a project-media import after leaving while its prerequisite draft flush is pending", async () => {
+  it("locates media older than the live history, preserving the next draft, plan, and background reply", async () => {
+    const latest = { id: "latest", conversationId: "first", role: "assistant" as const, text: "最新聊天消息", status: "completed" as const, createdAt: "" };
+    records[0].messages = [latest]; records[0].generationPlan = { ...planFixture(), conversationId: "first" };
+    api.conversationMedia = vi.fn().mockResolvedValue({ conversationId: "first", items: [{ messageId: "old", submissionId: "old", resultId: "image", name: "旧图.png", mediaKind: "image", previewUrl: null, canDownload: true, canReedit: true, createdAt: "" }], total: 1, nextCursor: null });
+    api.conversationMessages = vi.fn().mockResolvedValue({ conversationId: "first", messages: [{ ...latest, id: "old", text: "这张旧图当时的说明" }], olderCursor: "old", newerCursor: "old" });
+    await renderChat(); act(() => input("#ai-director-prompt", "定位时不能丢失的输入")); await act(async () => button("对话素材").click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="定位消息 旧图.png"]')!.click());
+    expect(api.conversationMessages).toHaveBeenCalledExactlyOnceWith("first", { messageId: "old", direction: "around" });
+    expect(host.textContent).toContain("这张旧图当时的说明"); expect(host.querySelector('[data-message-id="latest"]')).toBeNull();
+    expect(host.querySelector('[data-message-id="old"]')!.className).toContain("ai-message-located");
+    expect(document.activeElement).toBe(host.querySelector('[data-message-id="old"]'));
+    act(() => notify({ type: "message", message: { ...latest, id: "stream", text: "后台的新回复", status: "streaming" } }));
+    await act(async () => button("返回最新对话").click());
+    expect(host.querySelector('[data-message-id="latest"]')).not.toBeNull(); expect(host.textContent).toContain("后台的新回复"); expect(host.querySelector('[data-message-id="old"]')).toBeNull();
+    expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe("定位时不能丢失的输入");
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="切换生成方案"]')!.click());
+    expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe(records[0].generationPlan!.manifest.prompt);
+    expect(api.send).not.toHaveBeenCalled(); expect(api.configureWorkspace).not.toHaveBeenCalled();
+  });
+  it("ignores a late historical-location response after switching director chats", async () => {
+    api.conversationMedia = vi.fn(async id => ({ conversationId: id, items: id === "first" ? [{ messageId: "old", submissionId: "old", resultId: "image", name: "旧图.png", mediaKind: "image", previewUrl: null, canDownload: true, canReedit: false, createdAt: "" }] : [], total: id === "first" ? 1 : 0, nextCursor: null }));
+    const waiting = deferred<any>(); api.conversationMessages = vi.fn(() => waiting.promise);
+    await renderChat(); await act(async () => button("对话素材").click()); await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="定位消息 旧图.png"]')!.click());
+    await act(async () => button("另一段创作").click());
+    await act(async () => waiting.resolve({ conversationId: "first", messages: [{ id: "old", conversationId: "first", role: "assistant", text: "不得串进新对话", status: "completed", createdAt: "" }], olderCursor: null, newerCursor: null }));
+    expect(host.textContent).not.toContain("不得串进新对话"); expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe("第二段草稿"); expect(host.querySelector('[data-message-id="old"]')).toBeNull();
+  });
+  it("does not start a conversation-media import after leaving while its prerequisite draft flush is pending", async () => {
     records[0].conversation.projectId = "project"; records[0].conversation.workspace = { ...workspace, mode: "workspace-write" };
-    api.projectMedia = vi.fn().mockResolvedValue({ projectId: "project", projectName: "宣传片", items: [{ kind: "workbench", id: "reference", name: "参考.png", mediaKind: "image", size: 100, token: "a".repeat(64), issue: null, createdAt: "" }], total: 1, nextPage: null });
-    api.referenceProjectMedia = vi.fn(); const saved = deferred<AiConversation>();
+    api.conversationMedia = vi.fn().mockResolvedValue({ conversationId: "first", items: [{ messageId: "source", submissionId: "source", resultId: "reference", name: "参考.png", mediaKind: "image", previewUrl: null, canDownload: true, canReedit: true, createdAt: "" }], total: 1, nextCursor: null });
+    api.referenceChatMedia = vi.fn(); const saved = deferred<AiConversation>();
     await renderChat(); act(() => input("#ai-director-prompt", "等待保存的导演草稿"));
     api.updateConversation = vi.fn(() => saved.promise);
-    await act(async () => button("工作台素材／已有结果").click());
-    await act(async () => host.querySelector<HTMLInputElement>('[aria-label="选择参考.png"]')!.click());
-    await act(async () => button("复制并引用 1 项").click());
+    await act(async () => button("对话素材").click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="引用 参考.png"]')!.click());
     act(() => root.render(createElement("p", {}, "已离开导演")));
     await act(async () => saved.resolve({ ...records[0].conversation, draft: "等待保存的导演草稿" }));
-    expect(api.referenceProjectMedia).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
+    expect(api.referenceChatMedia).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
   });
   it("flushes the last composer keystroke before the debounce without sending a model request", async () => {
     await renderChat(); act(() => input("#ai-director-prompt", "退出前最后一个字"));
@@ -315,7 +657,7 @@ describe("AI director conversation and workspace UI", () => {
     const saved = { ...planFixture(2), conversationId: "first" }; saved.manifest.prompt = "正在保存的用户方案";
     await act(async () => finish(saved));
     expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe(latest.manifest.prompt);
-    act(() => button("收起方案，返回对话").click());
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label="收起右侧工作区"]')!.click());
     act(() => host.querySelector<HTMLButtonElement>('[aria-label="切换生成方案"]')!.click());
     expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe(latest.manifest.prompt);
     expect(host.querySelector('.ai-generation-plan .ai-state')!.textContent).toBe("版本 3"); expect(api.send).not.toHaveBeenCalled();
@@ -782,7 +1124,8 @@ describe("AI director conversation and workspace UI", () => {
     expect(button("引用到消息").disabled).toBe(false);
     expect(api.configureWorkspace).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
     act(() => host.querySelector<HTMLButtonElement>('[aria-label="切换本地文件工作区"]')!.click());
-    expect(host.querySelector(".ai-file-sidebar")).toBeNull();
+    expect(host.querySelector<HTMLElement>(".ai-director-dock")!.hidden).toBe(true);
+    expect(host.querySelector(".ai-file-preview")?.textContent).toContain("仅在本机查看的脚本");
   });
   it("keeps local organization collapsed and read-only until the user enables workspace writing", async () => {
     await renderChat(); await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="切换本地文件工作区"]')!.click());
@@ -996,7 +1339,7 @@ describe("AI director conversation and workspace UI", () => {
     act(() => { input('[aria-label="文件权限"]', "workspace-write"); host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(); });
     await act(async () => button("应用目录与权限").click());
     expect(api.configureWorkspace).toHaveBeenCalledWith("first", { ...workspace, mode: "workspace-write", cloudAnalysis: true, platformUpload: false });
-    expect(host.querySelector("summary")?.textContent).toContain("云端分析已允许");
+    expect(host.querySelector(".ai-file-grant-status")?.textContent).toContain("云端分析已允许");
     await act(async () => button("撤销授权").click());
     expect(api.revokeWorkspace).toHaveBeenCalledWith("first"); expect(host.querySelector(".ai-file-list")).toBeNull();
   });
@@ -1046,6 +1389,9 @@ describe("AI director conversation and workspace UI", () => {
     await settle(); await act(async () => host.querySelector<HTMLButtonElement>(".ai-file-list button")!.click());
     act(() => button("编辑文本").click());
     act(() => input('[aria-label="编辑本地文本"]', "还没有保存的改稿")); await settle();
+    expect(button("选择文件夹").disabled).toBe(true);
+    await act(async () => button("选择文件夹").click());
+    expect(api.pickWorkspace).not.toHaveBeenCalled();
     dropWorkspace("D:\\不能覆盖编辑的目录");
     expect(host.querySelector<HTMLInputElement>('[aria-label="工作区文件夹路径"]')!.value).toBe(workspace.root);
     expect(host.querySelector<HTMLTextAreaElement>('[aria-label="编辑本地文本"]')!.value).toBe("还没有保存的改稿");
@@ -1087,7 +1433,8 @@ describe("AI director conversation and workspace UI", () => {
   it("restores attachment drafts across conversation switches and removes only the reference", async () => {
     records[0].conversation.draftAttachments = [{ id: "attachment-one", path: `${workspace.root}\\script.txt`, name: "script.txt", kind: "text", size: 20, sourceVersion: "a".repeat(64) }];
     await renderChat(); expect(host.querySelector('[aria-label="待发送附件"]')?.textContent).toContain("script.txt");
-    expect(button("发送").disabled).toBe(true); expect(host.textContent).toContain("先从“文件”允许云端模型分析");
+    expect(button("发送").disabled).toBe(true); expect(button("发送").title).toContain("完全访问");
+    expect(host.querySelector(".ai-attachment-permission, .ai-attachment-scope")).toBeNull();
     await act(async () => button("另一段创作").click()); expect(host.querySelector('[aria-label="待发送附件"]')).toBeNull();
     await act(async () => button("宣传片构思").click()); expect(host.querySelector('[aria-label="待发送附件"]')?.textContent).toContain("script.txt");
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="移除附件 script.txt"]')!.click());
@@ -1106,7 +1453,7 @@ describe("AI director conversation and workspace UI", () => {
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="前移附件 third.png"]')!.click());
     expect(api.reorderAttachments).toHaveBeenCalledExactlyOnceWith("first", { expectedIds: items.map(item => item.id), attachmentIds: [items[0].id, items[2].id, items[1].id] });
     expect(pendingOrder()).toEqual([items[0].id, items[2].id, items[1].id]);
-    expect(host.textContent).toContain("仅调整本条消息的分析顺序");
+    expect(host.textContent).toContain("图1、图2按当前图片顺序编号");
     await act(async () => button("另一段创作").click()); await act(async () => button("宣传片构思").click());
     expect(pendingOrder()).toEqual([items[0].id, items[2].id, items[1].id]);
     expect(records[0].messages[0].attachments).toEqual(items);
@@ -1143,12 +1490,15 @@ describe("AI director conversation and workspace UI", () => {
     expect(host.querySelector('[aria-label="待发送附件"]')?.textContent).toContain("script.txt"); expect(host.textContent).toContain("附件已变化");
   });
   it("previews a message image locally without expanding permissions, and Escape dismisses it", async () => {
+    api.creativeContext = vi.fn().mockResolvedValue({ conversationId: "first", enabled: false, revision: 0, confirmed: null, proposal: null, updatedAt: "" });
     records[0].messages = [{ id: "image-message", conversationId: "first", role: "user", text: "", status: "completed", createdAt: "", attachments: [{ id: "attachment-image", path: `${workspace.root}\\reference.png`, name: "reference.png", kind: "image", size: 200, sourceVersion: "a".repeat(64) }] }];
     await renderChat(); await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="预览附件 reference.png"]')!.click());
     expect(api.viewImage).toHaveBeenCalledWith("first", `${workspace.root}\\reference.png`);
     expect(host.querySelector<HTMLImageElement>('.ai-attachment-preview img')!.src).toContain("data:image/jpeg;base64,"); expect(host.textContent).not.toContain("未收到回复");
     expect(api.configureWorkspace).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
-    act(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))); expect(host.querySelector(".ai-attachment-preview")).toBeNull();
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))); expect(host.querySelector(".ai-attachment-preview")).toBeNull();
+    expect(host.querySelector<HTMLElement>(".ai-director-dock")?.hidden).toBe(false);
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("备忘");
   });
   it("does not show the current file as the old attachment when its identity changed", async () => {
     records[0].conversation.draftAttachments = [{ id: "attachment-one", path: `${workspace.root}\\script.txt`, name: "script.txt", kind: "text", size: 20, sourceVersion: "b".repeat(64) }];
@@ -1182,6 +1532,31 @@ describe("AI director conversation and workspace UI", () => {
     await act(async () => host.querySelector(".ai-composer")!.dispatchEvent(event));
     expect(api.droppedFilePath).toHaveBeenCalledOnce(); expect(api.addAttachments).toHaveBeenCalledWith("first", [`${workspace.root}\\script.txt`]);
     expect(host.querySelector('[aria-label="待发送附件"]')?.textContent).toContain("script.txt"); expect(api.configureWorkspace).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
+  });
+  it("routes an internal generated image drop by IDs, preserves ongoing text edits and ignores duplicate drops while pending", async () => {
+    const ownId = "c1234567-1234-4234-8234-123456789abc", submissionId = "d1234567-1234-4234-8234-123456789abc";
+    records[0].conversation.id = ownId;
+    const gate = deferred<AiConversation | null>(); api.referenceChatMedia = vi.fn(() => gate.promise);
+    await renderChat();
+    const payload = { conversationId: ownId, submissionId, resultId: "job:image" };
+    const drop = () => { const event = new Event("drop", { bubbles: true, cancelable: true }); Object.defineProperty(event, "dataTransfer", { value: { types: [AI_CHAT_RESULT_MIME], files: [], getData: () => JSON.stringify(payload) } }); host.querySelector(".ai-composer")!.dispatchEvent(event); return event; };
+    await act(async () => { expect(drop().defaultPrevented).toBe(true); });
+    expect(api.referenceChatMedia).toHaveBeenCalledExactlyOnceWith(ownId, submissionId, "job:image", []);
+    act(() => input("#ai-director-prompt", "把图一放进图二的场景，正在编辑"));
+    await act(async () => { drop(); }); expect(api.referenceChatMedia).toHaveBeenCalledOnce();
+    const attachment = { id: "a1234567-1234-4234-8234-123456789abc", path: `${workspace.root}\\original.png`, name: "original.png", kind: "image" as const, size: 1024, sourceVersion: "a".repeat(64) };
+    await act(async () => gate.resolve({ ...records[0].conversation, draft: "不能覆盖的新旧草稿", draftAttachments: [attachment] }));
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("把图一放进图二的场景，正在编辑");
+    expect(host.querySelector(".ai-attachment-reference")!.textContent).toBe("@图1"); expect(api.addAttachments).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled(); expect(api.droppedFilePath).not.toHaveBeenCalled();
+  });
+  it("rejects foreign or URL-bearing internal drags instead of adding arbitrary remote links as images", async () => {
+    api.referenceChatMedia = vi.fn(); await renderChat();
+    for (const payload of [{ conversationId: "c1234567-1234-4234-8234-123456789abc", submissionId: "d1234567-1234-4234-8234-123456789abc", resultId: "job:image" }, { url: "https://evil.invalid/fake.png" }]) {
+      const event = new Event("drop", { bubbles: true, cancelable: true }); Object.defineProperty(event, "dataTransfer", { value: { types: [AI_CHAT_RESULT_MIME], files: [], getData: () => JSON.stringify(payload) } });
+      await act(async () => host.querySelector(".ai-composer")!.dispatchEvent(event));
+    }
+    expect(api.referenceChatMedia).not.toHaveBeenCalled(); expect(api.addAttachments).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("保存的草稿");
   });
   it("dismisses the attachment menu with Escape and restores keyboard focus", async () => {
     await renderChat(); const menu = host.querySelector<HTMLDetailsElement>(".ai-attachment-picker")!; menu.open = true;

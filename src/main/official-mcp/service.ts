@@ -1,46 +1,57 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import type { XinyingService } from "../../core/service";
 import { AppError } from "../../core/errors";
-import type { Job, OfficialMcpCapabilityCatalog, OfficialMcpCapabilityContract, OfficialMcpContextMismatch, OfficialMcpContractInspection, OfficialMcpProject, OfficialMcpProjectPage, OfficialMcpStatus, PlatformConversation, Project, ReferenceAsset } from "../../shared/contracts";
-import type { AdapterOutcome } from "../playwright-adapter";
+import type { ConversationHistoryPage, ConversationHistorySource, GenerationCapabilities, Job, OfficialMcpCapabilityCatalog, OfficialMcpCapabilityContract, OfficialMcpContextMismatch, OfficialMcpContractInspection, OfficialMcpProject, OfficialMcpProjectPage, OfficialMcpStatus, PlatformCatalogSnapshot, PlatformConversation, PlatformPortrait, PlatformPortraitDeleteProgress, PlatformPortraitDeleteResult, PlatformProjectCreateInput, PlatformResult, PlatformResultSource, Project, ProjectMode, ReferenceAsset, SessionState } from "../../shared/contracts";
+import type { ExecutionOutcome as AdapterOutcome } from "../execution-outcome";
 import { OfficialOAuth } from "./oauth";
-import { OfficialMcpTransport, type JsonObject } from "./transport";
+import { OfficialMcpTransport, officialToolWasNotDispatched, type JsonObject } from "./transport";
 import { OfficialRuntime } from "./runtime";
-import { officialJobRequestRouteFailure, officialJobRouteFailure, planOfficialJob, type OfficialContext } from "./plan";
+import { officialJobRequestRouteFailure, officialJobRouteFailure, planOfficialJob, type OfficialContext, type OfficialMaterial } from "./plan";
 import { OfficialSubmissionReconciler } from "./reconciliation";
 import { parseOfficialTaskResult } from "./results";
 import type { OfficialSubmissionCandidatePage } from "../../shared/generation-reconciliation";
 import { officialRequestProperties, preflightOfficialRequest, validateOfficialRequest } from "./request-contract";
 import { inspectOfficialCreateContract } from "./contract-inspection";
 import { inspectOfficialModelContract, officialModelCategory } from "./model-inspection";
+import { officialImageUploadIssue, officialMaterialUploadFailure } from "./material-contract";
+import { assertNativeImageConstraints, officialImageConstraints } from "./image-constraints";
+import { assertPreparedPortraitUpload, preparePortraitImageUpload, type PreparedPortraitImage } from "./portrait-image-upload";
+import { inspectOfficialOptionTransmission } from "./option-transmission";
 import { parseOfficialContextResponse } from "./context-response";
-import { officialCreateIds, officialReturnedIdEvidence, verifyOfficialCreateReceipt, verifyOfficialTaskDetailReceipt } from "./create-receipt";
+import { officialCreateIds, officialInputMismatches, officialReturnedIdEvidence, verifyOfficialCreateReceipt, verifyOfficialTaskDetailReceipt } from "./create-receipt";
+import type { OfficialReceiptInspection } from "../../shared/official-receipt-inspection";
 import { officialReceiptContextSession } from "../../shared/official-receipt";
 import { generationRequestIdentity, generationTargetIdentity } from "../../shared/generation-receipt-target";
 import { inspectOfficialCapabilityContract, officialCapabilityCodes } from "./capability-inspection";
 import { officialMaterialDetailContractFailure, resolveOfficialUploadedMaterial } from "./uploaded-material";
 import { officialCreatePlanningContract } from "./documented-history";
+import { requiredVerifiedOptionReadback, verifiedOptionReadbackFailure } from "./verified-generation-options";
+import { readOfficialMaterialLibrary } from "./material-library";
+import { findOfficialProjectMaterial } from "./project-material-membership";
+import { OfficialHistoryBindings } from "../../core/official-history-bindings";
+import { localOfficialHistoryEntry, parseOfficialCreationSnapshot, parseOfficialHistoryPage } from "./conversation-history";
+import { ResultHistoryEdits, type ResultHistoryEvidence } from "./result-history-edit";
+import { officialHistoryDetailTargets, supplementOfficialHistoryDetails } from "./history-task-detail";
+import { exactOfficialProjectMetadata, officialCustomerId, officialProjectCatalog, parseOfficialProjectDirectory } from "./project-directory";
+import { OfficialConversations } from "./conversations";
+import { platformPortraitRows, readOfficialPortraits, readOfficialPublicPortraitPage, type OfficialPortraitRecord } from "./portrait-library";
+import type { PublicPortraitPage, PublicPortraitPageInput } from "../../shared/contracts";
+import { officialPortraitRegistration, parseOfficialPortraitCreate, parseOfficialPortraitQuery, type OfficialPortraitReviewItem } from "./portrait-review";
+import { retryOfficialRead } from "./read-retry";
+import { officialPhaseTimer } from "./phase-timing";
+import { officialPortraitAssetValue, officialOrderedMaterialReadbackFailure } from "./portrait-generation";
+import { readOfficialToolCatalog } from "./tool-catalog";
+import type { OfficialMcpToolCatalog } from "../../shared/contracts";
+import { planDraftUpgrade, validateDraftUpgradeInput } from "./draft-upgrade";
+import type { DraftUpgradeInput } from "../../shared/draft-upgrade";
 
-type Transport = Pick<OfficialMcpTransport, "callTool" | "reset">;
+type Transport = Pick<OfficialMcpTransport, "callTool" | "reset"> & Partial<Pick<OfficialMcpTransport, "listTools">>;
 type OAuth = Pick<OfficialOAuth, "store" | "connecting" | "connect" | "disconnect" | "accessToken">;
 type Runtime = Pick<OfficialRuntime, "available" | "install" | "upload"> & Partial<Pick<OfficialRuntime, "drain">>;
 const CONTEXT_KEY = "official_mcp_context_v1", ENABLED_KEY = "official_mcp_enabled_v1";
 const modelInspectionStamp = (value: Project) => JSON.stringify([value.modelName, value.mode, value.platformUrl]);
-
-async function assertUploadSnapshot(reference: ReferenceAsset): Promise<void> {
-  try {
-    const stat = await fs.promises.lstat(reference.filePath);
-    if (!stat.isFile() || stat.size !== reference.fileSize) throw new Error("Snapshot is not the approved file");
-    const hash = crypto.createHash("sha256");
-    for await (const chunk of fs.createReadStream(reference.filePath)) hash.update(chunk);
-    if (hash.digest("hex") !== reference.sha256) throw new Error("Snapshot digest changed");
-  } catch {
-    // Never expose a local path or treat unreadable/replaced bytes as a safe
-    // upload. A post-upload failure must leave its pending receipt intact.
-    throw new AppError("REFERENCE_CHANGED", "素材快照发生变化或无法校验，官方通道已停止提交；未自动重复上传或生成");
-  }
-}
 
 function collectObjects(value: unknown, match: (value: JsonObject) => boolean): JsonObject[] {
   if (!value || typeof value !== "object") return [];
@@ -58,17 +69,42 @@ export class OfficialMcpService {
   private contextMismatch: OfficialMcpContextMismatch | undefined;
   private busy = false;
   private accountLabel = "";
+  private verifiedUserId = "";
   private lastRoute = "尚未使用官方通道";
   private directoryRevision = 0;
   private recoveryRevision = 0;
   private readonly directoryChoices = new Map<string, { project: OfficialMcpProject; at: number }>();
   private readonly capabilityChoices = new Map<string, { apiCode: string; at: number; stamp: string }>();
+  private readonly pendingResultReads = new Map<string, Promise<PlatformResult[]>>();
+  private readonly pendingHistoryReads = new Map<string, Promise<ConversationHistoryPage>>();
+  private readonly pendingModelReads = new Map<string, Promise<GenerationCapabilities>>();
   private readonly reconciler: OfficialSubmissionReconciler;
+  private readonly resultHistoryEdits: ResultHistoryEdits;
+  private readonly draftUpgradeChoices = new Map<string, { input: DraftUpgradeInput; stamp: string; projectStamp: string; key: string; prompt: string; parameters: JsonObject; at: number }>();
 
   constructor(private readonly service: XinyingService, private readonly oauth: OAuth, private readonly runtime: Runtime = new OfficialRuntime(service.paths.dataDir), transport?: Transport,
     private readonly assertSubmissionAllowed: (job: Job) => void = () => undefined) {
     this.transport = transport ?? new OfficialMcpTransport(() => oauth.accessToken());
     this.reconciler = new OfficialSubmissionReconciler(service);
+    this.resultHistoryEdits = new ResultHistoryEdits(service, result => this.readResultHistoryEvidence(result));
+  }
+
+  /** Local admission hint only, not a receipt or authorization check. Workers
+   * must not start Runtime/status probes merely to wait behind an active read.
+   * Each operation still owns and verifies its own synchronous busy gate. */
+  isBusy(): boolean { return this.busy; }
+
+  /** Cooperative read lease: finish one bounded request, then yield to queued
+   * generation. Never hold channel ownership across an entire library/history. */
+  private async backgroundRead<T>(kind: "LIBRARY" | "HISTORY", assertCurrent: () => void, action: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; this.busy || this.service.nextQueuedJob(); attempt++) {
+      assertCurrent();
+      if (attempt >= 120) throw new AppError(`OFFICIAL_${kind}_WAIT_TIMEOUT`, "官方通道正在优先处理生成，后台读取等待已结束；原缓存保留，请稍后重试");
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    assertCurrent(); this.busy = true;
+    try { const result = await action(); assertCurrent(); return result; }
+    finally { this.busy = false; }
   }
 
   private read<T>(key: string, fallback: T): T {
@@ -89,6 +125,47 @@ export class OfficialMcpService {
   private write(key: string, value: unknown): void {
     this.service.database.db.prepare(`INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?)
       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`).run(key, JSON.stringify(value), new Date().toISOString());
+  }
+  /** Called only after checking the uploaded snapshot's bytes. Confirmation
+   * and clearing its pending receipt must commit together, including wake hints.
+   * A returned-but-unverified receipt remains durable and is never replayed. */
+  private confirmUpload(jobId: string, reference: ReferenceAsset, context: OfficialContext, materialId: number, assertCurrent: () => void): void {
+    this.service.database.transaction(() => {
+      assertCurrent();
+      const pending = this.service.getJob(jobId).parameters.officialUploadPending as JsonObject | undefined;
+      if (!Number.isSafeInteger(materialId) || materialId <= 0 || !pending || typeof pending !== "object" || Array.isArray(pending)
+        || Object.keys(pending).length !== 3 || pending.sha256 !== reference.sha256 || pending.projectId !== context.project_id || pending.returnedMaterialId !== materialId) {
+        throw new AppError("OFFICIAL_UPLOAD_UNKNOWN", "原上传回执与本次素材不一致，未确认缓存、重新上传或提交生成");
+      }
+      const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
+      const key = `official_upload:${actor}:${context.project_id}:${reference.sha256}`, existing = this.confirmedUploadId(key);
+      if (existing !== null && existing !== materialId) throw new AppError("OFFICIAL_UPLOAD_CACHE_INVALID", "原官方素材缓存与返回编号冲突，未覆盖缓存、重新上传或提交生成");
+      this.write(key, materialId);
+      this.patch(jobId, { officialUploadPending: null });
+    });
+  }
+  private async preparePortraitUpload(job: Job, reference: ReferenceAsset, guard: () => void): Promise<PreparedPortraitImage> {
+    const prepared = await preparePortraitImageUpload(reference, path.join(this.service.paths.jobSnapshotsDir, job.id), guard);
+    if (prepared.copy) {
+      const prior = this.service.getJob(job.id).parameters.officialImageUploadCopies;
+      if (prior !== undefined && (!Array.isArray(prior) || prior.length > 100)) throw new AppError("REFERENCE_CHANGED", "原上传副本记录无法核验，未重新上传");
+      const copies = (prior ?? []) as JsonObject[], existing = copies.find(copy => copy?.referenceId === reference.id);
+      if (existing && JSON.stringify(existing) !== JSON.stringify(prepared.copy)) throw new AppError("REFERENCE_CHANGED", "原人像上传副本发生变化，未替换缓存或重新上传");
+      if (!existing) {
+        guard(); this.patch(job.id, { officialImageUploadCopies: [...copies, prepared.copy] });
+        this.service.addJobEvent(job.id, "info", "OFFICIAL_IMAGE_UPLOAD_RESIZED", `参考图片 ${prepared.copy.sourceWidth} × ${prepared.copy.sourceHeight} 超出人像审核尺寸，已制作 ${prepared.copy.width} × ${prepared.copy.height} 等比上传副本；原图、顺序和审核设置不变`, { ...prepared.copy });
+      }
+    }
+    return prepared;
+  }
+  private creationIntent(key: string, states: string[]): JsonObject | null {
+    const row = this.service.database.db.prepare("SELECT value_json FROM settings WHERE key=?").get(key) as { value_json: string } | undefined;
+    if (!row) return null;
+    try {
+      const value = JSON.parse(row.value_json);
+      if (value && typeof value === "object" && !Array.isArray(value) && states.includes(value.state)) return value;
+    } catch { /* A corrupt sent intent is not permission to repeat a create. */ }
+    throw new AppError("OFFICIAL_PROJECT_CREATE_UNKNOWN", "原创建意图记录损坏，无法排除已经创建；未自动重试，请先核对原请求");
   }
 
   async status(): Promise<OfficialMcpStatus> {
@@ -111,11 +188,105 @@ export class OfficialMcpService {
         ? { contractInspection: structuredClone(this.contractInspection) } : {}) };
   }
 
-  private remoteId(project: Project): string {
+  /** Cheap, local authorization projection. Dashboard refresh must not start
+   * Runtime, inspect a browser session or imply a fresh remote health check. */
+  clientSessionState(): SessionState {
+    const base = { source: "official-mcp" as const, url: "", checkedAt: new Date().toISOString() };
+    if (this.oauth.connecting) return { ...base, status: "needs-human", reason: "官方 OAuth 授权进行中，请完成浏览器授权" };
+    if (!this.oauth.store.read()) return { ...base, status: "logged-out", reason: "尚未保存官方 MCP 授权，请在连接设置中连接心影" };
+    if (this.read(ENABLED_KEY, true) !== true) return { ...base, status: "unknown", reason: "官方 MCP 通道已停用，授权保留；未改走网页" };
+    let context: OfficialContext | null;
+    try { context = parseOfficialContextResponse({ active_context: this.read(CONTEXT_KEY, null) }); }
+    catch { return { ...base, status: "needs-human", reason: "本机保存的官方会话无法核实，请在连接设置中核对；未重新授权或切换项目" }; }
+    if (!context || context.mode !== "capability") return { ...base, status: "needs-human", reason: "官方授权已保存，请在连接设置中绑定通用能力会话，无需重复扫码" };
+    if (this.contextMismatch) return { ...base, status: "needs-human", reason: "官方返回的会话与原绑定不一致，请在连接设置中核对；未切换会话" };
+    return { ...base, status: "logged-in", ...(this.accountLabel ? { accountLabel: this.accountLabel } : {}),
+      reason: "官方 MCP 授权和会话已保存在本机；这不是实时联网检测，提交前仍核对授权、目标和能力" };
+  }
+
+  /** Read only the official model category for the requested mode. Model
+   * metadata is a declaration, NOT proof its CREATE transport supports it. */
+  async generationCapabilities(mode: ProjectMode = "reference-to-video"): Promise<GenerationCapabilities> {
+    if (!["text-to-video", "image-to-video", "reference-to-video", "first-last-frame", "image-generation"].includes(mode)) throw new AppError("OFFICIAL_MODEL_MODE", "生成模式无效，未查询其他模型");
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影，再读取模型选项");
+    const stamp = this.capabilityStamp(this.capabilityOriginal());
+    const key = JSON.stringify([stamp, mode]), existing = this.pendingModelReads.get(key);
+    if (existing) return existing;
+    if (this.pendingModelReads.size >= 4) throw new AppError("OFFICIAL_MODEL_QUEUE_FULL", "已有模型选项查询等待处理，请等待本次完成；不会修改参数或重复提交生成");
+    const pending = this.readModelOptionsWhenIdle(mode, stamp);
+    this.pendingModelReads.set(key, pending);
+    try { return await pending; }
+    finally { if (this.pendingModelReads.get(key) === pending) this.pendingModelReads.delete(key); }
+  }
+
+  /** Read-only quick-image-edit preflight. Uses the actual planner, not a
+   * catalog boolean. No runtime lease, upload, CREATE or binding mutation. */
+  async inspectImageEdit(job: Job): Promise<void> {
+    if (job.parameters.mode !== "image-generation" || job.references.length !== 1) throw new AppError("IMAGE_EDIT_INVALID", "快捷改图必须只引用当前一张原图");
+    if (!this.read(ENABLED_KEY, true) || !this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方 MCP；未上传或生成");
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，请稍后再试；未上传或生成");
+    const stamp = this.capabilityStamp(this.capabilityOriginal());
+    this.busy = true;
     try {
-      const url = new URL(project.platformUrl);
-      return url.protocol === "https:" && ["blueaivideo.com", "www.blueaivideo.com"].includes(url.hostname) ? url.searchParams.get("projectId") ?? "" : "";
-    } catch { return ""; }
+      const context = await this.capabilityContext(stamp);
+      const fail = (reason: string | null | undefined) => { if (reason) throw new AppError("OFFICIAL_IMAGE_EDIT_UNAVAILABLE", reason); };
+      fail(officialJobRouteFailure(job, context));
+      const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
+      if (job.parameters.reuseSourceOfficialActor !== actor) fail("改图须使用原官方连接身份；未切换账号或生成");
+      const document = await this.apiDocs("t2v_session_task_create", context);
+      const contract = officialCreatePlanningContract(document);
+      if (!contract) throw new AppError("OFFICIAL_IMAGE_EDIT_UNAVAILABLE", "官方生成契约无法安全解析；未上传或生成");
+      fail(officialJobRequestRouteFailure(job, contract.properties));
+      const models = await this.models(context, officialModelCategory("image-generation"));
+      const plan = planOfficialJob(job, context, models, contract.properties, new Set());
+      if (!plan.supported) throw new AppError("OFFICIAL_IMAGE_EDIT_UNAVAILABLE", plan.reason);
+      await assertNativeImageConstraints(plan.materials.flatMap(item => item.reference ? [item.reference] : []), models.find(model => model.model_variant === plan.body.model_variant), () => this.assertCapabilityScope(stamp));
+      fail(preflightOfficialRequest(document.request_schema, plan.body, plan.materials));
+      const detail = await this.apiDocs("material_detail", context);
+      for (const item of plan.materials) if (item.reference) fail(officialMaterialDetailContractFailure(detail, undefined, item.reference.mimeType));
+      this.assertCapabilityScope(stamp);
+    } finally { this.busy = false; }
+  }
+
+  /** Workbench, AI, MCP and CLI share this read. Waiting must not seize an
+   * active upload/CREATE, switch its context or turn a failed read into an
+   * empty catalog. Only identical in-flight modes are coalesced. */
+  private async readModelOptionsWhenIdle(mode: ProjectMode, stamp: string): Promise<GenerationCapabilities> {
+    for (let attempt = 0; this.busy; attempt++) {
+      this.assertCapabilityScope(stamp);
+      if (attempt >= 120) throw new AppError("OFFICIAL_MODEL_WAIT_TIMEOUT", "官方通道仍在上传、审核或同步，模型选项等待已结束；已选参数保留，请稍后再同步");
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    this.assertCapabilityScope(stamp);
+    this.busy = true;
+    try {
+      const context = await this.capabilityContext(stamp);
+      const models = await this.models(context, officialModelCategory(mode));
+      this.assertCapabilityScope(stamp);
+      // Directory support is not evidence of a usable CREATE field. Read the
+      // cached official contract too; a failed read remains unconfirmed rather
+      // than changing settings or hiding the successfully read model catalog.
+      let createDocument: JsonObject | null = null;
+      try { createDocument = await this.apiDocs("t2v_session_task_create", context); }
+      catch { this.assertCapabilityScope(stamp); }
+      this.assertCapabilityScope(stamp);
+      const names = [...new Set(models.map(item => item.model_name).filter((name): name is string => typeof name === "string" && !!name.trim() && name.length <= 256))];
+      return { source: "official-mcp", mode, checkedAt: new Date().toISOString(), inspirations: {}, models: names.map(name => {
+        const inspected = inspectOfficialModelContract({ id: "model-options", modelName: name, mode }, models);
+        const supports = (field: string) => inspected.features.find(item => item.field === field)?.supported === true;
+        return { name, ...(inspected.modelVariant ? { modelVariant: inspected.modelVariant } : {}),
+          ...(inspected.unavailableReason ? { unavailableReason: inspected.unavailableReason } : {}),
+          ...(mode === "image-generation" ? { localReferenceIssue: officialImageUploadIssue(models, name, inspected.modelVariant ?? undefined) } : {}),
+          ...(mode === "image-generation" ? { imageConstraints: officialImageConstraints(models.find(model => model.model_variant === inspected.modelVariant)) } : {}),
+          autoPortraitAudit: supports("auto_portrait_audit"), promptOptimizer: supports("prompt_optimizer"),
+          draftMode: supports("is_draft"), smartBalance: supports("enhance_video_hd"), inspiration: false,
+          optionTransmission: inspectOfficialOptionTransmission(name, mode, models, createDocument) };
+      }) };
+    } finally { this.busy = false; }
+  }
+
+  private remoteId(project: Project): string {
+    return generationRequestIdentity(project.platformUrl)?.projectId ?? "";
   }
 
   /** Local, read-only projection of the exact context already confirmed by MCP. */
@@ -144,7 +315,9 @@ export class OfficialMcpService {
     const local = matches[0];
     const target = new URL(local?.platformUrl ?? "https://blueaivideo.com/avpAgent");
     target.searchParams.set("projectId", context.project_id); target.searchParams.set("sessionId", conversationId);
-    if (local) return this.service.updateProject(local.id, { platformUrl: target.toString(), historySource: null });
+    if (local) return this.service.database.transaction(() => this.service.updateProject(local.id, {
+      platformUrl: target.toString(), historySource: this.historyForTarget(local, context),
+    }));
     const catalog = this.service.getPlatformCatalog();
     const project = catalog.projects.find(item => item.id === projectId && item.remoteId === context.project_id);
     const workspace = catalog.workspaces.find(item => item.id === project?.workspaceId);
@@ -226,6 +399,21 @@ export class OfficialMcpService {
         return { selectionId, apiCode };
       });
       return { checkedAt: new Date(at).toISOString(), expiresAt: new Date(at + 10 * 60_000).toISOString(), projectId: context.project_id, sessionId: context.avp_session_id, items };
+    } finally { this.busy = false; }
+  }
+  /** Explicit native protocol discovery can reveal tools outside the business
+   * API catalog. Merely discovering a name/schema never enables its execution. */
+  async toolCatalog(): Promise<OfficialMcpToolCatalog> {
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，请稍后核对 MCP 工具目录");
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影，再查询 MCP 工具元数据");
+    const stamp = this.capabilityStamp(this.capabilityOriginal());
+    if (!this.transport.listTools) throw new AppError("OFFICIAL_TOOL_DISCOVERY_UNAVAILABLE", "当前连接组件尚无 MCP 工具目录查询入口；不是官方缺少能力，未改走其他身份或网页");
+    this.busy = true;
+    try {
+      const context = await this.capabilityContext(stamp);
+      const items = await readOfficialToolCatalog(cursor => cursor === undefined ? this.transport.listTools!() : this.transport.listTools!(cursor), () => this.assertCapabilityScope(stamp));
+      this.assertCapabilityScope(stamp);
+      return { checkedAt: new Date().toISOString(), projectId: context.project_id, sessionId: context.avp_session_id, items };
     } finally { this.busy = false; }
   }
   async inspectCapability(selectionId: string): Promise<OfficialMcpCapabilityContract> {
@@ -403,6 +591,8 @@ export class OfficialMcpService {
       throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "官方未返回原工作区/对话，未改用默认项目");
     }
     this.accountLabel = typeof result.user?.name === "string" && result.user.name.length <= 512 ? result.user.name : "";
+    this.verifiedUserId = (typeof result.user?.uid === "number" && Number.isSafeInteger(result.user.uid) && result.user.uid > 0
+      || typeof result.user?.uid === "string" && /^[1-9]\d{0,19}$/.test(result.user.uid)) ? String(result.user.uid) : "";
     return current;
   }
 
@@ -428,6 +618,330 @@ export class OfficialMcpService {
     const previous = this.read<OfficialContext | null>(CONTEXT_KEY, null);
     if (previous?.context_ref !== current.context_ref) { this.docs.clear(); this.modelCache.clear(); this.contractInspection = undefined; this.capabilityChoices.clear(); }
     this.write(CONTEXT_KEY, current);
+    this.conversationRegistry()?.remember(current);
+  }
+
+  private conversationRegistry(): OfficialConversations | null {
+    const credential = this.oauth.store.read();
+    return typeof credential?.clientId === "string" && credential.clientId
+      ? new OfficialConversations(this.service.database, crypto.createHash("sha256").update(credential.clientId).digest("hex")) : null;
+  }
+
+  /** Locally retained, server-verified contexts only. A complete website chat
+   * index mapping has not yet been verified; never scrape it here. */
+  knownConversations(projectId: string, localProjectId?: string): PlatformConversation[] {
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影再读取已核实会话；未改走网页");
+    const target = this.catalogTarget(projectId, localProjectId);
+    const current = this.read<OfficialContext | null>(CONTEXT_KEY, null);
+    const rows: PlatformConversation[] = (this.conversationRegistry()?.list(target.remoteId) ?? []).map(({ context, checkedAt }) => ({
+      id: context.avp_session_id, projectId, title: `官方 MCP 对话 · ${context.avp_session_id.slice(0, 8)}`, updatedAt: checkedAt,
+      isCurrent: current?.project_id === context.project_id && current.avp_session_id === context.avp_session_id, source: "official-mcp" as const,
+    }));
+    const bound = this.boundConversation(projectId, localProjectId);
+    if (bound && !rows.some(item => item.id === bound.id)) rows.unshift({ ...bound, isCurrent: true });
+    return rows;
+  }
+
+  /** Website history is a READ source, never an alternate execution context.
+   * Verify Pro's own MCP actor only when explicitly preparing a reuse, without
+   * selecting the website session or putting website reads on submit's path. */
+  async websiteHistoryReuseScope(localProjectId: string | null, websiteUserId: string) {
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "MCP 正在处理任务，请稍后复用；官网历史仍可独立浏览");
+    const project = localProjectId ? structuredClone(this.service.getProject(localProjectId)) : null;
+    const original = this.capabilityOriginal(), stamp = this.capabilityStamp(original);
+    const target = project ? generationTargetIdentity(project.platformUrl) : { projectId: original.project_id, sessionId: original.avp_session_id };
+    if (!target || target.projectId !== original.project_id || target.sessionId !== original.avp_session_id) throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "请先绑定这个项目的 MCP 生成会话；浏览官网历史不会自动切换生成目标");
+    const assertCurrent = () => {
+      this.assertCapabilityScope(stamp);
+      if (project && JSON.stringify(this.service.getProject(project.id)) !== JSON.stringify(project)) throw new AppError("WEBSITE_HISTORY_TARGET_CHANGED", "读取期间草稿或生成目标已变化，未覆盖当前内容");
+    };
+    this.busy = true;
+    try {
+      await this.capabilityContext(stamp); assertCurrent();
+      if (!this.verifiedUserId || this.verifiedUserId !== websiteUserId) throw new AppError("WEBSITE_HISTORY_ACCOUNT_MISMATCH", "官网历史登录账号与 MCP 账号不一致或身份未确认；未复用素材或切换账号");
+      const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
+      return { actor, target, assertCurrent };
+    } finally { this.busy = false; }
+  }
+
+  private catalogTarget(projectId: string, localProjectId?: string): { remoteId: string; local?: Project } {
+    if (typeof projectId !== "string" || !projectId || projectId.length > 512) throw new AppError("OFFICIAL_PROJECT_REQUIRED", "请选择已核实的心影项目");
+    const catalog = this.service.getPlatformCatalog().projects.find(item => item.id === projectId);
+    const locals = localProjectId ? [this.service.getProject(localProjectId)] : this.service.listProjects().filter(item => item.platformProjectId === projectId);
+    if (locals.some(item => item.platformProjectId !== projectId) || new Set(locals.map(item => this.remoteId(item))).size > 1) {
+      throw new AppError("OFFICIAL_LOCAL_PROJECT_AMBIGUOUS", "本地项目与所选目录不一致，未改动草稿或会话");
+    }
+    const remoteId = catalog?.remoteId || (catalog && generationRequestIdentity(catalog.homeUrl)?.projectId) || (locals[0] && this.remoteId(locals[0]));
+    if (!remoteId || locals.some(item => this.remoteId(item) !== remoteId)) throw new AppError("OFFICIAL_PROJECT_REQUIRED", "未核实所选项目的官方编号，未打开网页或新建会话");
+    if (locals.length > 1 && !localProjectId) return { remoteId };
+    return { remoteId, local: locals[0] };
+  }
+
+  /** Explicit user sync: complete every returned page before one atomic local
+   * catalog update. No context switch, browser, or local draft mutation. */
+  async syncProjectCatalog(): Promise<PlatformCatalogSnapshot> {
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影再同步空间与项目");
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，请稍后同步目录");
+    this.busy = true;
+    const original = this.read<OfficialContext | null>(CONTEXT_KEY, null), stamp = this.capabilityStamp(original), revision = this.directoryRevision;
+    const previous = this.service.getPlatformCatalog(), snapshot = JSON.stringify(previous);
+    const assertCurrent = () => {
+      this.assertCapabilityScope(stamp);
+      if (revision !== this.directoryRevision || JSON.stringify(this.service.getPlatformCatalog()) !== snapshot) throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "同步期间连接或本地目录已变化，未保存迟到目录");
+    };
+    try {
+      const items: OfficialMcpProject[] = [], seen = new Set<string>();
+      let total: number | undefined;
+      for (let page = 1; page <= 500; page++) {
+        assertCurrent();
+        const result = await this.transport.callTool("browse_contexts", { query: "", page, page_size: 200 });
+        assertCurrent();
+        const parsed = parseOfficialProjectDirectory(result, page, 200);
+        if (total !== undefined && total !== parsed.total) throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "官方目录在分页期间发生变化，请重新同步；未保存部分结果");
+        total = parsed.total;
+        for (const item of parsed.items) {
+          if (seen.has(item.contextRef) || items.some(value => value.projectId === item.projectId)) throw new AppError("OFFICIAL_DIRECTORY_INVALID", "官方目录分页存在重复项目，未猜测遗漏或覆盖目录");
+          seen.add(item.contextRef); items.push(item);
+        }
+        if (parsed.hasMore) continue;
+        if (items.length !== total) throw new AppError("OFFICIAL_DIRECTORY_INVALID", "官方目录分页数量不完整，未保存部分结果");
+        const catalog = officialProjectCatalog(items, previous, this.service.listProjects(), original?.project_id ?? "", new Date().toISOString());
+        assertCurrent();
+        const saved = this.service.syncPlatformCatalog(catalog);
+        for (const item of items) this.directoryChoices.set(item.contextRef, { project: item, at: Date.now() });
+        while (this.directoryChoices.size > 500) this.directoryChoices.delete(this.directoryChoices.keys().next().value!);
+        return saved;
+      }
+      throw new AppError("OFFICIAL_DIRECTORY_INVALID", "官方目录超过本次同步上限，未保存部分结果，请使用官方项目搜索");
+    } finally { this.busy = false; }
+  }
+
+  /** An explicit selection of a remembered server-issued session is a resume,
+   * not just a read of whichever session is active. Never synthesize a ref or
+   * use a workspace-only ref as an arbitrary website-session resolver. */
+  private async verifySelectedConversation(remoteId: string, sessionId: string, assertCurrent: () => void): Promise<OfficialContext> {
+    const stored = this.read<OfficialContext | null>(CONTEXT_KEY, null);
+    const expected = stored?.project_id === remoteId && stored.avp_session_id === sessionId ? stored
+      : this.conversationRegistry()?.lookup(remoteId, sessionId);
+    if (expected) {
+      let selected = expected;
+      if (stored?.project_id === remoteId && stored.avp_session_id !== sessionId) {
+        assertCurrent();
+        // This is the user's exact saved-session selection, not recovery after
+        // a rejected read. The official ref is passed unchanged. Omitting
+        // new_session is essential: selection must never request rotation.
+        const result = await this.transport.callTool("switch_context", { context_ref: expected.context_ref, mode: "capability" });
+        assertCurrent();
+        const resumed = parseOfficialContextResponse(result);
+        if (!resumed || resumed.project_id !== remoteId || resumed.avp_session_id !== sessionId || resumed.mode !== "capability") {
+          this.noteContextMismatch(expected, resumed, "restore");
+          throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "官方未续接所选的精确项目和会话，远端切换结果待核对；本地原绑定保留，未另建或改投其他会话");
+        }
+        selected = resumed;
+      }
+      // Official switch_context documents cross-workspace rotation/archive.
+      // Selecting an EXISTING session is not consent to that side effect. For
+      // another project (or a missing active binding), only accept an exact
+      // read using its previously issued ref; never switch/create to probe it.
+      // Use a renewed ref only after the switch response independently names
+      // the requested identity, then require a separate exact readback.
+      const confirmed = await this.verifyContext(selected); assertCurrent();
+      if (!confirmed || confirmed.mode !== "capability") throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "官方未确认所选项目、会话及能力模式，原绑定保留");
+      return confirmed;
+    }
+    // A fresh workspace reference may resolve an existing server-side session
+    // not yet remembered by this installation. This is a READ, not a switch:
+    // accept it only if the server independently returns the EXACT requested
+    // session. Never append a website ID to the workspace ref, adopt its default
+    // session, or use switch_context (which may archive/create sessions).
+    const directory = parseOfficialProjectDirectory(await this.transport.callTool("browse_contexts", { query: remoteId, page: 1, page_size: 200 }), 1, 200);
+    assertCurrent();
+    const choices = directory.items.filter(item => item.projectId === remoteId);
+    if (directory.hasMore || directory.items.length !== directory.total || choices.length !== 1) throw new AppError("OFFICIAL_CONVERSATION_UNVERIFIED", "官方目录未完整且唯一确认所选项目；原生成目标保留，未新建对话");
+    const result = await this.transport.callTool("get_current_context", { context_ref: choices[0].contextRef }); assertCurrent();
+    const confirmed = parseOfficialContextResponse(result);
+    if (!confirmed || confirmed.project_id !== remoteId || confirmed.avp_session_id !== sessionId || confirmed.mode !== "capability") {
+      throw new AppError("OFFICIAL_CONVERSATION_UNVERIFIED", "官方 MCP 未返回所选旧对话的精确绑定，仍可查看历史；原生成目标保留，未另建或改投其他对话");
+    }
+    return confirmed;
+  }
+
+  async resolveConversation(projectId: string, sessionId: string): Promise<string> {
+    return (await this.selectLocalConversation(projectId, sessionId, false)).url;
+  }
+
+  private historyForTarget(project: Project, context: OfficialContext) {
+    if (!project.historySource) return null;
+    const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
+    return new OfficialHistoryBindings(this.service.database).retarget(project.id, project.historySource, actor,
+      { remoteProjectId: context.project_id, sessionId: context.avp_session_id });
+  }
+
+  private async selectLocalConversation(projectId: string, sessionId: string, updateLocal: boolean): Promise<{ url: string; project?: Project }> {
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影再选择会话");
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，请稍后选择会话");
+    const project = structuredClone(this.service.getProject(projectId)), target = generationRequestIdentity(project.platformUrl);
+    if (!target || typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{1,512}$/.test(sessionId)) throw new AppError("OFFICIAL_CONVERSATION_UNVERIFIED", "项目或会话编号无效，未选择其他会话");
+    const stored = this.read<OfficialContext | null>(CONTEXT_KEY, null);
+    const stamp = this.capabilityStamp(stored);
+    const assertCurrent = () => {
+      this.assertCapabilityScope(stamp);
+      if (JSON.stringify(this.service.getProject(projectId)) !== JSON.stringify(project)) throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "等待期间工作台已变化，未覆盖当前草稿或会话");
+    };
+    this.busy = true;
+    try {
+      const confirmed = await this.verifySelectedConversation(target.projectId, sessionId, assertCurrent); assertCurrent();
+      const url = new URL(project.platformUrl); url.searchParams.set("sessionId", sessionId);
+      return this.service.database.transaction(() => {
+        assertCurrent(); this.rememberContext(confirmed);
+        return { url: url.toString(), ...(updateLocal ? { project: this.service.updateProject(projectId, {
+          platformUrl: url.toString(), historySource: this.historyForTarget(project, confirmed),
+        }) } : {}) };
+      });
+    } finally { this.busy = false; }
+  }
+
+  async openPlatformConversation(projectId: string, sessionId?: string, localProjectId?: string): Promise<Project> {
+    const target = this.catalogTarget(projectId, localProjectId);
+    if (!target.local && this.service.listProjects().filter(item => item.platformProjectId === projectId).length > 1) {
+      throw new AppError("OFFICIAL_LOCAL_PROJECT_AMBIGUOUS", "该项目有多个本地草稿，请先明确选择具体草稿");
+    }
+    if (sessionId !== undefined) {
+      if (typeof sessionId !== "string" || !/^[A-Za-z0-9_-]{1,512}$/.test(sessionId)) throw new AppError("OFFICIAL_CONVERSATION_UNVERIFIED", "会话编号无效，未选择其他会话");
+      if (!target.local) return this.bindRememberedConversation(projectId, target.remoteId, sessionId);
+      return (await this.selectLocalConversation(target.local.id, sessionId, true)).project!;
+    }
+    if (target.local) { await this.createConversation(target.local.id); return this.service.getProject(target.local.id); }
+    // A directory entry is required for an unbound project. Lookup is exact
+    // and read-only; only the explicit new-conversation action may create.
+    const catalogSnapshot = JSON.stringify(this.service.getPlatformCatalog());
+    const assertUnbound = () => {
+      if (JSON.stringify(this.service.getPlatformCatalog()) !== catalogSnapshot || this.service.listProjects().some(item => item.platformProjectId === projectId || this.remoteId(item) === target.remoteId)) {
+        throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "等待期间项目目录或本地草稿已变化，未覆盖新绑定；如新建请求已发出，请先核对会话");
+      }
+    };
+    const page = await this.projects(target.remoteId, 1); assertUnbound();
+    const matches = page.items.filter(item => item.projectId === target.remoteId);
+    if (matches.length !== 1) throw new AppError("OFFICIAL_PROJECT_UNAVAILABLE", "官方目录未唯一确认所选项目，未新建或选择其他项目");
+    const catalog = this.service.getPlatformCatalog();
+    const entry = catalog.projects.find(item => item.id === projectId)!;
+    const workspace = catalog.workspaces.find(item => item.id === entry.workspaceId);
+    if (!workspace) throw new AppError("OFFICIAL_PROJECT_REQUIRED", "所选项目缺少已核实空间，未新建");
+    await this.bindNewConversation(null, matches[0], false);
+    assertUnbound();
+    const context = this.capabilityOriginal(), url = new URL("https://blueaivideo.com/avpAgent");
+    url.searchParams.set("projectId", context.project_id); url.searchParams.set("sessionId", context.avp_session_id);
+    return this.service.bindPlatformProject({ project: entry, workspace, generationUrl: url.toString() });
+  }
+
+  /** An exact server-verified session can be selected before this project has
+   * a local draft. A website ID alone is never sufficient to commit binding. */
+  private async bindRememberedConversation(projectId: string, remoteId: string, sessionId: string): Promise<Project> {
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影再选择会话");
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，请稍后选择会话");
+    const stamp = this.capabilityStamp(this.read<OfficialContext | null>(CONTEXT_KEY, null));
+    const catalog = this.service.getPlatformCatalog(), snapshot = JSON.stringify(catalog);
+    const entry = catalog.projects.find(item => item.id === projectId && item.remoteId === remoteId);
+    const workspace = catalog.workspaces.find(item => item.id === entry?.workspaceId);
+    if (!entry?.available || !workspace?.available) throw new AppError("OFFICIAL_PROJECT_REQUIRED", "请先选择有效官网项目及空间");
+    const assertCurrent = () => {
+      this.assertCapabilityScope(stamp);
+      if (JSON.stringify(this.service.getPlatformCatalog()) !== snapshot || this.service.listProjects().some(item => item.platformProjectId === projectId || this.remoteId(item) === remoteId)) {
+        throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "核对期间项目目录或草稿绑定已变化，未覆盖新绑定");
+      }
+    };
+    this.busy = true;
+    try {
+      const confirmed = await this.verifySelectedConversation(remoteId, sessionId, assertCurrent); assertCurrent();
+      const url = new URL("https://blueaivideo.com/avpAgent");
+      url.searchParams.set("projectId", remoteId); url.searchParams.set("sessionId", sessionId);
+      return this.service.database.transaction(() => {
+        assertCurrent(); this.rememberContext(confirmed);
+        return this.service.bindPlatformProject({ project: entry, workspace, generationUrl: url.toString() });
+      });
+    } finally { this.busy = false; }
+  }
+
+  /** Human OAuth project creation. Display labels never stand in for remote
+   * customer IDs; the SA-only creation_type is not silently sent or ignored. */
+  async createPlatformProject(input: PlatformProjectCreateInput): Promise<Project> {
+    if (!input || typeof input.name !== "string" || !input.name.trim() || input.name.trim().length > 200 || /[\u0000-\u001f\u007f]/.test(input.name)
+      || typeof input.workspaceId !== "string" || typeof input.customer !== "string" || input.customer.length > 512 || typeof input.creationType !== "string"
+      || input.requestId !== undefined && (typeof input.requestId !== "string" || !/^[a-f0-9-]{36}$/i.test(input.requestId))) throw new AppError("OFFICIAL_PROJECT_INPUT", "项目创建参数无效，未创建项目");
+    if (input.creationType.trim()) throw new AppError("OFFICIAL_PROJECT_CREATION_TYPE_UNSUPPORTED", "官方当前仅为服务账号公开 creation_type，个人 OAuth 不接受自定义视频创作类型；未忽略所选类型或改走网页");
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影再创建项目");
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，请稍后创建项目");
+    const catalog = this.service.getPlatformCatalog(), workspace = catalog.workspaces.find(value => value.id === input.workspaceId && value.available);
+    const anchors = catalog.projects.filter(value => value.workspaceId === input.workspaceId && value.available && value.remoteId);
+    if (!workspace || !anchors.length || !catalog.officialDirectory?.complete) throw new AppError("OFFICIAL_PROJECT_WORKSPACE_UNVERIFIED", "请先通过官方 MCP 同步所选空间的项目目录，再创建项目；空空间的身份映射尚待官方核实");
+    const original = this.capabilityOriginal(), stamp = this.capabilityStamp(original), catalogStamp = JSON.stringify(catalog);
+    const assertCurrent = () => {
+      this.assertCapabilityScope(stamp);
+      if (JSON.stringify(this.service.getPlatformCatalog()) !== catalogStamp) throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "创建期间目录已变化，未采用其他空间或自动重建项目");
+    };
+    const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
+    const fingerprint = crypto.createHash("sha256").update(JSON.stringify([actor, input.workspaceId, input.name.trim(), input.customer.trim(), ""])).digest("hex");
+    const key = `official_project_create_v1:${input.requestId || fingerprint}`;
+    const prior = this.creationIntent(key, ["sending", "project-confirmed", "binding", "completed"]);
+    if (prior) {
+      if (prior.fingerprint !== fingerprint) throw new AppError("OFFICIAL_PROJECT_REQUEST_CONFLICT", "此创建请求编号已用于其他参数，未创建项目");
+      if (prior.state === "completed" && typeof prior.localProjectId === "string") return this.service.getProject(prior.localProjectId);
+      throw new AppError("OFFICIAL_PROJECT_CREATE_UNKNOWN", "此前创建请求已经发出；请先同步目录核对已创建项目，未重复创建或新建未知会话");
+    }
+    this.busy = true;
+    let createdId = "";
+    try {
+      const context = await this.capabilityContext(stamp); assertCurrent();
+      const anchor = anchors.find(value => value.remoteId === context.project_id) ?? anchors[0];
+      const directory = parseOfficialProjectDirectory(await this.transport.callTool("browse_contexts", { query: anchor.remoteId, page: 1, page_size: 200 }), 1, 200);
+      assertCurrent();
+      const choices = directory.items.filter(value => value.projectId === anchor.remoteId);
+      if (choices.length !== 1) throw new AppError("OFFICIAL_PROJECT_WORKSPACE_UNVERIFIED", "官方目录未唯一确认所选空间，未创建项目");
+      const choice = choices[0];
+      if ((workspace.kind === "team") !== Boolean(choice.teamId)) throw new AppError("OFFICIAL_PROJECT_WORKSPACE_UNVERIFIED", "官方空间类型与本地目录不一致，未创建项目");
+      const [listDocument, createDocument] = await Promise.all([this.apiDocs("project_list", context), this.apiDocs("project_create", context)]); assertCurrent();
+      if (listDocument.operation !== "query" || createDocument.operation !== "create") throw new AppError("OFFICIAL_PROJECT_CONTRACT", "官方项目查询或创建契约不兼容，未创建项目");
+      const lookup = { project_id: anchor.remoteId, ...(choice.teamId ? { team_id: choice.teamId } : {}), group_id: choice.groupId };
+      if (validateOfficialRequest(listDocument.request_schema, lookup)) throw new AppError("OFFICIAL_PROJECT_CONTRACT", "官方项目查询参数未通过完整契约校验");
+      const metadata = await this.api("project_list", lookup, context, assertCurrent); assertCurrent();
+      const template = exactOfficialProjectMetadata(metadata, anchor.remoteId);
+      if (template.team_id !== choice.teamId || template.group_id !== choice.groupId) throw new AppError("OFFICIAL_PROJECT_WORKSPACE_UNVERIFIED", "官方项目的团队或组织与所选空间冲突，未创建项目");
+      const body = { project_name: input.name.trim(), app_domain: template.app_domain, group_id: choice.groupId,
+        ...(choice.teamId ? { team_id: choice.teamId } : {}), ...(input.customer.trim() ? { client_id: officialCustomerId(metadata, choice, input.customer.trim()) } : {}) };
+      if (validateOfficialRequest(createDocument.request_schema, body)) throw new AppError("OFFICIAL_PROJECT_CONTRACT", "官方项目创建参数未通过完整契约校验，未创建项目");
+      assertCurrent();
+      this.write(key, { state: "sending", fingerprint, workspaceId: input.workspaceId });
+      const response = await this.api("project_create", body, context, assertCurrent);
+      const value = response?.data;
+      if (response.code !== 0 || !value || typeof value !== "object" || Array.isArray(value) || typeof value.project_id !== "string" || !/^[A-Za-z0-9_-]{1,512}$/.test(value.project_id)) {
+        throw new AppError("OFFICIAL_PROJECT_CREATE_UNKNOWN", "官方创建回执缺少唯一项目编号；可能已经创建，未自动重试或采用相似名称项目");
+      }
+      createdId = value.project_id;
+      this.write(key, { state: "project-confirmed", fingerprint, projectId: createdId, workspaceId: input.workspaceId });
+      assertCurrent();
+      const exact = await this.api("project_list", { ...lookup, project_id: createdId }, context, assertCurrent); assertCurrent();
+      const confirmed = exactOfficialProjectMetadata(exact, createdId);
+      if (confirmed.project_name !== body.project_name || confirmed.app_domain !== body.app_domain || confirmed.group_id !== choice.groupId || confirmed.team_id !== choice.teamId
+        || body.client_id !== undefined && confirmed.client_id !== body.client_id) throw new AppError("OFFICIAL_PROJECT_CREATE_UNKNOWN", "新项目独立回读与原名称或空间不一致；项目可能已创建，未继续绑定或重建");
+      const page = parseOfficialProjectDirectory(await this.transport.callTool("browse_contexts", { query: createdId, page: 1, page_size: 200 }), 1, 200); assertCurrent();
+      const selected = page.items.filter(item => item.projectId === createdId && item.teamId === choice.teamId && item.groupId === choice.groupId);
+      if (selected.length !== 1) throw new AppError("OFFICIAL_PROJECT_CREATE_UNKNOWN", "项目已创建，但官方目录尚未唯一确认新项目；请稍后同步目录，不要重复创建");
+      const projectEntry = { ...anchor, id: createdId, remoteId: createdId, name: body.project_name, shortId: createdId.slice(0, 8), isCurrent: false,
+        homeUrl: `https://blueaivideo.com/home?projectId=${encodeURIComponent(createdId)}`, sortOrder: catalog.projects.length, lastSeenAt: new Date().toISOString() };
+      this.service.syncPlatformCatalog({ ...catalog, projects: [...catalog.projects, projectEntry], syncedAt: new Date().toISOString() });
+      this.directoryChoices.set(selected[0].contextRef, { project: selected[0], at: Date.now() });
+      this.write(key, { state: "binding", fingerprint, projectId: createdId, workspaceId: input.workspaceId });
+      // Release only our lock so the existing single, verified new-session
+      // path can run. No event-loop gap occurs before it takes the lock.
+      this.busy = false;
+      const platformUrl = await this.bindNewConversation(null, selected[0], false);
+      const local = this.service.bindPlatformProject({ project: projectEntry, workspace, generationUrl: platformUrl });
+      this.write(key, { state: "completed", fingerprint, projectId: createdId, localProjectId: local.id });
+      return this.service.getProject(local.id);
+    } catch (error) {
+      if (createdId && error instanceof AppError) throw new AppError(error.code, `${error.message}。官方项目编号：${createdId}；创建已获得回执，不会重复创建。`, error.details);
+      throw error;
+    } finally { this.busy = false; }
   }
 
   /** Read-only catalog discovery: never switch workspace or create a conversation. */
@@ -456,15 +970,57 @@ export class OfficialMcpService {
 
   directorySelection(contextRef: string): OfficialMcpProject {
     const entry = typeof contextRef === "string" ? this.directoryChoices.get(contextRef) : undefined;
-    if (!this.oauth.store.read() || !entry || Date.now() - entry.at > 10 * 60_000) throw new AppError("OFFICIAL_DIRECTORY_EXPIRED", "请先搜索并选择官方项目；目录选择已失效时请刷新");
+    if (!this.oauth.store.read() || !entry || Date.now() < entry.at || Date.now() - entry.at > 10 * 60_000) throw new AppError("OFFICIAL_DIRECTORY_EXPIRED", "请先搜索并选择官方项目；目录选择已失效时请刷新");
     return { ...entry.project };
+  }
+
+  /** Main-process-only native consent preparation. Freeze the ORIGINAL actor,
+   * binding, exact directory choice and local draft/materials before the modal,
+   * not after its async response. Preparing never performs remote IO. */
+  prepareConversationCreation(kind: "local" | "directory", selection: string): {
+    currentProjectName: string; projectName: string; projectId: string; targetLabel: string; create: () => Promise<OfficialMcpStatus>;
+  } {
+    if ((kind !== "local" && kind !== "directory") || typeof selection !== "string" || !selection || selection.length > 8192) {
+      throw new AppError("OFFICIAL_PROJECT_REQUIRED", "请选择有效的官方项目，未准备新建会话");
+    }
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，请稍后新建会话");
+    const actor = this.oauth.store.read()?.clientId;
+    if (!actor || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影再新建会话");
+    const choice = kind === "directory" ? this.directorySelection(selection) : undefined;
+    const local = kind === "local" ? this.service.getProject(selection) : undefined;
+    const projectId = choice?.projectId ?? (local && this.remoteId(local));
+    if (!projectId) throw new AppError("OFFICIAL_PROJECT_REQUIRED", "未核实所选项目的官方编号，未准备新建会话");
+    const localSnapshot = () => {
+      const projects = kind === "local" ? [this.service.getProject(selection)]
+        : this.service.listProjects().filter(project => this.remoteId(project) === projectId).sort((a, b) => a.id.localeCompare(b.id));
+      if (projects.length > 1) throw new AppError("OFFICIAL_LOCAL_PROJECT_AMBIGUOUS", "该官方项目对应多个本地草稿，请选择具体草稿后新建对话");
+      return JSON.stringify(projects.map(project => ({ project, references: this.service.listReferences(project.id) })));
+    };
+    const original = this.read<OfficialContext | null>(CONTEXT_KEY, null), binding = JSON.stringify(original);
+    const draft = localSnapshot(), revision = this.recoveryRevision, directoryRevision = this.directoryRevision, preparedAt = Date.now();
+    let used = false;
+    const changed = () => new AppError("OFFICIAL_CONVERSATION_CONFIRMATION_CHANGED", "原新建会话确认、连接、项目或素材已变化，请重新确认；未新建、上传或生成");
+    return { currentProjectName: original?.project_name || original?.project_id || "尚未选择官方工作区",
+      projectName: local?.name ?? choice!.projectName, projectId,
+      targetLabel: choice ? [choice.groupName, choice.teamName, choice.projectName].filter(Boolean).join(" / ") : local!.name,
+      create: async () => {
+        if (used) throw changed();
+        used = true;
+        if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，本次新建确认未继续");
+        if (this.oauth.connecting || this.oauth.store.read()?.clientId !== actor || this.recoveryRevision !== revision || this.directoryRevision !== directoryRevision
+          || JSON.stringify(this.read(CONTEXT_KEY, null)) !== binding || Date.now() < preparedAt || Date.now() - preparedAt >= 10 * 60_000) throw changed();
+        try {
+          if (localSnapshot() !== draft || choice && JSON.stringify(this.directorySelection(selection)) !== JSON.stringify(choice)) throw changed();
+        } catch { throw changed(); }
+        // No await between the final comparison and the existing executor's
+        // own snapshot/intent lock. Its unknown-result ledger is not bypassed.
+        return kind === "local" ? this.createConversation(selection) : this.createDirectoryConversation(selection);
+      } };
   }
 
   async createDirectoryConversation(contextRef: string): Promise<OfficialMcpStatus> {
     const choice = this.directorySelection(contextRef);
-    const matches = this.service.listProjects().filter(project => {
-      try { return new URL(project.platformUrl).searchParams.get("projectId") === choice.projectId; } catch { return false; }
-    });
+    const matches = this.service.listProjects().filter(project => this.remoteId(project) === choice.projectId);
     if (matches.length > 1) throw new AppError("OFFICIAL_LOCAL_PROJECT_AMBIGUOUS", "该官方项目对应多个本地草稿，请在“本地已绑定”中选择具体草稿后新建对话，避免改动错误的提示词");
     await this.bindNewConversation(matches[0] ?? null, choice); return this.status();
   }
@@ -482,18 +1038,36 @@ export class OfficialMcpService {
 
   private async bindNewConversation(project: Project | null, choice?: OfficialMcpProject, commit = true): Promise<string> {
     if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，不能同时更换对话");
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影再新建会话");
+    const credential = this.oauth.store.read()!.clientId, revision = this.recoveryRevision, directoryRevision = this.directoryRevision;
+    // Validate provenance before creating anything remotely, not only after
+    // the new context returns. A corrupt/foreign draft cannot create a session.
+    if (project?.historySource) new OfficialHistoryBindings(this.service.database).assert(project.id, project.historySource,
+      crypto.createHash("sha256").update(credential).digest("hex"));
+    const projectStamp = project ? JSON.stringify({ project: this.service.getProject(project.id), references: this.service.listReferences(project.id) }) : null;
+    const assertCurrent = () => {
+      if (!this.oauth.store.read() || this.oauth.connecting || this.oauth.store.read()!.clientId !== credential || this.recoveryRevision !== revision || this.directoryRevision !== directoryRevision) {
+        throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "原官方连接已变化，未采用迟到的新会话或重复创建");
+      }
+      if (project && projectStamp !== JSON.stringify({ project: this.service.getProject(project.id), references: this.service.listReferences(project.id) })) {
+        throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "等待期间草稿或素材已变化，未覆盖当前草稿；如创建已发出，请先核对会话，不要重复新建");
+      }
+    };
     this.busy = true;
     try {
       const target = new URL(project?.platformUrl ?? "https://blueaivideo.com/avpAgent");
       if (choice) target.searchParams.set("projectId", choice.projectId);
-      const remoteId = target.searchParams.get("projectId");
-      if (!remoteId || target.protocol !== "https:" || !["blueaivideo.com", "www.blueaivideo.com"].includes(target.hostname)) throw new AppError("OFFICIAL_PROJECT_REQUIRED", "请先在心影Pro中选择一个官网项目");
+      const remoteId = generationRequestIdentity(target.toString())?.projectId;
+      if (!remoteId) throw new AppError("OFFICIAL_PROJECT_REQUIRED", "请先在心影Pro中选择一个唯一有效的官网项目");
+      const intentKey = `official_new_conversation_v1:${crypto.createHash("sha256").update(JSON.stringify([credential, remoteId])).digest("hex")}`;
+      const intent = this.creationIntent(intentKey, ["sending", "unverified", "confirmed"]);
+      if (intent && intent.state !== "confirmed") throw new AppError("OFFICIAL_CONVERSATION_CREATE_UNKNOWN", "原新建会话的回执仍待核对，未再次新建；请先核对官方当前会话并选择已确认的会话");
       // This entry point is reached only after explicit confirmation of a NEW
       // conversation in the selected project. A fresh directory choice does
       // not depend on whether the old, unrelated conversation is still active.
       let current: OfficialContext | null = null;
       if (!choice) {
-        try { current = await this.context(); }
+        try { current = await this.context(); assertCurrent(); }
         catch (error) {
           // Only an explicit null active_context may lead to same-target
           // directory discovery. Auth/permission/protocol failures still stop.
@@ -503,12 +1077,15 @@ export class OfficialMcpService {
       let contextRef = choice?.contextRef ?? (current?.project_id === remoteId ? current.context_ref : "");
       if (!contextRef) {
         const contexts = await this.transport.callTool("browse_contexts", { query: remoteId, page: 1, page_size: 200 });
+        assertCurrent();
         const candidates = [...new Map(collectObjects(contexts, item => typeof item.context_ref === "string" && (item.project_id === remoteId || item.project?.project_id === remoteId || item.project?.id === remoteId)).map(item => [item.context_ref, item])).values()];
         if (candidates.length !== 1) throw new AppError("OFFICIAL_PROJECT_UNAVAILABLE", "官方 MCP 目录无法唯一确认所选项目，未更换到其他项目");
         contextRef = candidates[0].context_ref;
       }
       let switched: JsonObject;
       try {
+        assertCurrent();
+        this.write(intentKey, { state: "sending", projectId: remoteId, previousSessionId: current?.avp_session_id ?? target.searchParams.get("sessionId") });
         switched = await this.transport.callTool("switch_context", { context_ref: contextRef, mode: "capability", new_session: true });
       } catch (error) {
         // A rejection/interruption is not proof that no remote conversation
@@ -517,18 +1094,28 @@ export class OfficialMcpService {
         if (error instanceof AppError) throw new AppError(error.code, `${error.message}。新会话创建和绑定尚未确认，请先核对官网对话，不要连续新建；本地原绑定保留，本次未上传或生成。`, error.details);
         throw error;
       }
+      assertCurrent();
       const context = parseOfficialContextResponse(switched);
       if (!context || context.project_id !== remoteId || context.mode !== "capability") throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "官方未确认目标项目和新对话，未修改本地绑定");
+      if (context.avp_session_id === (current?.project_id === remoteId ? current.avp_session_id : target.searchParams.get("sessionId"))) {
+        throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "官方仍返回原会话编号，未将其冒充新会话或修改本地绑定");
+      }
+      this.write(intentKey, { state: "unverified", projectId: remoteId, returnedSessionId: context.avp_session_id });
       const confirmed = await this.verifyContext(context);
+      assertCurrent();
       if (!confirmed || confirmed.mode !== "capability") throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "官方对话回读不一致，未修改本地绑定");
       // Do not save the switch response before independent readback succeeds.
-      this.rememberContext(confirmed); this.docs.clear(); this.modelCache.clear(); this.contractInspection = undefined;
       // This is explicitly a new conversation; existing remote records are not removed.
       target.searchParams.set("sessionId", context.avp_session_id);
-      if (commit && project) this.service.updateProject(project.id, { platformUrl: target.toString(), historySource: null });
-      else if (commit && choice) this.service.createProject({ name: choice.projectName, platformUrl: target.toString(),
-        platformWorkspaceId: choice.teamId || `official-private:${choice.groupId}`, platformProjectId: choice.projectId });
-      this.lastRoute = commit ? "已绑定官方新对话；旧对话仍可从项目对话列表选择" : "官方已确认新会话，等待客户端核对本地绑定";
+      this.service.database.transaction(() => {
+        this.rememberContext(confirmed);
+        if (commit && project) this.service.updateProject(project.id, { platformUrl: target.toString(), historySource: this.historyForTarget(project, confirmed) });
+        else if (commit && choice) this.service.createProject({ name: choice.projectName, platformUrl: target.toString(),
+          platformWorkspaceId: choice.teamId || `official-private:${choice.groupId}`, platformProjectId: choice.projectId });
+        this.write(intentKey, { state: "confirmed", projectId: remoteId, returnedSessionId: confirmed.avp_session_id });
+      });
+      this.docs.clear(); this.modelCache.clear(); this.contractInspection = undefined;
+      this.lastRoute = commit ? "已绑定官方新对话；旧会话记录保留，再次选择时核对官方可用性" : "官方已确认新会话，等待客户端核对本地绑定";
       return target.toString();
     } finally { this.busy = false; }
   }
@@ -537,65 +1124,702 @@ export class OfficialMcpService {
     const key = `${context.context_ref}:${code}`;
     const cached = this.docs.get(key);
     if (!refresh && cached && Date.now() >= cached.at && Date.now() - cached.at < 10 * 60_000) return cached.data;
-    const result = await this.transport.callTool("blue_query_api_docs", { api_code: code, context_ref: context.context_ref });
+    const result = await retryOfficialRead(() => this.transport.callTool("blue_query_api_docs", { api_code: code, context_ref: context.context_ref }));
     const data = result.data;
     if (data?.api_code !== code || !data.request_schema) throw new AppError("OFFICIAL_DOCS_UNAVAILABLE", "官方未返回可验证的接口契约");
     this.docs.set(key, { at: Date.now(), data });
     while (this.docs.size > 128) this.docs.delete(this.docs.keys().next().value!);
     return data;
   }
+  private portraitLibraryScope(projectId: string) {
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影，再处理人像库");
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，请稍后处理人像库");
+    const project = structuredClone(this.service.getProject(projectId)), original = this.capabilityOriginal(), stamp = this.capabilityStamp(original);
+    const target = generationTargetIdentity(project.platformUrl);
+    if (!project.platformWorkspaceId || !target || target.projectId !== original.project_id || target.sessionId !== original.avp_session_id) throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "所选人像库项目与官方绑定不一致，未切换或通过网页处理");
+    const assertCurrent = () => {
+      this.assertCapabilityScope(stamp);
+      const current = this.service.getProject(projectId);
+      if (current.platformUrl !== project.platformUrl || current.platformWorkspaceId !== project.platformWorkspaceId || current.platformProjectId !== project.platformProjectId) throw new AppError("OFFICIAL_PORTRAITS_TARGET_CHANGED", "处理期间项目或会话已变化，未写入迟到人像状态");
+    };
+    return { project, stamp, assertCurrent };
+  }
+  async syncPortraits(projectId: string): Promise<PlatformPortrait[]> {
+    const { project, stamp, assertCurrent } = this.portraitLibraryScope(projectId);
+    this.busy = true;
+    try {
+      const context = await this.capabilityContext(stamp); assertCurrent();
+      const document = await this.apiDocs("portrait_list", context); assertCurrent();
+      const rows = await readOfficialPortraits({ projectId: context.project_id, document, assertCurrent,
+        ownerTypes: ["team", "user"],
+        query: body => this.api("portrait_list", body, context, assertCurrent) });
+      assertCurrent();
+      // The live catalog can omit registered videos. Even a fully paged list
+      // is not evidence those exact authorizations have been deleted. Keep
+      // old rows; dispatch and explicit deletion independently recheck them.
+      return this.service.syncPlatformPortraits(platformPortraitRows(rows, project.platformWorkspaceId), project.platformWorkspaceId, false, { linkLocalByName: false });
+    } finally { this.busy = false; }
+  }
+  async publicPortraitPage(projectId: string, input: PublicPortraitPageInput = {}): Promise<PublicPortraitPage> {
+    if (!input || typeof input !== "object" || Array.isArray(input)
+      || Object.keys(input).some(key => !["afterPortraitId", "keyword"].includes(key)))
+      throw new AppError("OFFICIAL_PORTRAITS_INVALID", "公共人像查询参数无效");
+    const { project, stamp, assertCurrent } = this.portraitLibraryScope(projectId);
+    this.busy = true;
+    try {
+      const context = await this.capabilityContext(stamp); assertCurrent();
+      const document = await this.apiDocs("portrait_list", context); assertCurrent();
+      const page = await readOfficialPublicPortraitPage({ projectId: context.project_id, document, assertCurrent, ...input,
+        query: body => this.api("portrait_list", body, context, assertCurrent) });
+      assertCurrent();
+      const rows = platformPortraitRows(page.records, project.platformWorkspaceId);
+      const known = this.service.listPlatformPortraits(project.platformWorkspaceId);
+      const offset = input.afterPortraitId ? (known.find(row => row.officialPortraitId === input.afterPortraitId && row.ownerType === "public")?.sortOrder ?? -1) + 1 : 0;
+      rows.forEach(row => { row.sortOrder += offset; });
+      const saved = this.service.syncPlatformPortraits(rows, project.platformWorkspaceId, false, { linkLocalByName: false });
+      const ids = new Set(rows.map(row => row.officialPortraitId));
+      return { portraits: saved.filter(row => ids.has(row.officialPortraitId)), total: page.total, hasMore: page.moreAfter,
+        nextCursor: page.moreAfter ? page.records.at(-1)!.id : null };
+    } finally { this.busy = false; }
+  }
+  /** Explicit user deletion, exact official ID preflight and independent
+   * absence readback. A generic success envelope alone never removes a row. */
+  async deletePortraits(projectId: string, ids: string[], onProgress?: (progress: PlatformPortraitDeleteProgress) => void): Promise<PlatformPortraitDeleteResult> {
+    const { project, stamp, assertCurrent } = this.portraitLibraryScope(projectId);
+    const requested = this.service.validatePlatformPortraitDeletion(ids, project.platformWorkspaceId);
+    if (requested.some(item => !/^portrait-[\w-]+$/.test(item.officialPortraitId ?? ""))
+      || new Set(requested.map(item => item.officialPortraitId)).size !== requested.length) throw new AppError("OFFICIAL_PORTRAIT_ID_REQUIRED", "删除需要唯一的官方 portrait_id，请先同步人像库；未按名称或缩略图删除");
+    const result: PlatformPortraitDeleteResult = { requestedIds: requested.map(item => item.id), deletedIds: [], alreadyAbsentIds: [] };
+    const progress = (status: PlatformPortraitDeleteProgress["status"], item: PlatformPortrait | null, message: string) => onProgress?.({
+      status, requestedIds: result.requestedIds, deletedIds: [...result.deletedIds], currentId: item?.id ?? null,
+      currentName: item?.displayName ?? null, current: result.deletedIds.length, total: requested.length, message,
+    });
+    this.busy = true;
+    try {
+      const context = await this.capabilityContext(stamp); assertCurrent();
+      const document = await this.apiDocs("portrait_list", context); assertCurrent();
+      const find = async (item: PlatformPortrait) => {
+        const listed = (await readOfficialPortraits({ projectId: context.project_id, document, assertCurrent,
+          aroundId: item.officialPortraitId!, query: body => this.api("portrait_list", body, context, assertCurrent) })).find(row => row.id === item.officialPortraitId);
+        if (listed) return listed;
+        const registered = await this.registeredPortraitRecord(context, item.officialPortraitId!, item.mediaKind, assertCurrent);
+        if (registered.record) return registered.record;
+        if (registered.known && !registered.absent || !registered.known && item.mediaKind === "video") throw new AppError("OFFICIAL_PORTRAIT_DELETE_UNVERIFIED", "官方列表未包含此视频人像，且原审核尚未确认删除；未隐藏本地记录或虚报删除成功");
+        return undefined;
+      };
+      const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
+      const intentKey = (item: PlatformPortrait) => `official_portrait_delete_v1:${crypto.createHash("sha256").update(JSON.stringify([actor, context.project_id, item.officialPortraitId])).digest("hex")}`;
+      const pending: PlatformPortrait[] = [];
+      const markAbsent = (item: PlatformPortrait, already = false) => {
+        assertCurrent(); this.service.markPlatformPortraitsDeleted([item.id], project.platformWorkspaceId);
+        result.deletedIds.push(item.id); if (already) result.alreadyAbsentIds.push(item.id);
+        this.write(intentKey(item), { state: "confirmed", portraitId: item.officialPortraitId });
+        progress("deleted", item, `官方已确认人像不存在：${item.displayName}`);
+      };
+      for (const item of requested) {
+        progress("deleting", item, `正在核对官方人像：${item.displayName}`);
+        const row = await find(item);
+        if (!row) { markAbsent(item, true); continue; }
+        if (!row.canDelete || row.owner !== item.ownerType) throw new AppError("OFFICIAL_PORTRAIT_DELETE_FORBIDDEN", "官方人像仍在处理、属于公共库或归属不一致，未发送删除");
+        // A previous interrupted deletion must not be repeated under a smaller
+        // selection or after restart. Only confirmed absence resolves it.
+        if (this.service.database.db.prepare("SELECT 1 FROM settings WHERE key=?").get(intentKey(item))) throw new AppError("OFFICIAL_PORTRAIT_DELETE_UNKNOWN", "此前此人像已发送删除，但官方仍返回该编号；未自动重复删除，请核对原删除请求");
+        pending.push(item);
+      }
+      if (!pending.length) { progress("completed", null, "所选人像已由官方确认不存在，本地过期记录已清理"); return result; }
+      const metadataDoc = await this.apiDocs("project_list", context); assertCurrent();
+      const metadataBody = { project_id: context.project_id };
+      if (validateOfficialRequest(metadataDoc.request_schema, metadataBody)) throw new AppError("OFFICIAL_PORTRAITS_CONTRACT", "官方项目归属查询声明不兼容，未猜测团队");
+      const metadata = exactOfficialProjectMetadata(await this.api("project_list", metadataBody, context, assertCurrent), context.project_id); assertCurrent();
+      const team = metadata.team_id;
+      if (pending.some(item => item.ownerType === "team") && (typeof team !== "string" || !team.trim())) throw new AppError("OFFICIAL_PORTRAIT_TEAM_REQUIRED", "未核实人像所属团队，未发送删除");
+      const deleteDoc = await this.apiDocs("portrait_delete", context); assertCurrent();
+      const body = { portrait_ids: pending.map(item => item.officialPortraitId!), ...(typeof team === "string" && team ? { team_id: team } : {}) };
+      if (deleteDoc.operation !== "delete" || validateOfficialRequest(deleteDoc.request_schema, body)) throw new AppError("OFFICIAL_PORTRAITS_CONTRACT", "官方删除声明不兼容，未猜测参数");
+      assertCurrent();
+      this.service.database.db.transaction(() => pending.forEach(item => this.write(intentKey(item), { state: "sending", portraitId: item.officialPortraitId })))();
+      let confirmedResponse = false;
+      try { const reply = await this.api("portrait_delete", body, context, assertCurrent); assertCurrent(); confirmedResponse = reply.code === 0 && reply.status !== "fail"; }
+      catch { /* Unknown write: read back, never replay or infer success. */ }
+      for (const item of pending) {
+        const row = await find(item);
+        if (!row) markAbsent(item);
+        else if (!result.failed) result.failed = { id: item.id, displayName: item.displayName,
+          message: confirmedResponse ? "官方回报成功但仍返回此人像，未删除本地记录；请稍后核对" : "删除回执未确认且官方仍返回此人像，未重复发送或隐藏记录" };
+      }
+      progress(result.failed ? "failed" : "completed", null, result.failed ? result.failed.message : `官方已核实删除 ${result.deletedIds.length} 项`);
+      return result;
+    } finally { this.busy = false; }
+  }
+  /** Explicit official library sync. All pages must succeed before committing;
+   * a filtered read is never evidence that old/local records were deleted. */
+  async syncResults(projectId: string, source: PlatformResultSource = "personal"): Promise<PlatformResult[]> {
+    if (!["personal", "project"].includes(source)) throw new AppError("OFFICIAL_LIBRARY_INPUT", "无效的结果库来源");
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影，再同步结果库");
+    const project = structuredClone(this.service.getProject(projectId));
+    const original = this.capabilityOriginal(), stamp = this.capabilityStamp(original);
+    const target = generationTargetIdentity(project.platformUrl);
+    if (!target || target.projectId !== original.project_id || target.sessionId !== original.avp_session_id) {
+      throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "所选项目或对话与已绑定官方 MCP 不一致；未切换或通过网页同步");
+    }
+    const assertCurrent = () => {
+      this.assertCapabilityScope(stamp);
+      const current = this.service.getProject(projectId);
+      if (current.platformUrl !== project.platformUrl || current.platformProjectId !== project.platformProjectId
+        || current.platformWorkspaceId !== project.platformWorkspaceId) throw new AppError("OFFICIAL_LIBRARY_TARGET_CHANGED", "同步期间所选项目或对话已变化；未写入迟到结果");
+    };
+    const key = JSON.stringify([stamp, project.id, project.platformUrl, project.platformProjectId, project.platformWorkspaceId, source]);
+    const existing = this.pendingResultReads.get(key);
+    if (existing) return existing;
+    if (this.pendingResultReads.size >= 4) throw new AppError("OFFICIAL_LIBRARY_QUEUE_FULL", "已有结果库同步等待处理，请等待本次完成；原缓存保留");
+    const pending = this.readResultsWhenIdle(project, source, stamp, assertCurrent);
+    this.pendingResultReads.set(key, pending);
+    try { return await pending; }
+    finally { if (this.pendingResultReads.get(key) === pending) this.pendingResultReads.delete(key); }
+  }
+  prepareResultHistoryEdit(resultId: string) { return this.resultHistoryEdits.prepare(resultId); }
+  copyResultHistoryEdit(selectionId: string, acceptDefaults?: true) { return this.resultHistoryEdits.copy(selectionId, acceptDefaults); }
+
+  /** An on-demand material read, not a submission dependency or a context
+   * switch. Re-prove membership in this project before trusting a detail API
+   * whose request has only material_id and no project selector. */
+  private async readResultHistoryEvidence(result: PlatformResult): Promise<ResultHistoryEvidence> {
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影，再读取原生成信息");
+    const material = result.officialMaterial, original = this.capabilityOriginal(), stamp = this.capabilityStamp(original);
+    const project = structuredClone(this.service.getProject(result.projectId)), target = generationRequestIdentity(project.platformUrl);
+    if (!material || !Number.isSafeInteger(material.materialId) || material.materialId <= 0
+      || material.remoteProjectId !== original.project_id || target?.projectId !== material.remoteProjectId)
+      throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "请先选择该素材所属项目的 MCP 连接；未切换项目或读取其他项目");
+    const assertCurrent = () => {
+      this.assertCapabilityScope(stamp);
+      const current = this.service.getProject(project.id);
+      if (current.platformUrl !== project.platformUrl || current.platformProjectId !== project.platformProjectId || current.platformWorkspaceId !== project.platformWorkspaceId)
+        throw new AppError("RESULT_HISTORY_CHANGED", "读取期间项目或绑定已变化，请重新打开；原草稿保留");
+    };
+    const read = <T>(action: () => Promise<T>) => this.backgroundRead("HISTORY", assertCurrent, action);
+    const context = await read(() => this.capabilityContext(stamp));
+    const document = await read(() => this.apiDocs("material_list", context));
+    const member = await findOfficialProjectMaterial({ document, projectId: context.project_id, materialId: material.materialId,
+      mediaKind: result.mediaKind, assertCurrent,
+      query: body => read(() => this.api("material_list", body, context, assertCurrent)) });
+    const detailDoc = await read(() => this.apiDocs("material_detail", context));
+    const failure = officialMaterialDetailContractFailure(detailDoc, material.materialId, `${result.mediaKind}/x-official-material`);
+    if (failure) throw new AppError("RESULT_HISTORY_CONTRACT", failure);
+    const detail = await read(() => this.api("material_detail", { material_id: material.materialId }, context, assertCurrent));
+    resolveOfficialUploadedMaterial(detailDoc, detail, material.materialId, `${result.mediaKind}/x-official-material`);
+    const data = detail.data;
+    if (data.is_ai_generated !== true || member.is_ai_generated === false)
+      throw new AppError("RESULT_HISTORY_NOT_GENERATED", "这是上传素材，没有可还原的原生成方案；可将它添加为参考素材创作");
+    const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
+    const p = data.task_create_parmas;
+    if (p != null) {
+      if (typeof p !== "object" || Array.isArray(p) || p.project_id != null && p.project_id !== context.project_id
+        || p.avp_session_id != null && (typeof p.avp_session_id !== "string" || !/^[A-Za-z0-9_-]{1,512}$/.test(p.avp_session_id)))
+        throw new AppError("RESULT_HISTORY_INVALID", "原生成参数的项目或会话信息不完整，未猜测原参数");
+      const models = !p.model_name && p.model_variant ? await read(() => this.models(context, officialModelCategory(result.mediaKind === "image" ? "image-generation" : "reference-to-video"))) : [];
+      const { materials, ...creation } = parseOfficialCreationSnapshot(p, result.mediaKind, models);
+      const entry = { ...creation, eventId: "", mediaKind: result.mediaKind, status: "completed" as const, createdAt: result.createdAt,
+        previewUrl: result.previewUrl, outputUrl: data.cdn_url,
+        source: { remoteProjectId: context.project_id, sessionId: p.avp_session_id ?? "", eventId: "", resultMaterialId: material.materialId, prompt: creation.prompt, materials } };
+      assertCurrent(); return { entry, actor, assertCurrent };
+    }
+    // Paid MCP tasks may have no website AvpEvent. An EXACT original URL and
+    // accepted actor-scoped local request can recover them; names, previews,
+    // prompts and stripped/synthesized CDN URLs are never matching keys.
+    const local = this.service.listJobs(true).filter(job => job.kind === "generation" && Boolean(data.cdn_url) && (job.outputUrl === data.cdn_url
+      || Array.isArray(job.parameters.officialOutputs) && job.parameters.officialOutputs.some(output => output?.url === data.cdn_url && output.mediaKind === result.mediaKind)))
+      .flatMap(job => {
+        const session = officialReceiptContextSession(job.parameters.officialReceipt);
+        if (!session) return [];
+        const found = localOfficialHistoryEntry(job, { ...context, avp_session_id: session }, actor,
+          hash => this.confirmedUploadId(`official_upload:${actor}:${context.project_id}:${hash}`),
+          (hash, mime) => (this.service.database.db.prepare("SELECT contains_person FROM media_analysis_cache WHERE sha256=? AND mime_type=?").get(hash, mime) as { contains_person: number } | undefined)?.contains_person === 0);
+        return found && found.entry.mediaKind === result.mediaKind ? [found] : [];
+      });
+    if (local.length !== 1) throw new AppError("RESULT_HISTORY_SNAPSHOT_MISSING", "官方未返回这项素材的原生成参数，本机也没有唯一对应的原任务快照；未用当前工作台参数代替");
+    const evidence = local[0]; evidence.entry.source.resultMaterialId = material.materialId;
+    assertCurrent(); return { entry: evidence.entry, actor, personFreeIds: evidence.personFreeIds, assertCurrent };
+  }
+  /** A read may wait briefly behind an upload/review/CREATE, but must never
+   * seize its busy flag, rebind a context or keep a stale selection alive.
+   * Equivalent clicks share the same read and one atomic cache commit. */
+  private async readResultsWhenIdle(project: Project, source: PlatformResultSource, stamp: string, assertCurrent: () => void): Promise<PlatformResult[]> {
+      const read = <T>(action: () => Promise<T>) => this.backgroundRead("LIBRARY", assertCurrent, action);
+      const context = await read(() => this.capabilityContext(stamp));
+      const document = await read(() => this.apiDocs("material_list", context));
+      const remote = await readOfficialMaterialLibrary({ project, context, source, document,
+        previous: this.service.listResults(project.id), assertCurrent,
+        query: body => read(() => this.api("material_list", body, context, assertCurrent)) });
+      assertCurrent();
+      return this.service.syncPlatformResults(project.id, remote, source, { authoritative: false, exactOriginalUrls: true });
+  }
+  /** Local accepted receipts remain readable when either remote history channel
+   * is unavailable. This does not verify a live binding or acquire busy/network
+   * ownership; submitting a reused draft still performs the normal preflight. */
+  localConversationHistory(projectId: string, sessionId: string): ConversationHistoryPage {
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影再读取本地生成记录");
+    const project = this.service.getProject(projectId), context = this.capabilityOriginal();
+    const target = generationTargetIdentity(project.platformUrl);
+    if (!target || target.projectId !== context.project_id || target.sessionId !== sessionId || sessionId !== context.avp_session_id)
+      throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "所选项目或对话与官方绑定不一致；未切换会话或读取其他项目");
+    const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
+    const local = this.localHistoryEntries(project, context, actor), registry = new OfficialHistoryBindings(this.service.database);
+    this.service.database.db.transaction(() => {
+      for (const item of local) if (!item.entry.editUnavailableReason)
+        item.entry.source = registry.register(project.id, actor, item.entry.source, item.personFreeIds);
+    })();
+    return { sessionId, entries: local.map(item => item.entry).sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || "")), hasMore: false, beforeEventId: null };
+  }
+  private localHistoryEntries(project: Project, context: OfficialContext, actor: string) {
+    return this.service.listJobs(true).filter(job => job.kind === "generation" && job.projectId === project.id).flatMap(job => {
+      const item = localOfficialHistoryEntry(job, context, actor, hash => this.confirmedUploadId(`official_upload:${actor}:${context.project_id}:${hash}`),
+        (hash, mime) => (this.service.database.db.prepare("SELECT contains_person FROM media_analysis_cache WHERE sha256=? AND mime_type=?").get(hash, mime) as { contains_person: number } | undefined)?.contains_person === 0);
+      return item ? [item] : [];
+    });
+  }
+  /** Read only the selected official conversation and Pro's own accepted jobs.
+   * New MCP tasks need not appear in the website's event stream. */
+  async conversationHistory(projectId: string, sessionId: string, beforeEventId?: string): Promise<ConversationHistoryPage> {
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影再读取生成记录");
+    const project = structuredClone(this.service.getProject(projectId)), original = this.capabilityOriginal(), stamp = this.capabilityStamp(original);
+    const target = generationTargetIdentity(project.platformUrl);
+    if (!target || target.projectId !== original.project_id || target.sessionId !== sessionId || sessionId !== original.avp_session_id) throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "所选项目或对话与官方绑定不一致；未切换会话或读取其他项目");
+    if (beforeEventId !== undefined && (!/^[1-9]\d*$/.test(beforeEventId) || !Number.isSafeInteger(Number(beforeEventId)))) throw new AppError("OFFICIAL_HISTORY_CURSOR", "历史记录游标无效，未查询");
+    const assertCurrent = () => {
+      this.assertCapabilityScope(stamp);
+      const current = this.service.getProject(projectId);
+      if (current.platformUrl !== project.platformUrl || current.platformProjectId !== project.platformProjectId || current.platformWorkspaceId !== project.platformWorkspaceId) throw new AppError("OFFICIAL_HISTORY_TARGET_CHANGED", "读取期间所选项目或会话已变化，未采用迟到记录");
+    };
+    const key = JSON.stringify([stamp, project.id, project.platformUrl, project.platformProjectId, project.platformWorkspaceId, sessionId, beforeEventId ?? null]);
+    const existing = this.pendingHistoryReads.get(key);
+    if (existing) return existing;
+    if (this.pendingHistoryReads.size >= 4) throw new AppError("OFFICIAL_HISTORY_QUEUE_FULL", "已有生成记录查询等待处理，请等待本次完成；不会重复查询或切换会话");
+    const pending = this.readConversationHistoryWhenIdle(project, beforeEventId, stamp, assertCurrent);
+    this.pendingHistoryReads.set(key, pending);
+    try { return await pending; }
+    finally { if (this.pendingHistoryReads.get(key) === pending) this.pendingHistoryReads.delete(key); }
+  }
+  /** Expanding history during upload or library sync is an ordinary read, not
+   * a reason to fail, take over the active operation, or change its context.
+   * Matching requests share one response; failures are never cached as empty. */
+  private async readConversationHistoryWhenIdle(project: Project, beforeEventId: string | undefined, stamp: string,
+    assertCurrent: () => void): Promise<ConversationHistoryPage> {
+      const read = <T>(action: () => Promise<T>) => this.backgroundRead("HISTORY", assertCurrent, action);
+      const context = await read(() => this.capabilityContext(stamp));
+      const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
+      const local = this.localHistoryEntries(project, context, actor);
+      const document = await read(() => this.apiDocs("t2v_session_task_query", context));
+      const body: JsonObject = { project_id: context.project_id, avp_session_id: context.avp_session_id, ...(beforeEventId ? { event_id: Number(beforeEventId) } : {}) };
+      if (validateOfficialRequest(document.request_schema, body)) throw new AppError("OFFICIAL_HISTORY_CONTRACT", "官方记录查询契约已变化，未猜测参数");
+      let response = await read(() => this.api("t2v_session_task_query", body, context, assertCurrent));
+      let page = parseOfficialHistoryPage(document, response, context, beforeEventId);
+      const categories = new Set<string>();
+      for (const record of response.data?.grouped_records ?? []) if (record?.task_create_parmas?.model_variant && !record.task_create_parmas.model_name) categories.add(record.txt2img_result ? "image-generation" : "reference-to-video");
+      const models: JsonObject[] = [];
+      for (const category of categories) { models.push(...await read(() => this.models(context, officialModelCategory(category)))); }
+      if (models.length) page = parseOfficialHistoryPage(document, response, context, beforeEventId, models);
+      const detailTargets = officialHistoryDetailTargets(response, page).filter(id => !local.some(item => item.entry.officialTaskId === id));
+      if (detailTargets.length) {
+        const detailDocument = await read(() => this.apiDocs("task_detail", context));
+        const issues = new Map<string, string>();
+        // Bounded read batches, not one request per card or a new CREATE.
+        for (let offset = 0; offset < detailTargets.length; offset += 50) {
+          const ids = detailTargets.slice(offset, offset + 50), detailBody = { project_id: context.project_id, task_ids: ids };
+          if (detailDocument.operation !== "query" || validateOfficialRequest(detailDocument.request_schema, detailBody))
+            throw new AppError("OFFICIAL_HISTORY_DETAIL_CONTRACT", "官方原参数查询契约已变化，未猜测或改走网页");
+          const details = await read(() => this.api("task_detail", detailBody, context, assertCurrent));
+          const supplemented = supplementOfficialHistoryDetails(detailDocument, response, details, ids, context);
+          response = supplemented.response; supplemented.issues.forEach((message, id) => issues.set(id, message));
+        }
+        page = parseOfficialHistoryPage(document, response, context, beforeEventId, models);
+        page.entries.forEach(entry => { if (issues.has(entry.eventId)) entry.editUnavailableReason = issues.get(entry.eventId)!; });
+      }
+      const localTasks = new Set(local.map(item => item.entry.officialTaskId)), localEvents = new Set(local.map(item => item.entry.eventId).filter(Boolean));
+      const entries = page.entries.filter(entry => !localEvents.has(entry.eventId) && (!entry.officialTaskId || !localTasks.has(entry.officialTaskId)));
+      const registry = new OfficialHistoryBindings(this.service.database);
+      assertCurrent();
+      this.service.database.db.transaction(() => {
+        entries.forEach(entry => { if (!entry.editUnavailableReason) entry.source = registry.register(project.id, actor, entry.source); });
+        if (!beforeEventId) for (const item of local) {
+          if (!item.entry.editUnavailableReason) item.entry.source = registry.register(project.id, actor, item.entry.source, item.personFreeIds);
+          entries.push(item.entry);
+        }
+      })();
+      return { ...page, entries: entries.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || "") || Number(b.eventId || 0) - Number(a.eventId || 0)) };
+  }
   private async api(code: string, body: JsonObject, context: OfficialContext, beforeDispatch?: () => void): Promise<JsonObject> {
-    await this.apiDocs(code, context);
+    const document = await this.apiDocs(code, context);
     beforeDispatch?.();
-    return this.transport.callTool("blue_exec_api", { api_code: code, body, context_ref: context.context_ref });
+    const dispatch = () => this.transport.callTool("blue_exec_api", { api_code: code, body, context_ref: context.context_ref });
+    return document.operation === "query" ? retryOfficialRead(dispatch, beforeDispatch) : dispatch();
   }
 
   private async models(context: OfficialContext, category: string, refresh = false): Promise<JsonObject[]> {
+    const stamp = this.capabilityStamp(context), cacheKey = JSON.stringify([stamp, category]);
     const doc = await this.apiDocs("model_list", context, refresh);
+    this.assertCapabilityScope(stamp);
     if (!doc.request_schema.properties?.select_tag_list) throw new AppError("OFFICIAL_MODELS_UNAVAILABLE", "官方模型目录查询契约不兼容");
-    const cached = this.modelCache.get(category);
+    const cached = this.modelCache.get(cacheKey);
     if (!refresh && cached && Date.now() >= cached.at && Date.now() - cached.at < 10 * 60_000) return cached.models;
-    const result = await this.api("model_list", { select_tag_list: [category] }, context);
+    const result = await this.api("model_list", { select_tag_list: [category] }, context, () => this.assertCapabilityScope(stamp));
+    this.assertCapabilityScope(stamp);
     const models = collectObjects(result.data, item => Boolean(item.model_name && item.model_variant && item.agent_schema));
-    this.modelCache.set(category, { at: Date.now(), models });
+    this.modelCache.set(cacheKey, { at: Date.now(), models });
+    while (this.modelCache.size > 32) this.modelCache.delete(this.modelCache.keys().next().value!);
     return models;
+  }
+
+  /** Standalone image/video authorization uses official registration, never
+   * a browser form. Every job owns its immutable bytes and creation intent. */
+  async submitPortraitReview(job: Job): Promise<AdapterOutcome> {
+    if (job.parameters.officialPortraitReceipt) return (await this.inspectPortraitReviews([job])).get(job.id)!;
+    if (job.parameters.officialPortraitAttempt) throw new AppError("OFFICIAL_PORTRAIT_SUBMISSION_UNKNOWN", "此前人像注册已发送但回执未完整确认；原意图保留，未重复上传或注册");
+    if (job.parameters.officialUploadPending) throw new AppError("OFFICIAL_UPLOAD_UNKNOWN", "此前人像上传回执待核验，未重复上传或注册");
+    if (job.kind !== "portrait-review" || !job.projectId || job.references.length !== 1
+      || !["image", "video"].includes(job.references[0].mimeType.split("/")[0])) throw new AppError("OFFICIAL_PORTRAIT_SNAPSHOT_REQUIRED", "旧人像审核任务没有独立的完整素材快照；原记录保留，未操作网页或猜测原素材");
+    if (!this.oauth.store.read() || this.oauth.connecting || !this.read(ENABLED_KEY, true)) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先恢复官方 MCP 连接，再提交人像审核");
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理其他操作，人像审核尚未提交");
+    this.busy = true;
+    const timing = officialPhaseTimer(value => this.service.addJobEvent(job.id, "info", "OFFICIAL_PHASE_TIMING", "官方独立审核客户端分段耗时（不代表审核已完成）", { ...value }));
+    timing.start("portrait-preflight");
+    try {
+      const original = this.capabilityOriginal(), stamp = this.capabilityStamp(original), target = generationTargetIdentity(job.parameters.platformUrl);
+      if (!target || target.projectId !== original.project_id || target.sessionId !== original.avp_session_id) throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "审核快照与原官方项目或会话不一致，未切换目标或上传");
+      const assertCurrent = () => { this.requireSubmitting(job.id); this.assertCapabilityScope(stamp); };
+      const context = await this.capabilityContext(stamp); assertCurrent();
+      const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex"), reference = job.references[0];
+      const createDoc = await this.apiDocs("portrait_create", context), queryDoc = await this.apiDocs("portrait_query", context); assertCurrent();
+      if (createDoc.operation !== "create" || !createDoc.response_schema || queryDoc.operation !== "query"
+        || validateOfficialRequest(queryDoc.request_schema, { task_ids: [1] })) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方审核声明无法安全解析，未上传或注册");
+      const projectDoc = await this.apiDocs("project_list", context); assertCurrent();
+      const projectBody = { project_id: context.project_id };
+      if (validateOfficialRequest(projectDoc.request_schema, projectBody)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方项目归属声明不兼容，未猜测团队");
+      const metadata = exactOfficialProjectMetadata(await this.api("project_list", projectBody, context, assertCurrent), context.project_id); assertCurrent();
+      if (typeof metadata.team_id !== "string" || !metadata.team_id.trim()) throw new AppError("OFFICIAL_PORTRAIT_TEAM_REQUIRED", "未核实人像注册的团队归属，尚未上传");
+      const body = officialPortraitRegistration(job, 1, metadata.team_id); body.project_id = context.project_id;
+      if (validateOfficialRequest(createDoc.request_schema, body)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方注册声明与审核设置不兼容，未上传或猜测参数");
+      const detailDoc = await this.apiDocs("material_detail", context); assertCurrent();
+      if (officialMaterialDetailContractFailure(detailDoc, undefined, reference.mimeType)) throw new AppError("OFFICIAL_MATERIAL_DETAIL_INVALID", "官方素材详情声明不兼容，未上传审核素材");
+      const prepared = await this.preparePortraitUpload(job, reference, assertCurrent), uploadReference = prepared.upload;
+      const cacheKey = `official_upload:${actor}:${context.project_id}:${uploadReference.sha256}`;
+      let materialId = this.confirmedUploadId(cacheKey);
+      if (materialId === null && !await this.runtime.available()) throw new AppError("OFFICIAL_RUNTIME_REQUIRED", "官方上传组件尚未就绪，请先在设置中安装");
+      assertCurrent(); await assertPreparedPortraitUpload(reference, prepared); assertCurrent();
+      this.patch(job.id, { executionEngine: "official-mcp" });
+      timing.start("portrait-materials");
+      if (materialId === null) {
+        await this.apiDocs("material_upload_proxy", context); assertCurrent();
+        const lease = await this.transport.callTool("create_runtime_lease", { context_ref: context.context_ref }); assertCurrent();
+        await assertPreparedPortraitUpload(reference, prepared); assertCurrent();
+        this.patch(job.id, { officialUploadPending: { sha256: uploadReference.sha256, projectId: context.project_id } }, { progressLabel: "官方审核：正在上传独立素材快照" });
+        materialId = await this.runtime.upload(uploadReference.filePath, lease);
+        this.patch(job.id, { officialUploadPending: { sha256: uploadReference.sha256, projectId: context.project_id, returnedMaterialId: materialId } });
+        await assertPreparedPortraitUpload(reference, prepared); assertCurrent();
+        this.confirmUpload(job.id, uploadReference, context, materialId, assertCurrent);
+      }
+      const detail = await this.api("material_detail", { material_id: materialId }, context, assertCurrent); assertCurrent();
+      resolveOfficialUploadedMaterial(detailDoc, detail, materialId, reference.mimeType);
+      await assertPreparedPortraitUpload(reference, prepared); assertCurrent();
+      body.items[0].material_id = materialId;
+      const finalDoc = await this.apiDocs("portrait_create", context); assertCurrent();
+      if (finalDoc.operation !== "create" || !finalDoc.response_schema || validateOfficialRequest(finalDoc.request_schema, body)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方注册参数核验失败，已确认素材编号保留，未发送注册");
+      const attempt = { state: "sending", actor, context, materialId, kind: reference.mimeType.split("/")[0], body,
+        sha256: reference.sha256, sentAt: new Date().toISOString() };
+      timing.start("portrait-register");
+      this.patch(job.id, { officialPortraitAttempt: attempt }, { platformTaskId: `official-portrait-pending:${job.id}`, progressLabel: "官方审核：已发送注册，正在等待正式审核编号" });
+      const response = await this.dispatchJobCreate(job.id, "portrait_create", body, context, "officialPortraitAttempt", attempt); assertCurrent();
+      // Keep only non-secret identity evidence even when later validation fails.
+      const returned = { code: response.code, status: response.status, data: { project_id: response.data?.project_id,
+        items: Array.isArray(response.data?.items) ? response.data.items.map((item: JsonObject) => ({ portrait_id: item?.portrait_id, base_task_id: item?.base_task_id, liveness_status: item?.liveness_status, application_scope: item?.application_scope })) : null } };
+      this.patch(job.id, { officialPortraitAttempt: { ...attempt, returned } });
+      const items = parseOfficialPortraitCreate(finalDoc, response, body); assertCurrent();
+      this.patch(job.id, { officialPortraitReceipt: { actor, context, materialId, kind: attempt.kind, items, sha256: reference.sha256 },
+        officialPortraitAttempt: { ...attempt, returned, state: "accepted" } });
+      timing.finish();
+      return { status: "running", platformTaskId: `official-portrait:${items.map(item => item.taskId).join(",")}`,
+        progressLabel: "官方已接收，正在审核虚拟人像", message: "官方 MCP 已返回独立审核编号；审核通过后自动关联，不需网页表单" };
+    } finally { try { timing.finish("interrupted"); } finally { this.busy = false; } }
+  }
+
+  /** Bounded read-only worker tick. It never resumes a write or adopts a name
+   * match, old browser task or another actor's authorization. */
+  async inspectPortraitReviews(jobs: Job[]): Promise<Map<string, AdapterOutcome>> {
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道忙，稍后继续读取原审核编号");
+    if (!jobs.length || jobs.length > 50) throw new AppError("OFFICIAL_PORTRAIT_QUERY_INVALID", "本次审核查询数量无效");
+    if (!this.oauth.store.read() || this.oauth.connecting || !this.read(ENABLED_KEY, true)) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请恢复原官方 MCP 连接，再查询已有审核编号");
+    this.busy = true;
+    try {
+      const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex"), original = this.capabilityOriginal(), stamp = this.capabilityStamp(original);
+      const context = await this.capabilityContext(stamp), document = await this.apiDocs("portrait_query", context), outcomes = new Map<string, AdapterOutcome>();
+      if (document.operation !== "query") throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方审核查询声明变化，未猜测接口");
+      for (const originalJob of jobs) {
+        const job = this.service.getJob(originalJob.id), receipt = job.parameters.officialPortraitReceipt as JsonObject | undefined;
+        if (job.kind !== "portrait-review" || !receipt || receipt.actor !== actor || job.parameters.executionEngine !== "official-mcp"
+          || this.capabilityStamp(receipt.context) !== this.capabilityStamp(context) || !Array.isArray(receipt.items) || !receipt.items.length || receipt.items.length > 2
+          || !Number.isSafeInteger(receipt.materialId) || receipt.materialId <= 0
+          || !receipt.context || !["capability"].includes(receipt.context.mode) || !job.parameters.portraitReviewSnapshot
+          || job.references.length !== 1 || !/^[a-f0-9]{64}$/.test(receipt.sha256) || receipt.sha256 !== job.references[0].sha256
+          || receipt.kind !== job.references[0].mimeType.split("/")[0]) throw new AppError("OFFICIAL_PORTRAIT_CONTEXT_INVALID", "原审核身份、会话或素材快照不一致；未通过网页查询或重新注册");
+        const items = receipt.items as OfficialPortraitReviewItem[];
+        if (items.some(item => !Number.isSafeInteger(item.taskId) || item.taskId <= 0 || !/^portrait-[\w-]+$/.test(item.portraitId)
+          || !["seedance", "seedance_overseas"].includes(item.scope)) || new Set(items.map(item => item.taskId)).size !== items.length
+          || new Set(items.map(item => item.portraitId)).size !== items.length || new Set(items.map(item => item.scope)).size !== items.length) throw new AppError("OFFICIAL_PORTRAIT_RECEIPT_INVALID", "原审核编号损坏，未猜测或重新注册");
+        const frozen = JSON.stringify(job.parameters.officialPortraitReceipt);
+        const assertCurrent = () => {
+          this.assertCapabilityScope(stamp); const current = this.service.getJob(job.id);
+          if (!["submitting", "running"].includes(current.status) || JSON.stringify(current.parameters.officialPortraitReceipt) !== frozen) throw new AppError("OFFICIAL_JOB_CANCELLED", "原审核任务已停止或变化，未关联迟到结果");
+        };
+        const body = { task_ids: items.map(item => item.taskId) };
+        if (validateOfficialRequest(document.request_schema, body)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方审核查询参数不兼容，未猜测字段");
+        assertCurrent(); const response = await this.api("portrait_query", body, context, assertCurrent); assertCurrent();
+        const result = parseOfficialPortraitQuery(response, items, receipt.materialId, receipt.kind);
+        const taskId = `official-portrait:${items.map(item => item.taskId).join(",")}`;
+        if (result.state === "failed") outcomes.set(job.id, { status: "failed", code: "OFFICIAL_PORTRAIT_REVIEW_REJECTED", platformTaskId: taskId, message: `${result.failureReason ?? "官方人像审核未通过"}；原审核编号保留，未重新注册或跳过审核` });
+        else if (result.state === "running") outcomes.set(job.id, { status: "running", platformTaskId: taskId, message: "官方人像仍在审核；仅查询原编号，未重复注册" });
+        else {
+          const rows = platformPortraitRows(result.records, String(job.parameters.platformWorkspaceId || context.project_id));
+          assertCurrent(); this.service.syncPlatformPortraits(rows, rows[0].workspaceId, false, { linkLocalByName: false });
+          const snapshot = job.parameters.portraitReviewSnapshot as JsonObject;
+          const desired = snapshot.applicationScope === "overseas" || job.parameters.modelName === "Seedance 2.5 全能参考(海外版)" ? "seedance_overseas" : "seedance";
+          const selected = result.records.findIndex(row => row.applicationScope === desired);
+          outcomes.set(job.id, { status: "completed", platformTaskId: taskId, platformPortrait: rows[selected >= 0 ? selected : 0],
+            message: "官方人像审核已通过，素材编号及应用范围已核实并自动关联" });
+        }
+      }
+      return outcomes;
+    } finally { this.busy = false; }
   }
 
   private patch(jobId: string, parameters: JsonObject, patch: Partial<Job> = {}): Job {
     return this.service.recordJobExecutionState(jobId, parameters, patch);
   }
-  private decline(job: Job, reason: string): null {
+  /** The durable intent must precede the possible network write. Only the
+   * transport's process-local proof can distinguish token/initialization failure
+   * from a possibly delivered write. Never clear a checkpoint from an HTTP
+   * status, upstream claim, serialized flag, cancellation or response timeout. */
+  private async dispatchJobCreate(jobId: string, apiCode: "portrait_create" | "t2v_session_task_create", body: JsonObject,
+    context: OfficialContext, field: "officialPortraitAttempt" | "officialAttempt", attempt: JsonObject): Promise<JsonObject> {
+    try { return await this.transport.callTool("blue_exec_api", { api_code: apiCode, body, context_ref: context.context_ref }); }
+    catch (error) {
+      if (officialToolWasNotDispatched(error)) this.service.database.transaction(() => {
+        const current = this.service.getJob(jobId);
+        const pendingId = `${field === "officialAttempt" ? "official-pending" : "official-portrait-pending"}:${jobId}`;
+        if (current.status !== "submitting" || current.platformTaskId !== pendingId
+          || current.parameters.officialReceipt || current.parameters.officialPortraitReceipt
+          || JSON.stringify(current.parameters[field]) !== JSON.stringify(attempt)) return;
+        this.patch(jobId, { [field]: null }, { platformTaskId: null,
+          progressLabel: "官方业务请求尚未发出；原任务和已确认素材保留，未自动重试" });
+        this.service.addJobEvent(jobId, "warning", "OFFICIAL_CREATE_NOT_DISPATCHED", "官方传输确认本次业务请求尚未发出；保留原任务及已确认上传，处理连接后可显式恢复原任务", { apiCode });
+      });
+      throw error;
+    }
+  }
+  private decline(job: Job, reason: string): never {
     this.lastRoute = reason;
-    if (job.parameters.mode === "image-generation") throw new AppError("OFFICIAL_IMAGE_ROUTE_UNAVAILABLE", `${reason}；图片任务未改走视频网页表单，未上传或提交`);
-    if (job.parameters.executionEngine === "official-mcp") throw new AppError("OFFICIAL_ROUTE_UNAVAILABLE", `${reason}；该任务已锁定官方通道，未自动换网页重提`);
-    this.patch(job.id, { executionEngine: "web", executionRouteReason: reason });
-    this.service.addJobEvent(job.id, "info", "OFFICIAL_PREFLIGHT_WEB_FALLBACK", reason);
-    return null;
+    this.service.addJobEvent(job.id, "warning", "OFFICIAL_PREFLIGHT_BLOCKED", reason);
+    const code = job.parameters.mode === "image-generation" ? "OFFICIAL_IMAGE_ROUTE_UNAVAILABLE" : "OFFICIAL_ROUTE_UNAVAILABLE";
+    throw new AppError(code, `${reason}；仅允许官方 MCP 通道，未改走网页、上传或提交生成`);
   }
 
-  async submitIfSupported(job: Job): Promise<AdapterOutcome | null> {
+  /** Fresh exact registration query, anchored in an immutable local receipt.
+   * No name lookup, task-ID guessing, cache-only approval or new registration. */
+  private async registeredPortraitRecord(context: OfficialContext, id: string, kind: string, assertCurrent: () => void): Promise<{ known: boolean; absent: boolean; record?: OfficialPortraitRecord }> {
+    const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
+    const candidates = this.service.listJobs().filter(job => {
+      const receipt = job.parameters.officialPortraitReceipt as JsonObject | undefined, attempt = job.parameters.officialPortraitAttempt as JsonObject | undefined;
+      return job.kind === "portrait-review" && job.status === "completed" && job.parameters.executionEngine === "official-mcp"
+        && receipt?.actor === actor && receipt.context?.project_id === context.project_id && receipt.context.mode === "capability" && receipt.kind === kind
+        && /^[a-f0-9]{64}$/.test(receipt.sha256) && job.references.length === 1 && job.references[0].sha256 === receipt.sha256
+        && job.references[0].mimeType.split("/")[0] === receipt.kind && attempt?.state === "accepted" && attempt.actor === actor
+        && attempt.materialId === receipt.materialId && attempt.sha256 === receipt.sha256 && attempt.kind === receipt.kind
+        && attempt.body?.project_id === context.project_id && attempt.body?.agreement_confirmed === true
+        && attempt.body?.items?.length === 1 && attempt.body.items[0].material_id === receipt.materialId
+        && Array.isArray(receipt.items) && receipt.items.some((entry: JsonObject) => entry.portraitId === id);
+    });
+    if (candidates.length > 1) throw new AppError("OFFICIAL_PORTRAIT_BINDING_INVALID", "同一人像对应多个本地审核来源，未任意选择或重新授权");
+    if (!candidates.length) return { known: false, absent: false };
+    const job = candidates[0], receipt = job.parameters.officialPortraitReceipt as JsonObject;
+    const fingerprint = JSON.stringify([job.parameters.officialPortraitReceipt, job.parameters.officialPortraitAttempt]);
+    const guard = () => { assertCurrent(); const current = this.service.getJob(job.id);
+      if (current.status !== "completed" || fingerprint !== JSON.stringify([current.parameters.officialPortraitReceipt, current.parameters.officialPortraitAttempt])) throw new AppError("OFFICIAL_PORTRAIT_BINDING_CHANGED", "查询期间原审核来源已变化，未采用迟到授权"); };
+    const queryDoc = await this.apiDocs("portrait_query", context); guard();
+    const body = { task_ids: receipt.items.map((entry: OfficialPortraitReviewItem) => entry.taskId) };
+    if (queryDoc.operation !== "query" || validateOfficialRequest(queryDoc.request_schema, body)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方审核查询声明不兼容，未猜测接口或重复授权");
+    const response = await this.api("portrait_query", body, context, guard); guard();
+    const query = parseOfficialPortraitQuery(response, receipt.items, receipt.materialId, receipt.kind);
+    return { known: true, absent: query.absentIds.includes(id), record: query.records.find(row => row.id === id) };
+  }
+
+  /** A cached selection or successful old generation is not continuing consent.
+   * Re-read exact IDs in the current project; never substitute a same-name row.
+   * Scope mappings are limited to the variants actually verified in this client. */
+  private async verifyGenerationPortraits(context: OfficialContext, modelVariant: string, materials: OfficialMaterial[], assertCurrent: () => void): Promise<Map<string, JsonObject>> {
+    const selected = materials.filter(item => item.value?.portrait_id);
+    const values = new Map<string, JsonObject>();
+    if (!selected.length) return values;
+    const scope = new Map([
+      ["doubao-seedance-2-5-260628:reference2video", "seedance"],
+      ["dreamina-seedance-2-5-260628:reference2video", "seedance_overseas"],
+    ]).get(modelVariant);
+    if (!scope) throw new AppError("OFFICIAL_PORTRAIT_SCOPE_UNVERIFIED", "尚未核实所选模型对应的人像授权范围；未上传或提交生成，也未将人像改为普通素材");
+    const document = await this.apiDocs("portrait_list", context); assertCurrent();
+    const verified = new Map<string, string>();
+    for (const item of selected) {
+      const id = item.value!.portrait_id;
+      if (!["image", "video"].includes(item.kind ?? "")) throw new AppError("OFFICIAL_PORTRAIT_BINDING_INVALID", "所选官方人像的媒体类型不明确，未提交生成");
+      if (verified.has(id)) {
+        if (verified.get(id) !== item.kind) throw new AppError("OFFICIAL_PORTRAIT_BINDING_INVALID", "同一官方人像编号对应了不同媒体类型，未提交生成");
+        continue;
+      }
+      const records = await readOfficialPortraits({ projectId: context.project_id, document, aroundId: id, assertCurrent,
+        query: body => this.api("portrait_list", body, context, assertCurrent) });
+      let record = records.find(row => row.id === id);
+      if (!record) record = (await this.registeredPortraitRecord(context, id, item.kind!, assertCurrent)).record;
+      if (!record?.active || record.kind !== item.kind || record.applicationScope !== scope) {
+        throw new AppError("OFFICIAL_PORTRAIT_NOT_ACTIVE", "所选人像已不可用、仍在审核、媒体类型不符或不属于当前模型授权范围；原方案保留，未自动重新授权或提交生成");
+      }
+      verified.set(id, item.kind!);
+      values.set(id, officialPortraitAssetValue(record, item.kind!));
+    }
+    return values;
+  }
+
+  /** Read-only preview. No Runtime, uploads, mode switch or CREATE before the
+   * native, cancel-default confirmation. The opaque choice never leaves main. */
+  async prepareDraftUpgrade(input: DraftUpgradeInput): Promise<{ existingJob?: Job; selectionId?: string; detail: string }> {
+    validateDraftUpgradeInput(input);
+    const project = this.service.getProject(input.projectId), context = this.capabilityOriginal();
+    const stamp = this.capabilityStamp(context), target = generationTargetIdentity(project.platformUrl);
+    if (!target || target.projectId !== context.project_id || target.sessionId !== context.avp_session_id
+      || !this.read(ENABLED_KEY, true)) throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "请先选择并绑定样片所属项目的 MCP 对话；未切换项目或新建会话");
+    this.assertCapabilityScope(stamp);
+    const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
+    const key = `draft-upgrade:${crypto.createHash("sha256").update(JSON.stringify([actor, context.project_id, input.taskId, input.resolution])).digest("hex")}`;
+    const previous = this.service.generationBatchForRequest(key);
+    if (previous) return { existingJob: previous.jobs[0], detail: "此样片的该分辨率已有升级任务，返回原任务，不重复扣费。" };
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理其他操作，请稍后升级样片");
+    const projectStamp = JSON.stringify(project);
+    const guard = () => { this.assertCapabilityScope(stamp); if (JSON.stringify(this.service.getProject(input.projectId)) !== projectStamp) throw new AppError("DRAFT_UPGRADE_CHANGED", "确认期间项目或绑定已变化，未升级样片"); };
+    this.busy = true;
+    try {
+      const verified = await this.capabilityContext(stamp); guard();
+      const detailDocument = await this.apiDocs("task_detail", verified), query = { project_id: verified.project_id, task_ids: [input.taskId] };
+      if (detailDocument.operation !== "query" || validateOfficialRequest(detailDocument.request_schema, query)) throw new AppError("DRAFT_UPGRADE_CONTRACT", "官方样片详情契约不可验证");
+      const detail = await this.api("task_detail", query, verified, guard); guard();
+      const document = await this.apiDocs("t2v_session_task_create", verified), models = await this.models(verified, "参考生视频"); guard();
+      const plan = planDraftUpgrade(input, verified, detail, models, document);
+      const source = this.service.listJobs(true).find(job => (job.parameters.officialReceipt as JsonObject | undefined)?.taskId === input.taskId
+        && (job.parameters.officialReceipt as JsonObject).projectId === verified.project_id
+        && (job.parameters.officialAttempt as JsonObject | undefined)?.actor === actor);
+      const prompt = source?.promptSnapshot ?? `样片升级至 ${input.resolution.toUpperCase()} · 原任务 ${input.taskId}（继承原样片内容）`;
+      const parameters = { executionEngine: "official-mcp", mode: "reference-to-video", modelName: plan.modelName,
+        resolution: input.resolution, aspectRatio: plan.aspectRatio, duration: plan.duration,
+        draftMode: false, platformUrl: project.platformUrl, platformWorkspaceId: project.platformWorkspaceId,
+        platformProjectId: project.platformProjectId, materialOrder: [], portraitIds: [], platformPortraits: [],
+        draftUpgrade: { sourceTaskId: input.taskId, engineId: plan.engineId, modelVariant: plan.body.model_variant,
+          resolution: input.resolution, remoteProjectId: verified.project_id, actor } };
+      const selectionId = crypto.randomUUID();
+      this.draftUpgradeChoices.set(selectionId, { input: structuredClone(input), stamp, projectStamp, key, prompt, parameters, at: Date.now() });
+      while (this.draftUpgradeChoices.size > 20) this.draftUpgradeChoices.delete(this.draftUpgradeChoices.keys().next().value!);
+      return { selectionId, detail: `${project.name}\n原样片任务：${input.taskId}\n升级分辨率：${input.resolution.toUpperCase()}\n继承原样片内容、素材和时长，不重新上传，不重新编写提示词。\n升级可能扣费；完成后作为独立高清结果保留，原样片不会覆盖。` };
+    } finally { this.busy = false; }
+  }
+
+  enqueueDraftUpgrade(selectionId: string): Job {
+    const choice = this.draftUpgradeChoices.get(selectionId);
+    this.draftUpgradeChoices.delete(selectionId);
+    if (!choice || Date.now() < choice.at || Date.now() - choice.at > 5 * 60_000) throw new AppError("DRAFT_UPGRADE_CHANGED", "样片升级确认已失效，请重新选择");
+    this.assertCapabilityScope(choice.stamp);
+    if (!this.read(ENABLED_KEY, true) || JSON.stringify(this.service.getProject(choice.input.projectId)) !== choice.projectStamp) throw new AppError("DRAFT_UPGRADE_CHANGED", "确认期间项目或绑定已变化，未创建升级任务");
+    return this.service.enqueueDraftUpgrade(choice.input.projectId, choice.key, choice.prompt, choice.parameters);
+  }
+
+  private async submitDraftUpgrade(job: Job): Promise<AdapterOutcome> {
+    if (!this.read(ENABLED_KEY, true)) throw new AppError("OFFICIAL_AUTH_REQUIRED", "官方 MCP 未启用，未提交样片升级");
+    const original = this.capabilityOriginal(), stamp = this.capabilityStamp(original);
+    this.assertCapabilityScope(stamp);
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道忙，请等待原样片升级任务");
+    const frozen = JSON.stringify(job.parameters.draftUpgrade), source = job.parameters.draftUpgrade as JsonObject;
+    const target = generationTargetIdentity(job.parameters.platformUrl);
+    if (!target || target.projectId !== original.project_id || target.sessionId !== original.avp_session_id
+      || source.remoteProjectId !== original.project_id
+      || source.actor !== crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex")) throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "样片升级的原身份或绑定已变化，未切换会话或提交");
+    const input = { projectId: job.projectId!, taskId: source.sourceTaskId, resolution: source.resolution } as DraftUpgradeInput;
+    validateDraftUpgradeInput(input);
+    const guard = () => { this.requireSubmitting(job.id); this.assertCapabilityScope(stamp); if (JSON.stringify(this.service.getJob(job.id).parameters.draftUpgrade) !== frozen) throw new AppError("DRAFT_UPGRADE_CHANGED", "原样片升级快照已变化，未继续提交"); };
+    this.busy = true;
+    try {
+      const context = await this.capabilityContext(stamp); guard();
+      const query = { project_id: context.project_id, task_ids: [input.taskId] }, detailDoc = await this.apiDocs("task_detail", context);
+      if (detailDoc.operation !== "query" || validateOfficialRequest(detailDoc.request_schema, query)) throw new AppError("DRAFT_UPGRADE_CONTRACT", "官方原样片查询契约已变化");
+      const detail = await this.api("task_detail", query, context, guard); guard();
+      const doc = await this.apiDocs("t2v_session_task_create", context), models = await this.models(context, "参考生视频"); guard();
+      const plan = planDraftUpgrade(input, context, detail, models, doc);
+      if (plan.engineId !== source.engineId || plan.body.model_variant !== source.modelVariant) throw new AppError("DRAFT_UPGRADE_CHANGED", "原样片模型或底层任务编号与确认时不同，未提交");
+      const body = plan.body, attempt: JsonObject = { state: "sending", projectId: context.project_id, sessionId: context.avp_session_id,
+        contextRef: context.context_ref, body, actor: source.actor, sentAt: new Date().toISOString(), requiredReadback: plan.requiredReadback,
+        requestDigest: crypto.createHash("sha256").update(JSON.stringify({ project: context.project_id, session: context.avp_session_id, body })).digest("hex") };
+      guard();
+      this.patch(job.id, { officialAttempt: attempt }, { platformTaskId: `official-pending:${job.id}`, progressLabel: `已提交样片升级至 ${source.resolution.toUpperCase()}，等待官方回执` });
+      const result = await this.dispatchJobCreate(job.id, "t2v_session_task_create", body, context, "officialAttempt", attempt);
+      const evidenced = { ...attempt, returnedIdEvidence: officialReturnedIdEvidence(result) };
+      this.patch(job.id, { officialAttempt: evidenced });
+      const ids = officialCreateIds(result), returned = { ...evidenced, returnedIds: ids };
+      this.patch(job.id, { officialAttempt: returned });
+      guard();
+      const failure = verifiedOptionReadbackFailure(plan.requiredReadback, result, "create");
+      if (failure) {
+        if (failure === "contradictory") this.patch(job.id, { officialAttempt: { ...returned, receiptRejected: true } });
+        throw new AppError("OFFICIAL_OPTION_READBACK_PENDING", "官方已返回升级任务号，但原样片关联或目标分辨率尚未确认；原回执保留，未重新提交扣费");
+      }
+      let accepted;
+      try { accepted = verifyOfficialCreateReceipt(result, context, ids, guard, body); }
+      catch (error) { this.patch(job.id, { officialAttempt: { ...returned, receiptRejected: true,
+        inputMismatches: officialInputMismatches(result.data?.data?.task_data?.input_params, body) } }); throw error; }
+      guard();
+      this.patch(job.id, { officialReceipt: accepted, officialAttempt: { ...returned, state: "accepted" } }, {
+        status: "running", platformTaskId: `official:${accepted.taskId}`, platformExecutionId: String(accepted.taskId),
+        automationStage: "submitted", recoveryState: "none", nextRetryAt: null, lastRecoveryCode: null, errorCode: null, errorMessage: null,
+        requiresHumanReason: null, progressLabel: `原样片正在升级至 ${source.resolution.toUpperCase()}`, lastCheckedAt: new Date().toISOString() });
+      this.service.addJobEvent(job.id, "info", "DRAFT_UPGRADE_ACCEPTED", "官方已确认原样片关联与目标分辨率，不代表高清文件已完成", { sourceTaskId: source.sourceTaskId, resolution: source.resolution });
+      return { ...this.receiptOutcome(accepted), progressLabel: `原样片正在升级至 ${source.resolution.toUpperCase()}` };
+    } finally { this.busy = false; }
+  }
+
+  async submitIfSupported(job: Job): Promise<AdapterOutcome> {
     const receipt = job.parameters.officialReceipt as JsonObject | undefined;
     if (receipt) return this.receiptOutcome(receipt);
     if (job.parameters.officialAttempt || job.platformTaskId?.startsWith("official-pending:")) throw new AppError("OFFICIAL_SUBMISSION_UNKNOWN", "该任务已向官方发出提交，但回执未确认；请先核对官网，未自动重提或换通道");
     if (job.parameters.officialUploadPending) throw new AppError("OFFICIAL_UPLOAD_UNKNOWN", "上次官方上传的素材内容或回执未确认，请先核对素材库；未自动重复上传");
+    if (job.parameters.draftUpgrade) return this.submitDraftUpgrade(job);
     // Reject ambiguous legacy snapshots before even choosing a route. A web
     // fallback must not turn duplicate IDs or an invalid URL into a new target.
     // Keep paid/pending checkpoints above this gate: never replay those jobs.
     if (!generationRequestIdentity(job.parameters.platformUrl)) throw new AppError("OFFICIAL_TARGET_INVALID", "任务的心影项目或对话链接无效或有歧义，已停止；未切换会话、上传或提交");
-    if (job.parameters.executionEngine === "web") return job.parameters.mode === "image-generation" ? this.decline(job, "图片任务不能使用视频网页兼容通道") : null;
-    if (!this.read(ENABLED_KEY, true) || !this.oauth.store.read()) return this.decline(job, "官方通道未启用或未连接，本次使用网页通道");
+    // Preserve old jobs and their receipts, but never migrate a frozen legacy
+    // web request implicitly or replay an already-paid webpage submission.
+    if (job.parameters.executionEngine === "web" || job.platformTaskId?.startsWith("chat:") || job.platformTaskId?.startsWith("pending-chat:")) return this.decline(job, "该任务属于旧网页提交快照，不能自动改为新的官方请求；请保留原任务核对状态");
+    if (!this.read(ENABLED_KEY, true) || !this.oauth.store.read()) return this.decline(job, "官方 MCP 通道未启用或未连接，请在心影Pro连接官方服务");
     if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理其他操作，请稍后恢复原任务");
     this.busy = true;
+    const timing = officialPhaseTimer(value => this.service.addJobEvent(job.id, "info", "OFFICIAL_PHASE_TIMING", "官方生成客户端分段耗时（不包含模型排队和渲染）", { ...value }));
+    timing.start("generation-preflight");
     try {
       const context = await this.context();
-      if (!context) return this.decline(job, "尚未绑定官方 MCP 对话，本次保留官网所选对话，使用网页通道");
+      if (!context) return this.decline(job, "尚未绑定官方 MCP 对话，原项目和对话保持不变");
       if (job.parameters.reuseSourceOfficialActor && job.parameters.reuseSourceOfficialActor !== crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex")) {
         return this.decline(job, "图片重新编辑须使用原官方连接身份，未换账号复用素材或提交");
       }
       if (context.mode !== "capability") return this.decline(job, "官方会话不是通用能力模式，未更改现有会话模式");
       const routeFailure = officialJobRouteFailure(job, context);
       if (routeFailure) return this.decline(job, routeFailure);
-      if (job.parameters.reuseFromPlatformTaskId) return this.decline(job, "显式重新编辑任务继续由网页复用原生成记录");
+      const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
+      const historySource = job.parameters.conversationHistorySource as ConversationHistorySource | undefined;
+      const historyBinding = historySource ? new OfficialHistoryBindings(this.service.database).assert(job.projectId ?? "", historySource, actor) : undefined;
+      const personFreeMaterialIds = new Set(historyBinding?.personFreeMaterialIds ?? []);
+      const submissionStamp = this.capabilityStamp(context);
+      const assertCurrent = () => { this.requireSubmitting(job.id); this.assertCapabilityScope(submissionStamp); };
+      if (job.parameters.reuseFromPlatformTaskId) return this.decline(job, "旧网页重新编辑快照尚未转换为可验证的官方素材请求，未重提生成");
       const createDoc = await this.apiDocs("t2v_session_task_create", context);
       const planningContract = officialCreatePlanningContract(createDoc);
       if (!planningContract) return this.decline(job, "官方生成接口参数声明无法安全解析，未猜测嵌套字段或采用分支默认值");
@@ -612,15 +1836,16 @@ export class OfficialMcpService {
         const row = this.service.database.db.prepare("SELECT contains_person FROM media_analysis_cache WHERE sha256 = ? AND mime_type = ?").get(reference.sha256, reference.mimeType) as { contains_person: number } | undefined;
         return row?.contains_person === 0;
       }).map(reference => reference.sha256));
-      const plan = planOfficialJob(job, context, models, requestProperties, personFree);
+      const plan = planOfficialJob(job, context, models, requestProperties, personFree, personFreeMaterialIds);
       if (!plan.supported) return this.decline(job, plan.reason);
-      // The planner can identify an existing reviewed portrait, but its
-      // portrait_id/thumbnail filename is NOT verified source_asset_id + CDN
-      // metadata. Keep the existing web selection until that official mapping
-      // is established; do not send a history-incomplete placeholder or upload
-      // other materials first. No review/authorization setting is changed.
-      if (plan.materials.some(item => item.value?.portrait_id)) return this.decline(job, "官方角色素材的源资产编号和地址尚未核实，保留原角色和顺序，使用网页兼容提交");
-      const preflightFailure = preflightOfficialRequest(createDoc.request_schema, plan.body, plan.materials);
+      if (job.parameters.mode === "image-generation") await assertNativeImageConstraints(
+        plan.materials.flatMap(item => item.reference ? [item.reference] : []), models.find(model => model.model_variant === plan.body.model_variant), assertCurrent);
+      // Portrait IDs are an explicitly documented alternative to ordinary
+      // material IDs. Validate their exact slot against the original schema;
+      // never infer source_asset_id from a thumbnail filename.
+      const portraitValues = await this.verifyGenerationPortraits(context, plan.body.model_variant, plan.materials, assertCurrent);
+      const resolvedMaterials = plan.materials.map(item => ({ ...item, value: portraitValues.get(item.value?.portrait_id) ?? item.value }));
+      const preflightFailure = preflightOfficialRequest(createDoc.request_schema, plan.body, resolvedMaterials);
       if (preflightFailure) return this.decline(job, preflightFailure);
       if (plan.materials.some(item => item.reference)) {
         const detailDoc = await this.apiDocs("material_detail", context);
@@ -629,36 +1854,66 @@ export class OfficialMcpService {
           if (detailFailure) return this.decline(job, detailFailure);
         }
       }
-      const credential = this.oauth.store.read()!;
-      const actor = crypto.createHash("sha256").update(credential.clientId).digest("hex");
+      assertCurrent();
+      // Verify EVERY reused cloud material before uploading new local files.
+      // Identity is re-read per attempt; a history snapshot is not proof that
+      // the remote material still exists or has the requested media kind.
+      for (const item of plan.materials) if (item.value?.material_id !== undefined) {
+        const document = await this.apiDocs("material_detail", context); assertCurrent();
+        const mime = `${item.kind}/x-official-material`;
+        const failure = officialMaterialDetailContractFailure(document, item.value.material_id, mime);
+        if (failure) return this.decline(job, failure);
+        const detail = await this.api("material_detail", { material_id: item.value.material_id }, context, assertCurrent); assertCurrent();
+        resolveOfficialUploadedMaterial(document, detail, item.value.material_id, mime);
+      }
       const uploadKey = (sha256: string) => `official_upload:${actor}:${context.project_id}:${sha256}`;
+      // Check every local audited image before the first upload. Native image
+      // models do not inherit Seedance's portrait-library dimension policy.
+      const preparedUploads = new Map<string, PreparedPortraitImage>();
+      for (const item of plan.materials) if (item.reference) {
+        const prepared = item.kind === "image" && job.parameters.mode !== "image-generation" && plan.body.auto_portrait_audit === true
+          ? await this.preparePortraitUpload(job, item.reference, assertCurrent) : { upload: item.reference };
+        if (prepared.copy) {
+          const selectedModel = models.find(model => model.model_variant === plan.body.model_variant);
+          const validation = selectedModel?.function_list?.find((fn: JsonObject) => typeof fn.inner_task_type === "string"
+            && selectedModel.model_variant.endsWith(`:${fn.inner_task_type}`))?.inputConfig?.imageValidation;
+          const issue = officialMaterialUploadFailure(prepared.upload, validation);
+          if (issue) throw new AppError("OFFICIAL_PORTRAIT_IMAGE_INVALID", `${issue}；人像上传副本未上传，原图保留`);
+        }
+        preparedUploads.set(item.reference.id, prepared);
+      }
       // A confirmed same-actor/project/content upload is an official asset, not
       // a request to run the local uploader again. Snapshot only its numeric ID
-      // for this attempt; CDN/playback metadata is still read and verified below.
+      // for this attempt; exact identity/type is still read and verified below.
       const materialIds = new Map<string, number | null>();
       for (const item of plan.materials) if (item.reference) {
-        const key = uploadKey(item.reference.sha256);
+        const key = uploadKey(preparedUploads.get(item.reference.id)!.upload.sha256);
         if (materialIds.has(key)) continue;
         materialIds.set(key, this.confirmedUploadId(key));
       }
-      if ([...materialIds.values()].some(id => id === null) && !await this.runtime.available()) return this.decline(job, "官方上传组件未安装，本次在提交前使用网页通道");
+      if ([...materialIds.values()].some(id => id === null) && !await this.runtime.available()) return this.decline(job, "官方上传组件尚未安装或未就绪，请在心影Pro设置中安装组件");
       // Pin the channel before any upload or task creation. Resume never changes it.
       this.patch(job.id, { executionEngine: "official-mcp" }, { progressLabel: "官方通道：正在准备有序素材和参数" });
       this.service.addJobEvent(job.id, "info", "OFFICIAL_ROUTE_SELECTED", "已通过官方接口能力检查，本次不操作网页表单");
-      if (planningContract.supplementedFields.length) this.service.addJobEvent(job.id, "info", "OFFICIAL_DOCUMENTED_HISTORY_FIELD", "按官方 TEXT2VIDEO 补充约定同步原始 prompt/text；完整请求仍受原接口契约校验，未补入审核、联网或格式参数");
+      this.service.addJobEvent(job.id, "info", "OFFICIAL_PROMPT_CONTRACT", "按官方实时单字段契约发送原始 prompt，不补入 text/input 别名或未经验证的参数");
+      const requiredReadback = requiredVerifiedOptionReadback(plan.body, requestProperties);
+      if (Object.keys(requiredReadback).length) this.service.addJobEvent(job.id, "info", "OFFICIAL_VERIFIED_OPTION", "采用官方目录声明且经真实 MCP 回显验证的选项；保留原接口完整校验，并要求本次正式回执再次确认", { fields: Object.keys(requiredReadback) });
       const body = { ...plan.body };
+      const historyMaterials: JsonObject[] = [];
       let lease: JsonObject | undefined;
       let uploaded = false;
-      // Only this attempt caches verified metadata. Re-read on resume/new take:
-      // signed URLs/playback data can change, whereas a confirmed upload ID is
-      // durable and must never be discarded because this read fails.
+      // Only this attempt caches verified identity/type. Re-read on resume/new
+      // take; a failed detail read must never discard a confirmed upload ID.
       const materialDetails = new Map<string, JsonObject>();
+      timing.start("generation-materials");
       for (const item of plan.materials) {
-        this.requireSubmitting(job.id);
-        let value = item.value;
+        assertCurrent();
+        let value = portraitValues.get(item.value?.portrait_id) ?? item.value;
+        let remoteData: JsonObject | undefined;
         if (item.reference) {
           const reference = item.reference;
-          const cacheKey = uploadKey(reference.sha256);
+          const prepared = preparedUploads.get(reference.id)!, uploadReference = prepared.upload;
+          const cacheKey = uploadKey(uploadReference.sha256);
           let materialId = materialIds.get(cacheKey) ?? null;
           if (materialId === null) {
             await this.apiDocs("material_upload_proxy", context);
@@ -666,15 +1921,16 @@ export class OfficialMcpService {
             // Prepare the lease before checking bytes, not after. The native
             // runtime reads this path asynchronously; verify again before
             // associating its receipt with the approved content digest.
-            await assertUploadSnapshot(reference);
+            await assertPreparedPortraitUpload(reference, prepared);
             this.requireSubmitting(job.id);
-            this.patch(job.id, { officialUploadPending: { sha256: reference.sha256, projectId: context.project_id } }, { progressLabel: `官方通道：正在上传 ${reference.name}` });
-            materialId = await this.runtime.upload(reference.filePath, lease);
-            this.patch(job.id, { officialUploadPending: { sha256: reference.sha256, projectId: context.project_id, returnedMaterialId: materialId } });
-            await assertUploadSnapshot(reference);
+            this.patch(job.id, { officialUploadPending: { sha256: uploadReference.sha256, projectId: context.project_id } }, { progressLabel: `官方通道：正在上传 ${reference.name}` });
+            materialId = await this.runtime.upload(uploadReference.filePath, lease);
+            this.patch(job.id, { officialUploadPending: { sha256: uploadReference.sha256, projectId: context.project_id, returnedMaterialId: materialId } });
+            await assertPreparedPortraitUpload(reference, prepared);
+            this.confirmUpload(job.id, uploadReference, context, materialId, assertCurrent);
             uploaded = true;
-            this.write(cacheKey, materialId); materialIds.set(cacheKey, materialId); this.patch(job.id, { officialUploadPending: null });
-          } else await assertUploadSnapshot(reference);
+            materialIds.set(cacheKey, materialId);
+          } else await assertPreparedPortraitUpload(reference, prepared);
           this.requireSubmitting(job.id);
           const detailKey = `${materialId}:${reference.mimeType}`;
           value = materialDetails.get(detailKey);
@@ -683,10 +1939,10 @@ export class OfficialMcpService {
             const detailFailure = officialMaterialDetailContractFailure(detailDoc, materialId, reference.mimeType);
             if (detailFailure) throw new AppError("OFFICIAL_MATERIAL_DETAIL_INVALID", detailFailure);
             this.requireSubmitting(job.id);
-            this.patch(job.id, {}, { progressLabel: `官方通道：正在核对 ${reference.name} 的素材地址和播放信息` });
+            this.patch(job.id, {}, { progressLabel: `官方通道：正在核对 ${reference.name} 的素材编号和媒体类型` });
             let detail: JsonObject;
             try {
-              detail = await this.transport.callTool("blue_exec_api", { api_code: "material_detail", body: { material_id: materialId }, context_ref: context.context_ref });
+              detail = await this.api("material_detail", { material_id: materialId }, context, assertCurrent);
             } catch (error) {
               // Keep structured authorization/review/limit rejections distinct.
               // Do not label a failed metadata read as an unknown paid submit.
@@ -695,14 +1951,23 @@ export class OfficialMcpService {
             }
             this.requireSubmitting(job.id);
             value = resolveOfficialUploadedMaterial(detailDoc, detail, materialId, reference.mimeType);
+            remoteData = detail.data;
             materialDetails.set(detailKey, value);
           }
-          await assertUploadSnapshot(reference);
+          await assertPreparedPortraitUpload(reference, prepared);
           this.requireSubmitting(job.id);
         }
         (body[item.slot] ??= []).push(value);
+        const cloud = historySource?.materials.find(material => `history:${material.key}` === item.sourceKey);
+        const portrait = (job.parameters.platformPortraits as JsonObject[] | undefined)?.find(p => `portrait:${p.id}` === item.sourceKey);
+        const https = (v: unknown) => { try { const u = new URL(String(v)); return u.protocol === "https:" && !u.username && !u.password ? String(v) : null; } catch { return null; } };
+        historyMaterials.push({ key: item.sourceKey, slot: item.slot, kind: item.kind,
+          name: item.reference?.name ?? cloud?.name ?? portrait?.displayName ?? "参考素材",
+          ...(value?.material_id ? { materialId: value.material_id, personFree: item.reference ? personFree.has(item.reference.sha256) : personFreeMaterialIds.has(value.material_id) } : { portraitId: item.value?.portrait_id, sourceAssetId: value?.source_asset_id }),
+          previewUrl: https(cloud?.previewUrl ?? portrait?.previewUrl ?? remoteData?.post_cdn_url ?? (item.kind === "image" ? remoteData?.cdn_url : null)),
+          originalUrl: item.kind === "image" ? https(cloud?.originalUrl ?? remoteData?.cdn_url) : null });
       }
-      this.requireSubmitting(job.id);
+      assertCurrent();
       // Uploads may outlive the cached contract. Re-read it before recording a
       // dispatch intent, then send the exact validated body without another
       // document fetch/default application in between. A known local rejection
@@ -710,20 +1975,28 @@ export class OfficialMcpService {
       const finalDoc = await this.apiDocs("t2v_session_task_create", context, uploaded);
       const finalContract = officialCreatePlanningContract(finalDoc), finalProperties = finalContract?.properties;
       if (!finalProperties) throw new AppError("OFFICIAL_REQUEST_CONTRACT_CHANGED", "官方参数声明在准备期间无法安全解析；本次未发送生成请求，已确认上传记录仍保留");
-      const finalPlan = planOfficialJob(job, context, models, finalProperties, personFree);
+      const finalPlan = planOfficialJob(job, context, models, finalProperties, personFree, personFreeMaterialIds);
       if (!finalPlan.supported || JSON.stringify(finalPlan.body) !== JSON.stringify(plan.body)) {
         const reason = finalPlan.supported ? "官方参数入口在准备期间发生变化，未修改已冻结请求" : finalPlan.reason;
         throw new AppError("OFFICIAL_REQUEST_CONTRACT_CHANGED", `${reason}；本次未发送生成请求，已确认上传记录仍保留`);
       }
       const contractFailure = validateOfficialRequest(finalDoc.request_schema, body);
       if (contractFailure) throw new AppError("OFFICIAL_REQUEST_CONTRACT_CHANGED", `${contractFailure}；本次未发送生成请求，已确认上传记录仍保留`);
-      this.requireSubmitting(job.id);
+      // Local uploads/metadata checks may outlive an authorization. Repeat the
+      // exact read at the paid boundary, not just when the draft was selected.
+      if (portraitValues.size) {
+        const latest = await this.verifyGenerationPortraits(context, plan.body.model_variant, plan.materials, assertCurrent);
+        if (JSON.stringify([...latest]) !== JSON.stringify([...portraitValues])) throw new AppError("OFFICIAL_PORTRAIT_BINDING_CHANGED", "准备期间官方人像资产发生变化；原素材保留，未提交或重新授权");
+      }
+      assertCurrent();
       // Persist before dispatch. Even a lost HTTP response must not cause another paid request.
       const digest = crypto.createHash("sha256").update(JSON.stringify({ project: context.project_id, session: context.avp_session_id, body })).digest("hex");
-      const attempt = { state: "sending", requestDigest: digest, projectId: context.project_id, sessionId: context.avp_session_id, contextRef: context.context_ref, body, actor, sentAt: new Date().toISOString() };
+      const attempt = { state: "sending", requestDigest: digest, projectId: context.project_id, sessionId: context.avp_session_id, contextRef: context.context_ref, body, actor, historyMaterials, sentAt: new Date().toISOString(),
+        ...(Object.keys(requiredReadback).length ? { requiredReadback } : {}) };
+      timing.start("generation-submit");
       this.patch(job.id, { officialAttempt: attempt },
         { platformTaskId: `official-pending:${job.id}`, progressLabel: "官方通道：已发送提交，正在等待正式任务回执" });
-      const result = await this.transport.callTool("blue_exec_api", { api_code: "t2v_session_task_create", body, context_ref: context.context_ref });
+      const result = await this.dispatchJobCreate(job.id, "t2v_session_task_create", body, context, "officialAttempt", attempt);
       const returnedIdEvidence = officialReturnedIdEvidence(result);
       const evidencedAttempt = Object.keys(returnedIdEvidence).length ? { ...attempt, returnedIdEvidence } : attempt;
       if (evidencedAttempt !== attempt) this.patch(job.id, { officialAttempt: evidencedAttempt });
@@ -737,20 +2010,42 @@ export class OfficialMcpService {
         if (JSON.stringify(latest.parameters.officialAttempt) !== JSON.stringify(returnedAttempt)) throw new AppError("OFFICIAL_SUBMISSION_UNKNOWN", "回执核对期间原提交已变化，未覆盖原任务或重新生成");
       };
       let accepted;
-      try { accepted = verifyOfficialCreateReceipt(result, context, returnedIds, current); }
+      try {
+        // Inspect all evidence before classifying a missing echo. Otherwise a
+        // missing audit field could hide a known contradictory material order
+        // and incorrectly permit later recovery as if it were only incomplete.
+        const readbackFailures = [verifiedOptionReadbackFailure(requiredReadback, result, "create"), officialOrderedMaterialReadbackFailure(body, result, "create")];
+        const readbackFailure = readbackFailures.includes("contradictory") ? "contradictory" : readbackFailures.includes("missing") ? "missing" : null;
+        if (readbackFailure === "contradictory") throw new AppError("OFFICIAL_OPTION_READBACK_MISMATCH",
+          "官方回显的联网、审核、均衡、格式或素材顺序与原提交矛盾；原任务编号保留，未宣称设置生效或重新生成");
+        accepted = verifyOfficialCreateReceipt(result, context, returnedIds, current, body);
+        if (readbackFailure === "missing") throw new AppError("OFFICIAL_OPTION_READBACK_PENDING",
+          "官方已返回原任务编号，但尚未确认所选联网、审核、均衡、格式或有序人像资产；原回执保留，只能按该编号查询确认，不会重提扣费");
+      }
       catch (error) {
         // A future refresh may read the known task, but must not erase an
         // explicit contradictory create response and turn it into acceptance.
-        if (JSON.stringify(this.service.getJob(job.id).parameters.officialAttempt) === JSON.stringify(returnedAttempt)) {
-          this.patch(job.id, { officialAttempt: { ...returnedAttempt, receiptRejected: true } });
+        if (!(error instanceof AppError && error.code === "OFFICIAL_OPTION_READBACK_PENDING")
+          && JSON.stringify(this.service.getJob(job.id).parameters.officialAttempt) === JSON.stringify(returnedAttempt)) {
+          this.patch(job.id, { officialAttempt: { ...returnedAttempt, receiptRejected: true,
+            inputMismatches: officialInputMismatches(result.data?.data?.task_data?.input_params, body) } });
         }
         throw error;
       }
       current();
-      this.patch(job.id, { officialReceipt: accepted, officialAttempt: { ...returnedAttempt, state: "accepted" } });
+      // Receipt and observable acceptance are one SQLite commit. A process
+      // exit before the worker resumes must not strand an already-paid task in
+      // submitting or require the user to submit/recover it again.
+      this.patch(job.id, { officialReceipt: accepted, officialAttempt: { ...returnedAttempt, state: "accepted" } }, {
+        status: "running", platformTaskId: `official:${accepted.taskId}`, platformExecutionId: String(accepted.taskId),
+        automationStage: "submitted", recoveryState: "none", nextRetryAt: null, lastRecoveryCode: null,
+        errorCode: null, errorMessage: null, requiresHumanReason: null,
+        progressLabel: "官方心影已接收，排队/生成中", lastCheckedAt: new Date().toISOString(),
+      });
+      timing.finish();
       this.lastRoute = "官方接口已确认接收生成任务";
       return this.receiptOutcome(accepted);
-    } finally { this.busy = false; }
+    } finally { try { timing.finish("interrupted"); } finally { this.busy = false; } }
   }
 
   private requireSubmitting(jobId: string): void {
@@ -771,6 +2066,17 @@ export class OfficialMcpService {
   /** Read-only repair for receipts older clients misclassified. No upload,
    * CREATE, task-list search, identity adoption or workbench context change. */
   async recoverKnownReceipt(jobId: string, guard: () => void = () => undefined): Promise<Job | null> {
+    return this.readKnownReceipt(jobId, false, guard);
+  }
+
+  /** Inspect an explicitly rejected receipt without accepting it. A later good
+   * response must NEVER erase contradictory CREATE evidence. No result URLs,
+   * arbitrary upstream input or credentials are exposed by this diagnostic. */
+  async inspectRejectedReceipt(jobId: string, guard: () => void = () => undefined): Promise<Job | null> {
+    return this.readKnownReceipt(jobId, true, guard);
+  }
+
+  private async readKnownReceipt(jobId: string, diagnostic: boolean, guard: () => void): Promise<Job | null> {
     guard();
     const job = this.service.getJob(jobId), attempt = job.parameters.officialAttempt as JsonObject | undefined;
     if (job.parameters.officialReceipt) return job;
@@ -780,7 +2086,7 @@ export class OfficialMcpService {
     if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道忙，请稍后核对原任务");
     if (job.kind !== "generation" || job.parameters.executionEngine !== "official-mcp" || attempt.state !== "sending"
       || !["needs-human", "needs-login", "failed"].includes(job.status) || job.platformTaskId !== `official-pending:${job.id}`
-      || attempt.receiptRejected || evidence.rejected || evidence.invalidEventIds
+      || (diagnostic ? attempt.receiptRejected !== true : attempt.receiptRejected) || evidence.rejected || evidence.invalidEventIds
       || evidence.legacyAvpEventId !== undefined && evidence.eventId !== undefined && evidence.legacyAvpEventId !== evidence.eventId) fail("原提交仍在执行、已停止或返回了矛盾证据");
     const ids = officialCreateIds({ data: { id: evidence.eventId ?? evidence.legacyAvpEventId, avp_event_id: evidence.avpEventId, data: { base_task_id: evidence.taskId } } });
     if (attempt.returnedIds && ["taskId", "eventId", "avpEventId"].some(key => attempt.returnedIds[key] !== ids[key as keyof typeof ids])) fail("已保存的原任务编号冲突");
@@ -818,7 +2124,21 @@ export class OfficialMcpService {
       if (document.operation !== "query" || !properties || !Object.keys(body).every(key => Object.hasOwn(properties, key))
         || validateOfficialRequest(document.request_schema, body)) fail("官方原任务详情契约不兼容");
       const detail = await this.transport.callTool("blue_exec_api", { api_code: "task_detail", body, context_ref: context.context_ref });
+      if (diagnostic) {
+        // Empty expected input validates exact task/state/project/event only;
+        // contradictory input is then reported, not interpreted as acceptance.
+        verifyOfficialTaskDetailReceipt(detail, context, ids, {}, current);
+        const inspection: OfficialReceiptInspection = { taskId: ids.taskId, status: String(detail.data[0].status).toUpperCase(),
+          checkedAt: new Date().toISOString(), receiptStillRejected: true,
+          mismatches: officialInputMismatches(detail.data[0].input_params, attempt.body),
+          optionMismatch: verifiedOptionReadbackFailure(attempt.requiredReadback ?? {}, detail, "task-detail") === "contradictory",
+          materialMismatch: officialOrderedMaterialReadbackFailure(attempt.body, detail, "task-detail") === "contradictory" };
+        current();
+        return this.patch(jobId, { officialReceiptInspection: inspection }, { lastCheckedAt: inspection.checkedAt });
+      }
       const accepted = verifyOfficialTaskDetailReceipt(detail, context, ids, attempt.body, current);
+      if (verifiedOptionReadbackFailure(attempt.requiredReadback ?? {}, detail, "task-detail")
+        || officialOrderedMaterialReadbackFailure(attempt.body, detail, "task-detail")) fail("原任务详情尚未唯一确认所选联网、审核、均衡、格式或素材顺序，原任务号保留");
       current();
       return this.service.database.transaction(() => {
         current();
@@ -910,6 +2230,7 @@ export class OfficialMcpService {
       if (doc.operation !== "query" || !doc.request_schema.properties?.task_ids || !doc.request_schema.properties?.project_id) throw new AppError("OFFICIAL_RESULT_QUERY_UNSUPPORTED", "官方生成任务详情契约不可验证，未猜测结果字段");
       const result = await this.api("task_detail", { task_ids: [receipt.taskId], project_id: receipt.projectId }, context, guard);
       guard();
+      if (job.parameters.draftUpgrade && verifiedOptionReadbackFailure((job.parameters.officialAttempt as JsonObject).requiredReadback ?? {}, result, "task-detail")) throw new AppError("DRAFT_UPGRADE_RESULT_MISMATCH", "升级任务尚未确认原样片关联与目标分辨率，未将普通结果标为高清升级完成");
       const parsed = parseOfficialTaskResult(job, receipt, result, running);
       if (parsed.outputs) this.patch(job.id, { officialOutputs: parsed.outputs });
       return parsed.outcome;

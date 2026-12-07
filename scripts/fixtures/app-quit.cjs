@@ -31,7 +31,7 @@ app.whenReady().then(async () => {
   const window = new BrowserWindow({ width: 1280, height: 900, show: false, webPreferences: { preload: path.join(repo, "dist-electron/main/preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   const barrier = new RendererQuitBarrier(() => window), stats = { flushFailures: 0, freezes: 0, finalized: 0, blockedNativeCloses: 0, paidTasks: 0 };
   const idle = { phase: "idle", label: "", detail: "", pendingCount: 0, current: null, total: null, startedAt: null };
-  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, { sessionState: async () => ({ status: "logged-in", accountLabel: "fixture", checkedAt: new Date().toISOString() }) }, {}, {}, {}, undefined, activity);
+  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, {}, {}, {}, undefined, activity);
   const dispose = registerAiIpc(window, ai, activity); ipcMain.handle(IPC.updateState, () => ({ status: "unsupported", currentVersion: "fixture", message: "isolated" }));
   let blockDraftWrites = false, releaseOperation;
   const updateConversation = store.update.bind(store), updateProject = core.updateProject.bind(core);

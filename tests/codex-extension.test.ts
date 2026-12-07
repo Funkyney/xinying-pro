@@ -46,6 +46,17 @@ afterEach(async () => {
 });
 
 describe("CodexExtensionManager", () => {
+  it("disables all external integration operations in an isolated preview before filesystem access", async () => {
+    const initial = await fixture();
+    const manager = new CodexExtensionManager({ ...initial.manager.runtime, externalChangesDisabled: true });
+    const read = vi.spyOn(fs.promises, "readFile"), access = vi.spyOn(fs.promises, "access"), mkdir = vi.spyOn(fs.promises, "mkdir");
+    try {
+      expect(await manager.status()).toMatchObject({ state: "disabled", available: false, installed: false, skillPath: "", codexHome: "" });
+      await expect(manager.install()).rejects.toThrow("不安装外部"); await expect(manager.install(true)).rejects.toThrow("不安装外部");
+      expect(await manager.updateManagedInstallation()).toBeNull();
+      expect(read).not.toHaveBeenCalled(); expect(access).not.toHaveBeenCalled(); expect(mkdir).not.toHaveBeenCalled();
+    } finally { read.mockRestore(); access.mockRestore(); mkdir.mockRestore(); }
+  });
   it("constructs and reports missing external integration without creating a Codex home", async () => {
     const { manager, codexHome } = await fixture();
     expect(fs.existsSync(codexHome)).toBe(false);
@@ -72,7 +83,9 @@ describe("CodexExtensionManager", () => {
     } finally {
       read.mockRestore();
     }
-    expect(paths!.every(target => target === initial.manager.codexConfigPath || target === path.join(initial.manager.skillPath, ".xinying-pro-managed.json"))).toBe(true);
+    const permittedReads = new Set([initial.manager.codexConfigPath, path.join(initial.manager.skillPath, ".xinying-pro-managed.json"),
+      path.join(initial.source, "SKILL.md"), path.join(initial.source, "agents", "openai.yaml")]);
+    expect(paths!.every(target => permittedReads.has(String(target)))).toBe(true);
     expect(await snapshot(initial.codexHome)).toEqual(before);
   });
 
@@ -111,6 +124,86 @@ describe("CodexExtensionManager", () => {
     expect(result.state).toBe("installed");
     expect(result.installedVersion).toBe("0.5.13");
     expect(result.backupPath).toBeNull();
+  });
+
+  it("detects changed bundled instructions at the same app version without updating the installed skill", async () => {
+    const { manager, source, codexHome } = await fixture("1.0.0");
+    await manager.install();
+    const installed = await snapshot(codexHome);
+    await fs.promises.writeFile(path.join(source, "SKILL.md"), "---\nname: xinying-pro-generate\ndescription: pure official MCP submission\n---\nUse the immutable request ID.\n");
+
+    expect(await manager.status()).toMatchObject({ state: "update-available", needsUpdate: true, installedVersion: "1.0.0" });
+    expect(await snapshot(codexHome)).toEqual(installed);
+
+    await manager.updateManagedInstallation();
+    expect(await fs.promises.readFile(path.join(manager.skillPath, "SKILL.md"), "utf8"))
+      .toEqual(await fs.promises.readFile(path.join(source, "SKILL.md"), "utf8"));
+    expect(await manager.status()).toMatchObject({ state: "installed", needsUpdate: false });
+  });
+
+  it("detects changed references and removed bundled files without relying on the app version", async () => {
+    const { manager, source, codexHome } = await fixture("1.0.0");
+    await fs.promises.mkdir(path.join(source, "references"));
+    const reference = path.join(source, "references", "manifest-schema.md");
+    await fs.promises.writeFile(reference, "old schema");
+    await manager.install();
+    await fs.promises.writeFile(reference, "new schema");
+    const before = await snapshot(codexHome);
+    expect((await manager.status()).needsUpdate).toBe(true);
+    expect(await snapshot(codexHome)).toEqual(before);
+    await manager.updateManagedInstallation();
+    expect((await manager.status()).needsUpdate).toBe(false);
+    await fs.promises.unlink(reference);
+    expect((await manager.status()).needsUpdate).toBe(true);
+  });
+
+  it("requires explicit refresh of a legacy same-version marker without a bundle digest", async () => {
+    const { manager, codexHome } = await fixture("1.0.0");
+    await manager.install();
+    const markerPath = path.join(manager.skillPath, ".xinying-pro-managed.json");
+    const marker = JSON.parse(await fs.promises.readFile(markerPath, "utf8"));
+    delete marker.bundleDigest;
+    await fs.promises.writeFile(markerPath, JSON.stringify(marker));
+    const before = await snapshot(codexHome);
+    expect(await manager.status()).toMatchObject({ state: "update-available", needsUpdate: true });
+    expect(await snapshot(codexHome)).toEqual(before);
+    await manager.updateManagedInstallation();
+    expect((await manager.status()).needsUpdate).toBe(false);
+  });
+
+  it("keeps the digest stable across source locations and directory enumeration order", async () => {
+    const { manager, source, root } = await fixture("1.0.0");
+    await fs.promises.writeFile(path.join(source, "z.md"), "last");
+    await fs.promises.writeFile(path.join(source, "a.md"), "first");
+    await manager.install();
+    const movedSource = path.join(root, "same-bundle-another-location");
+    await fs.promises.cp(source, movedSource, { recursive: true });
+    const readDirectory = fs.promises.readdir.bind(fs.promises);
+    const reverse = vi.spyOn(fs.promises, "readdir").mockImplementation(async (...args: any[]) => (await (readDirectory as any)(...args)).reverse());
+    try {
+      const moved = new CodexExtensionManager({ ...manager.runtime, bundledSkillPath: movedSource });
+      expect(await moved.status()).toMatchObject({ state: "installed", needsUpdate: false });
+    } finally { reverse.mockRestore(); }
+    const marker = JSON.parse(await fs.promises.readFile(path.join(manager.skillPath, ".xinying-pro-managed.json"), "utf8"));
+    expect(marker.bundleDigest).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("refuses a linked source directory without reading the linked files or changing external Codex", async () => {
+    const { manager, source, root, codexHome } = await fixture("1.0.0");
+    await manager.install();
+    const outside = path.join(root, "outside-bundle");
+    await fs.promises.mkdir(outside);
+    const sentinel = path.join(outside, "synthetic-private.txt");
+    await fs.promises.writeFile(sentinel, "must-not-be-read");
+    await fs.promises.symlink(outside, path.join(source, "linked"), "junction");
+    const before = await snapshot(codexHome);
+    const read = vi.spyOn(fs.promises, "readFile");
+    try {
+      await expect(manager.status()).rejects.toThrow("符号链接");
+      await expect(manager.install()).rejects.toThrow("符号链接");
+      expect(read.mock.calls.some(call => String(call[0]).includes("synthetic-private"))).toBe(false);
+    } finally { read.mockRestore(); }
+    expect(await snapshot(codexHome)).toEqual(before);
   });
 
   it("preserves unrelated Codex config while replacing a confirmed unmanaged MCP table", async () => {

@@ -83,7 +83,7 @@ try {
       await page.evaluate(() => { const next = new URL(location.href); next.searchParams.set('sessionId', 'foreign-session'); history.replaceState(null, '', next); });
       return nativeWaitForURL(...args);
     };
-    worker = new JobWorker(service, adapter, undefined, undefined, { advise: async () => { advisorCalls++; throw Error('No model advisor allowed'); } });
+    worker = new JobWorker(service);
     try { for (let count = 0; count < 3; count++) await worker.processQueue(); }
     finally { worker.stop(); await worker.drain(); page.waitForURL = nativeWaitForURL; worker = null; }
     const result = service.getJob(activeJob.id), state = await page.evaluate(() => window.state);
@@ -108,7 +108,7 @@ try {
   database.close(); database = new XinyingDatabase(paths.databasePath); service = new XinyingService(database, paths);
   for (const saved of savedJobs) assert.deepEqual(service.getJob(saved.id), saved);
   const forbid = () => { throw Error('Restart must not enter browser or resend an unknown receipt'); };
-  const restarted = new JobWorker(service, { submitGeneration: forbid }, undefined, undefined, { advise: forbid });
+  const restarted = new JobWorker(service);
   try { await restarted.processQueue(); await restarted.processQueue(); } finally { restarted.stop(); await restarted.drain(); }
   for (const saved of savedJobs) assert.deepEqual(service.getJob(saved.id), saved);
   assert.equal(posts, 4); assert.equal(advisorCalls, 0); assert.equal(unexpected, 0);

@@ -2,6 +2,8 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Thumbnail reads have their own tests; isolate the plan editing contracts.
+vi.mock("../src/renderer/AiPlanMaterialThumbnail", () => ({ AiPlanMaterialThumbnail: () => null }));
 import { AiGenerationPlanPanel, aiPlanRecoveryKey } from "../src/renderer/AiGenerationPlanPanel";
 import { reconcileStudioHandoffs, rememberStudioGenerationCount, studioGenerationCount } from "../src/renderer/studio-handoff";
 import type { AiApi, AiGenerationPlan, AiGenerationSubmission } from "../src/shared/ai-contracts";
@@ -40,6 +42,70 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("editable generation plan and workbench handoff", () => {
+  it("retains incompatible image output settings but blocks apply and generation before IPC", async () => {
+    const plan = planFixture();
+    plan.manifest.settings = { ...plan.manifest.settings, mode: "image-generation", modelName: "GPT Image 2 稳定版", resolution: "4K", networkEnabled: false };
+    api.submitGenerationPlan = vi.fn();
+    await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan, busy: false, onChanged, onApplied, onSubmitted: vi.fn() })));
+    expect(host.textContent).toContain("不支持 4K 分辨率");
+    expect(button("填入工作台").disabled).toBe(true); expect(button("确认生成").disabled).toBe(true);
+    await act(async () => { button("填入工作台").click(); button("确认生成").click(); });
+    expect(api.applyGenerationPlan).not.toHaveBeenCalled(); expect(api.submitGenerationPlan).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe(plan.manifest.prompt);
+    expect(button("保存方案").disabled).toBe(false);
+  });
+  it("requires revalidation after a model change, preserving prompt, ordered references and every setting", async () => {
+    const plan = { ...planFixture(), generationModelsRevision: 1 };
+    const generationModels = { imageModel: "Nanobanana 2.1 稳定版", videoModel: "Seedance 2.5 全能参考(海外版)" };
+    api.submitGenerationPlan = vi.fn();
+    api.saveGenerationPlan = vi.fn(async (_id, value, revision) => ({ ...plan, revision: revision + 1, generationModelsRevision: 2, manifest: { ...plan.manifest, ...value } }));
+    await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan, busy: false, onChanged, onApplied, onSubmitted: vi.fn(), generationModels, generationModelsRevision: 2, modelSelectionLocked: true })));
+    expect(host.textContent).toContain("模型选择已变化");
+    expect(button("确认生成").disabled).toBe(true); expect(button("填入工作台").disabled).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => button("保存方案").click());
+    expect(api.saveGenerationPlan).toHaveBeenCalledWith(plan.conversationId, expect.objectContaining({
+      prompt: plan.manifest.prompt, materials: plan.manifest.materials,
+      settings: expect.objectContaining({ ...plan.manifest.settings, modelName: generationModels.videoModel }),
+    }), plan.revision);
+    expect(host.textContent).not.toContain("模型选择已变化");
+    expect(button("确认生成").disabled).toBe(false); expect(api.submitGenerationPlan).not.toHaveBeenCalled();
+  });
+  it("preserves the edited prompt if the newly selected model rejects its existing parameters", async () => {
+    const plan = { ...planFixture(), generationModelsRevision: 1 };
+    const generationModels = { imageModel: "Nanobanana 2.1 稳定版", videoModel: "Seedance 2.5 全能参考(海外版)" };
+    api.saveGenerationPlan = vi.fn().mockRejectedValue(Error("所选模型不支持此分辨率，未降低参数"));
+    let flush!: () => Promise<void>;
+    await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan, busy: false, onChanged, generationModels, generationModelsRevision: 2, registerForChat: (_id, action) => { flush = action; return vi.fn(); } })));
+    act(() => input('[aria-label="生成方案提示词"]', "保留我的修改"));
+    await act(async () => { await expect(flush()).rejects.toThrow("未降低参数"); });
+    expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe("保留我的修改");
+    expect(localStorage.getItem(aiPlanRecoveryKey(plan.conversationId))).toContain("保留我的修改");
+    expect(onChanged).not.toHaveBeenCalled(); expect(api.applyGenerationPlan).not.toHaveBeenCalled();
+  });
+  it("automatically commits unsaved material order and prompt changes before chat, without applying or submitting", async () => {
+    let flush!: () => Promise<void>;
+    const registerForChat = vi.fn((_id, action) => { flush = action; return vi.fn(); });
+    const plan = planFixture();
+    await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan, busy: false, onChanged, registerForChat })));
+    act(() => input("[aria-label='生成方案提示词']", "按这个方案继续调整，不能丢失"));
+    act(() => host.querySelector<HTMLButtonElement>("[aria-label='下移素材1']")!.click());
+    await act(async () => flush());
+    expect(api.saveGenerationPlan).toHaveBeenCalledExactlyOnceWith(plan.conversationId, expect.objectContaining({ prompt: "按这个方案继续调整，不能丢失", materials: [plan.manifest.materials[1], plan.manifest.materials[0]] }), 1);
+    expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ revision: 2 }));
+    expect(api.applyGenerationPlan).not.toHaveBeenCalled();
+    await act(async () => flush()); expect(api.saveGenerationPlan).toHaveBeenCalledOnce();
+  });
+  it("refuses a chat flush on an incoming conflicting AI version, preserving the local edits", async () => {
+    let flush!: () => Promise<void>; const registerForChat = (_id: string, action: () => Promise<void>) => { flush = action; return () => undefined; };
+    const plan = planFixture();
+    await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan, busy: false, onChanged, registerForChat })));
+    act(() => input("[aria-label='生成方案提示词']", "我尚未保存的修改"));
+    await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan: planFixture(2), busy: false, onChanged, registerForChat })));
+    await act(async () => { await expect(flush()).rejects.toThrow("尚未合并"); });
+    expect(host.querySelector<HTMLTextAreaElement>("[aria-label='生成方案提示词']")!.value).toBe("我尚未保存的修改");
+    expect(api.saveGenerationPlan).not.toHaveBeenCalled();
+  });
   it("allows reorder then native single-file replacement, retaining position/role but not the old authorization", async () => {
     const plan = planFixture();
     plan.manifest.materials[0] = { kind: "file", path: "C:\\fixture\\second.png", role: "character", containsPerson: false, authorizeAsPortrait: true };
@@ -65,13 +131,51 @@ describe("editable generation plan and workbench handoff", () => {
     expect(localStorage.getItem(aiPlanRecoveryKey("conversation"))).toBeNull();
     expect(api.saveGenerationPlan).not.toHaveBeenCalled(); expect(api.applyGenerationPlan).not.toHaveBeenCalled();
   });
-  it("discloses owned compatibility execution only for a newly explicit Pro-local plan", async () => {
+  it.each(["png", "mp4"])("can replace an authorized portrait in place with a local %s, without inheriting its authorization", async extension => {
+    const plan = planFixture();
+    plan.manifest.materials[0] = { kind: "platform-portrait", portraitId: "authorized-video" };
+    plan.materialLabels = ["@视频1", "@图1"];
+    const original = structuredClone(plan);
+    api.pickGenerationMaterials = vi.fn().mockResolvedValue([`C:\\fixture\\replacement.${extension}`]);
+    api.submitGenerationPlan = vi.fn();
+    await render(plan);
+    const replacement = host.querySelector<HTMLButtonElement>('[aria-label="替换素材1"]');
+    expect(replacement).not.toBeNull();
+    await act(async () => replacement!.click());
+    expect(api.pickGenerationMaterials).toHaveBeenCalledExactlyOnceWith("conversation", true);
+    expect(host.querySelector<HTMLInputElement>('[aria-label="素材1路径"]')!.value).toBe(`C:\\fixture\\replacement.${extension}`);
+    expect(host.querySelector<HTMLInputElement>('[aria-label="素材2路径"]')!.value).toBe("C:\\fixture\\first.png");
+    expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe(plan.manifest.prompt);
+    if (extension === "mp4") expect(host.querySelector<HTMLSelectElement>('[aria-label="素材1人物检查"]')!.value).toBe("unknown");
+    else expect(host.querySelector('[aria-label="素材1人物检查"]')).toBeNull();
+    await act(async () => button("保存方案").click());
+    expect(vi.mocked(api.saveGenerationPlan!).mock.calls[0][1].materials).toEqual([
+      { kind: "file", path: `C:\\fixture\\replacement.${extension}` }, original.manifest.materials[1],
+    ]);
+    expect(plan).toEqual(original);
+    expect(api.applyGenerationPlan).not.toHaveBeenCalled(); expect(api.submitGenerationPlan).not.toHaveBeenCalled();
+  });
+  it.each(["cancel", "multiple", "error"])("retains the portrait and recovery draft when its replacement picker returns %s", async mode => {
+    const plan = planFixture(); plan.manifest.materials[0] = { kind: "platform-portrait", portraitId: "original-portrait" };
+    const original = structuredClone(plan);
+    api.pickGenerationMaterials = mode === "error" ? vi.fn().mockRejectedValue(Error("picker unavailable")) : vi.fn().mockResolvedValue(mode === "cancel" ? [] : ["C:\\a.png", "C:\\b.png"]);
+    await render(plan);
+    const replacement = host.querySelector<HTMLButtonElement>('[aria-label="替换素材1"]');
+    expect(replacement).not.toBeNull();
+    await act(async () => replacement!.click());
+    expect(host.querySelector(".ai-plan-material-details")!.textContent).toContain("已授权人像original-portrait");
+    expect(host.querySelector('[aria-label="素材1路径"]')).toBeNull();
+    expect(localStorage.getItem(aiPlanRecoveryKey("conversation"))).toBeNull();
+    expect(plan).toEqual(original); expect(api.saveGenerationPlan).not.toHaveBeenCalled();
+  });
+  it("discloses MCP-only execution even when a persisted plan retains the old compatibility policy", async () => {
     api.submitGenerationPlan = vi.fn();
     await render();
     expect(host.querySelector(".ai-plan-target")?.textContent).toContain("不会自动另开对话");
     const plan = planFixture(2); plan.manifest.execution = { conversationScope: "pro-local", webCompatibility: "new-owned-session" };
     await render(plan);
-    expect(host.querySelector(".ai-plan-target")?.textContent).toContain("经生成确认后在同项目创建本批专用执行会话");
+    expect(host.querySelector(".ai-plan-target")?.textContent).toContain("生成只使用官方 MCP，不自动新建网页会话");
+    expect(host.querySelector(".ai-plan-target")?.textContent).not.toContain("需网页兼容时");
     expect(host.querySelector(".ai-plan-target")?.textContent).toContain("不切换原官方绑定");
     expect(api.applyGenerationPlan).not.toHaveBeenCalled(); expect(api.submitGenerationPlan).not.toHaveBeenCalled();
   });
@@ -383,12 +487,12 @@ describe("editable generation plan and workbench handoff", () => {
     await act(async () => button("确认生成").click());
     expect(onSubmitted).not.toHaveBeenCalled(); expect(button("确认生成").disabled).toBe(false); expect(host.querySelector('[role="alert"]')?.textContent).toContain("已取消生成");
   });
-  it("shows durable partial receipts and explicit fallback reason without permitting a second submission", async () => {
+  it("shows durable partial receipts while enabling an explicit new batch", async () => {
     const value = { ...submissionFixture(), status: "attention" as const, stage: "submitting" as const, jobs: [
       { id: "job", status: "running", platformTaskId: "chat:remote-project:official-session:1", engine: "web", routeReason: "官方接口尚不支持自动审核参数，保留网页兼容", error: null }], error: "第二条回执未知" };
     api.generationSubmission = vi.fn().mockResolvedValue(value); api.submitGenerationPlan = vi.fn(); const onSubmissionChanged = vi.fn();
     await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan: planFixture(), busy: false, onChanged, onApplied, onSubmitted: vi.fn(), onSubmissionChanged, submission: value })));
-    expect(button("本版已确认").disabled).toBe(true); expect(host.textContent).toContain("1 / 3 条已确认"); expect(host.textContent).toContain("官方接口尚不支持自动审核参数");
+    expect(button("重新生成").disabled).toBe(false); expect(host.textContent).toContain("1 / 3 条已确认"); expect(host.textContent).toContain("官方接口尚不支持自动审核参数");
     await act(async () => button("核对本地回执（不重提）").click());
     expect(api.generationSubmission).toHaveBeenCalledWith("conversation"); expect(onSubmissionChanged).toHaveBeenCalledWith(value); expect(api.submitGenerationPlan).not.toHaveBeenCalled();
   });
@@ -405,6 +509,60 @@ describe("editable generation plan and workbench handoff", () => {
     expect([...status.querySelectorAll('[aria-label="第 1 条实际回执目标"] dd')].map(e => e.textContent)).toEqual(["remote-project", "other-session"]);
     expect([...status.querySelectorAll("button")].some(e => /继续剩余/.test(e.textContent ?? ""))).toBe(false);
     expect(api.continueGenerationSubmission).not.toHaveBeenCalled(); expect(api.submitGenerationPlan).not.toHaveBeenCalled(); expect(value).toEqual(original);
+    expect(button("再生成一批").disabled).toBe(false);
+  });
+  const acceptedBatch = (): AiGenerationSubmission => ({ ...submissionFixture(), status: "submitted", stage: "finished", successBoundary: "heart-generating",
+    jobs: Array.from({ length: 3 }, (_, index) => ({ id: `job-${index}`, status: "running", platformTaskId: `chat:remote-project:official-session:${index}`,
+      engine: "official-mcp", receiptConfirmed: true, routeReason: null, error: null })) });
+  it("offers an explicit repeat after acceptance, retains the exact plan and blocks rapid double clicks", async () => {
+    const plan = planFixture(), previous = acceptedBatch(), onSubmitted = vi.fn();
+    let resolve!: (value: { plan: AiGenerationPlan; submission: AiGenerationSubmission }) => void;
+    api.repeatGenerationPlan = vi.fn(() => new Promise(done => { resolve = done; })); api.submitGenerationPlan = vi.fn();
+    await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan, busy: false, onChanged, onSubmitted, submission: previous })));
+    expect(button("再生成一批").disabled).toBe(false); expect(host.textContent).toContain("无需先保存");
+    act(() => { button("再生成一批").click(); button("再生成一批").click(); });
+    expect(api.repeatGenerationPlan).toHaveBeenCalledExactlyOnceWith("conversation", 1, "submission", true);
+    expect(button("再生成一批").disabled).toBe(true); expect(api.saveGenerationPlan).not.toHaveBeenCalled();
+    const nextPlan = { ...plan, revision: 2 }, next = { ...submissionFixture(), id: "second", planRevision: 2, repeatedFromSubmissionId: previous.id };
+    await act(async () => { resolve({ plan: nextPlan, submission: next }); });
+    expect(onChanged).toHaveBeenCalledWith(nextPlan); expect(onSubmitted).toHaveBeenCalledWith(next);
+    expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')?.value).toBe(plan.manifest.prompt);
+    expect(api.submitGenerationPlan).not.toHaveBeenCalled();
+  });
+  it("keeps the same repeat identity on IPC loss and leaves the plan unchanged on cancellation", async () => {
+    const previous = acceptedBatch(); api.repeatGenerationPlan = vi.fn().mockRejectedValueOnce(Error("模拟回执丢失")).mockRejectedValueOnce(Error("已取消生成，未上传或提交"));
+    await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan: planFixture(), busy: false, onChanged, onSubmitted: vi.fn(), submission: previous })));
+    await act(async () => button("再生成一批").click()); expect(button("再生成一批").disabled).toBe(false);
+    await act(async () => button("再生成一批").click());
+    expect(api.repeatGenerationPlan).toHaveBeenNthCalledWith(1, "conversation", 1, previous.id, true);
+    expect(api.repeatGenerationPlan).toHaveBeenNthCalledWith(2, "conversation", 1, previous.id, true);
+    expect(onChanged).not.toHaveBeenCalled(); expect(api.saveGenerationPlan).not.toHaveBeenCalled();
+  });
+  it.each(["failed-before-queue", "unknown-receipt", "partial", "continuable"])("allows explicit regeneration of %s without requiring old receipt recovery", async condition => {
+    const previous: AiGenerationSubmission = { ...submissionFixture(), status: condition === "failed-before-queue" ? "failed" : "attention", error: "旧批次未完成" };
+    if (condition === "partial" || condition === "continuable") previous.jobs = acceptedBatch().jobs.slice(0, 1);
+    if (condition === "continuable") previous.continuationCount = 2;
+    const nextPlan = { ...planFixture(), revision: 2 }, next = { ...submissionFixture(), id: "new-batch", planRevision: 2, repeatedFromSubmissionId: previous.id };
+    api.repeatGenerationPlan = vi.fn().mockResolvedValue({ plan: nextPlan, submission: next }); api.submitGenerationPlan = vi.fn();
+    api.generationSubmission = vi.fn(); api.continueGenerationSubmission = vi.fn();
+    const onSubmitted = vi.fn(), frozen = structuredClone(previous);
+    await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan: planFixture(), busy: false, onChanged, onSubmitted, submission: previous })));
+    expect(button("重新生成").disabled).toBe(false);
+    await act(async () => button("重新生成").click());
+    expect(api.repeatGenerationPlan).toHaveBeenCalledExactlyOnceWith("conversation", 1, previous.id, true);
+    expect(onChanged).toHaveBeenCalledWith(nextPlan); expect(onSubmitted).toHaveBeenCalledWith(next);
+    expect(api.submitGenerationPlan).not.toHaveBeenCalled(); expect(api.generationSubmission).not.toHaveBeenCalled();
+    expect(api.continueGenerationSubmission).not.toHaveBeenCalled(); expect(previous).toEqual(frozen);
+  });
+  it.each(["dirty", "model", "target", "running"])("does not repeat with %s changes or an actively submitting batch", async condition => {
+    const previous = acceptedBatch(); api.repeatGenerationPlan = vi.fn();
+    if (condition === "running") previous.status = "running";
+    await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan: planFixture(), busy: false, onChanged, onSubmitted: vi.fn(), submission: previous,
+      ...(condition === "target" ? { targetRevision: 123 } : {}),
+      ...(condition === "model" ? { generationModels: { imageModel: "Nanobanana 2.1 稳定版", videoModel: "Seedance 2.5 全能参考(海外版)" }, generationModelsRevision: 123 } : {}) })));
+    if (condition === "dirty") act(() => input('[aria-label="生成方案提示词"]', "我的新提示词"));
+    expect(host.querySelector<HTMLButtonElement>(".ai-plan-actions .primary")!.disabled).toBe(true);
+    expect(api.repeatGenerationPlan).not.toHaveBeenCalled();
   });
   it("does not count an unscoped legacy receipt as proof of matching the approved destination", async () => {
     const value: AiGenerationSubmission = { ...submissionFixture(), status: "submitted", stage: "finished", successBoundary: "heart-generating", jobs: [

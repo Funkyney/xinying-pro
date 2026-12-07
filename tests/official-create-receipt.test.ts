@@ -8,7 +8,7 @@ import { XinyingService } from "../src/core/service";
 import { createAppPaths } from "../src/core/paths";
 import { OfficialMcpService } from "../src/main/official-mcp/service";
 import { JobWorker } from "../src/main/job-worker";
-import { context, model, properties } from "./official-mcp-fixture";
+import { context, model, properties, normalizedOfficialGenerationInput } from "./official-mcp-fixture";
 import { hasConfirmedGenerationReceipt } from "../src/cli/director-run";
 
 describe("durable official task receipts and no-replay recovery", () => {
@@ -39,6 +39,7 @@ describe("durable official task receipts and no-replay recovery", () => {
           properties: args.api_code === "model_list" ? { select_tag_list: {} } : properties } } };
       if (name === "blue_exec_api" && args.api_code === "model_list") return { data: { models: [model] } };
       if (name === "blue_exec_api" && args.api_code === "t2v_session_task_create") {
+        create.data.data.task_data ??= { input_params: normalizedOfficialGenerationInput(args.body) };
         creates++; expect(core.getJob(task.id).parameters.officialAttempt.state).toBe("sending"); return create;
       }
       if (name === "blue_exec_api" && args.api_code === "task_detail") {
@@ -92,7 +93,7 @@ describe("durable official task receipts and no-replay recovery", () => {
   it("recovers an old null-event receipt by exact task read and immediately syncs its original via the shared worker", async () => {
     const h = setup(), original = h.unknown(), before = core.getProject(h.project.id);
     const web = { inspectGenerationReceipts: vi.fn(), submitGeneration: vi.fn() };
-    const worker = new JobWorker(core, web as any, undefined, undefined, null, h.make());
+    const worker = new JobWorker(core, h.make());
     await worker.refreshGenerationReceipts([original.id]); worker.stop();
     const recovered = core.getJob(original.id);
     expect(recovered).toMatchObject({ status: "completed", platformTaskId: "official:81", platformExecutionId: "81", errorCode: null, requiresHumanReason: null });
@@ -132,5 +133,43 @@ describe("durable official task receipts and no-replay recovery", () => {
     core.updateJob(core.submitGeneration(h.project.id).id, { platformTaskId: "official:81", status: "running" });
     await expect(h.make().recoverKnownReceipt(h.task.id)).rejects.toMatchObject({ code: "OFFICIAL_SUBMISSION_UNKNOWN" });
     expect(h.callTool).not.toHaveBeenCalled();
+  });
+  it("diagnoses a rejected original task by exact ID, without accepting, erasing evidence or repeating generation", async () => {
+    const h = setup(), original = h.unknown(a => { a.receiptRejected = true; });
+    h.response.data[0].input_params = { aspect: null };
+    const project = core.getProject(h.project.id), before = JSON.stringify(original.parameters.officialAttempt);
+    const worker = new JobWorker(core, h.make());
+    await worker.refreshGenerationReceipts([original.id]); worker.stop();
+    const inspected = core.getJob(original.id);
+    expect(inspected.parameters.officialReceiptInspection).toMatchObject({ taskId: 81, status: "SUCCESS", receiptStillRejected: true,
+      mismatches: [{ field: "aspect", label: "画面比例", expected: "16:9", returned: "null（未提供值）" }] });
+    expect(inspected.status).toBe(original.status); expect(inspected.platformTaskId).toBe(original.platformTaskId);
+    expect(inspected.errorMessage).toBe(original.errorMessage); expect(inspected.parameters.officialReceipt).toBeUndefined();
+    expect(JSON.stringify(inspected.parameters.officialAttempt)).toBe(before);
+    expect(inspected.outputUrl).toBeNull(); expect(core.listResults(h.project.id)).toEqual([]);
+    expect(h.counts()).toEqual({ creates: 0, queries: 1 }); expect(h.runtime.upload).not.toHaveBeenCalled();
+    expect(core.getProject(h.project.id)).toEqual(project);
+    await expect(h.make().recoverKnownReceipt(original.id)).rejects.toMatchObject({ code: "OFFICIAL_SUBMISSION_UNKNOWN" });
+    expect(h.counts().queries).toBe(1);
+  });
+  it("a later matching query remains diagnostic and cannot undo the rejected CREATE", async () => {
+    const h = setup(); const job = h.unknown(a => { a.receiptRejected = true; });
+    await h.make().inspectRejectedReceipt(job.id);
+    expect(core.getJob(job.id).parameters.officialReceiptInspection.mismatches).toEqual([]);
+    expect(hasConfirmedGenerationReceipt(core.getJob(job.id))).toBe(false);
+    expect(core.getJob(job.id).parameters.officialAttempt.receiptRejected).toBe(true);
+    expect(h.counts()).toEqual({ creates: 0, queries: 1 });
+  });
+  it.each(["wrong-task", "wrong-project", "identity", "changed-request", "late-change", "invalid-doc"])("does not use %s in rejected-task diagnostics", async change => {
+    const h = setup(); h.unknown(a => { a.receiptRejected = true; if (change === "changed-request") a.body.prompt = "changed"; });
+    if (change === "wrong-task") h.response.data[0].task_id = 82;
+    if (change === "wrong-project") h.response.data[0].project_id = "different";
+    if (change === "identity") h.client("different");
+    if (change === "late-change") h.hook(() => core.updateJob(h.task.id, { status: "cancelled" }));
+    if (change === "invalid-doc") h.doc.operation = "create";
+    await expect(h.make().inspectRejectedReceipt(h.task.id)).rejects.toBeDefined();
+    expect(core.getJob(h.task.id).parameters.officialReceiptInspection).toBeUndefined();
+    expect(core.getJob(h.task.id).parameters.officialReceipt).toBeUndefined(); expect(h.counts().creates).toBe(0);
+    expect(h.runtime.upload).not.toHaveBeenCalled();
   });
 });

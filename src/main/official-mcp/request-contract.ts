@@ -407,10 +407,10 @@ export function surveyOfficialMediaDeclarations(input: unknown, kind: "request" 
   }
 }
 
-function assertBody(body: JsonObject): void {
+function assertBody(body: JsonObject, limits = { maxNodes: 16_384, maxBytes: 2 * 1024 * 1024 }): void {
   let nodes = 0;
   const visit = (value: unknown, depth: number): void => {
-    if (++nodes > 16_384 || depth > 64) throw invalid();
+    if (++nodes > limits.maxNodes || depth > 64) throw invalid();
     if (value === null || typeof value === "string" || typeof value === "boolean") return;
     if (typeof value === "number" && Number.isFinite(value)) return;
     if (!object(value) && !Array.isArray(value)) throw invalid();
@@ -421,7 +421,7 @@ function assertBody(body: JsonObject): void {
     }
   };
   if (!object(body)) throw invalid(); visit(body, 0);
-  if (Buffer.byteLength(JSON.stringify(body), "utf8") > 2 * 1024 * 1024) throw invalid();
+  if (Buffer.byteLength(JSON.stringify(body), "utf8") > limits.maxBytes) throw invalid();
 }
 
 function fieldNames(errors: ErrorObject[] | null | undefined): string[] {
@@ -431,9 +431,9 @@ function fieldNames(errors: ErrorObject[] | null | undefined): string[] {
   }))].slice(0, 3);
 }
 
-function validate(schema: Schema, dialect: Dialect, body: JsonObject): string | null {
+function validate(schema: Schema, dialect: Dialect, body: JsonObject, limits?: { maxNodes: number; maxBytes: number }): string | null {
   try {
-    assertBody(body);
+    assertBody(body, limits);
     const key = `${dialect}:${JSON.stringify(schema)}`;
     let validator = cache.get(key);
     if (!validator) {
@@ -501,5 +501,13 @@ export function preflightOfficialRequest(input: unknown, body: JsonObject, mater
 /** Full actual body validation immediately before a paid request. */
 export function validateOfficialRequest(input: unknown, body: JsonObject): string | null {
   try { const { schema, dialect } = normalize(input); return validate(schema, dialect, body); }
+  catch { return invalid().message; }
+}
+
+/** Read responses can contain many enriched history snapshots. Keep the exact
+ * original schema and all identity checks, but use the transport's bounded
+ * 8-MiB ceiling instead of treating a large read as a 2-MiB CREATE request. */
+export function validateOfficialResponse(input: unknown, body: JsonObject): string | null {
+  try { const { schema, dialect } = normalize(input); return validate(schema, dialect, body, { maxNodes: 131_072, maxBytes: 8 * 1024 * 1024 }); }
   catch { return invalid().message; }
 }

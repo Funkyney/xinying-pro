@@ -13,15 +13,42 @@ export interface GenerationOptions {
 }
 
 export interface GenerationCapabilities {
+  source?: "official-mcp";
+  checkedAt?: string;
+  mode?: ProjectMode;
   models: Array<{
     name: string;
+    modelVariant?: string;
+    unavailableReason?: string;
+    /** Local image upload limitation; existing cloud references may still work. */
+    localReferenceIssue?: string;
+    /** Exact image-model limits read from the official catalog, not upload approval. */
+    imageConstraints?: ImageGenerationConstraints;
     autoPortraitAudit: boolean;
     promptOptimizer: boolean;
     draftMode: boolean;
     smartBalance: boolean;
     inspiration: boolean;
+    /** Field-level transport evidence, not approval of a complete generation.
+     * Never applies a default or replaces a saved user setting. */
+    optionTransmission?: Record<"networkEnabled" | "smartBalance", {
+      on: "request-field" | "verified-field" | "declared-default" | "fixed-off" | "unconfirmed";
+      off: "request-field" | "verified-field" | "declared-default" | "fixed-off" | "unconfirmed";
+    }>;
   }>;
   inspirations: Record<string, string[]>;
+}
+export interface ImageGenerationConstraints {
+  maxReferences: number;
+  maxFileSizeMB: number | null;
+  formats: string[];
+  shortSide?: [number | null, number | null];
+  longSide?: [number | null, number | null];
+  minAspectRatio?: number;
+  maxAspectRatio?: number;
+  aspectRatios: string[];
+  resolutions: string[];
+  backgrounds: string[];
 }
 export interface WebComposerInspection {
   projectId: string;
@@ -93,6 +120,8 @@ export interface PlatformProject {
   name: string;
   shortId: string;
   remoteId: string;
+  /** Exact team identity from the official directory, not a local workspace alias. */
+  remoteTeamId?: string;
   homeUrl: string;
   available: boolean;
   isCurrent: boolean;
@@ -119,21 +148,51 @@ export interface ConversationHistoryMaterial {
   /** Original image only, for preview fallback; never a replacement upload. */
   originalUrl?: string | null;
   label: string;
+  /** Exact official identities, never extracted from a URL or filename. */
+  officialMaterialId?: number;
+  officialPortraitId?: string;
 }
 
-/** Immutable identity of the official message; never a local upload or generation receipt. */
+/** Immutable history source. Website events and Pro-local accepted tasks have
+ * distinct identities; a local task ID is never a fabricated official event. */
 export interface ConversationHistorySource {
   remoteProjectId: string;
   sessionId: string;
   eventId: string;
+  /** Main-process immutable registry identity for pure-MCP re-editing. */
+  bindingId?: string;
+  /** MCP tasks need not have a website event. This is a local identity only. */
+  localJobId?: string;
+  /** Original generated asset read from material_detail. It need not expose
+   * an event/session; only a main-process binding can authorize this source. */
+  resultMaterialId?: number;
   prompt: string;
   materials: ConversationHistoryMaterial[];
   /** Explicit edited draft order. Omitted means reuse all original cloud materials. */
   materialOrder?: string[];
+  /** Explicit same-project copy. Original website event identity stays intact;
+   * only the main-process registry can authorize a different MCP destination. */
+  reuseTarget?: { remoteProjectId: string; sessionId: string };
+  /** Read-side draft only; selecting a verified MCP target clears this seal. */
+  needsTargetSelection?: true;
+}
+
+export interface WebsiteConversationDirectory {
+  items: PlatformConversation[];
+  checkedAt: string;
+  complete: boolean;
+  warning: string;
+}
+
+/** Public read-side login result only; never exposes website account IDs or credentials. */
+export interface WebsiteHistoryStatus {
+  state: "authenticated" | "login-required" | "unknown";
+  checkedAt: string;
 }
 
 export interface ConversationHistoryEntry {
   mediaKind?: "video" | "image";
+  officialTaskId?: number;
   eventId: string;
   prompt: string;
   status: "completed" | "running" | "failed" | "unknown";
@@ -143,6 +202,8 @@ export interface ConversationHistoryEntry {
   settings: Partial<ProjectInput>;
   source: ConversationHistorySource;
   editUnavailableReason: string;
+  /** Missing legacy switches require explicit review, not a disabled editor. */
+  editWarnings?: string[];
 }
 
 export interface ConversationHistoryPage {
@@ -160,6 +221,8 @@ export interface PlatformCatalogSnapshot {
   customerOptions: string[];
   creationTypeOptions: string[];
   syncedAt: string;
+  /** Official directory sync is distinct from a website chat-list sync. */
+  officialDirectory?: { checkedAt: string; complete: boolean };
 }
 
 export interface PlatformProjectCreateInput {
@@ -167,6 +230,8 @@ export interface PlatformProjectCreateInput {
   name: string;
   customer: string;
   creationType: string;
+  /** Stable retry identity for one explicit creation intent. */
+  requestId?: string;
 }
 
 export interface PlatformProjectBinding {
@@ -316,7 +381,7 @@ export interface DirectorRunRequest {
   manifestPath: string;
   count?: number;
   timeoutMs?: number;
-  requestId?: string;
+  requestId: string;
   confirm: boolean;
 }
 
@@ -328,10 +393,15 @@ export interface GenerationBatch {
 }
 
 export interface ResultReuseInput extends GenerationOptions {
-  /** One explicit image reuse action; retrying it must not create another batch. */
+  /** One explicit result reuse action; retrying it must not create another batch. */
   requestId?: string;
-  /** Image-result editor only: exact selected order; [] explicitly means no references. */
+  /** Result editor: exact selected order; [] explicitly means no references. */
   referenceIds?: string[];
+  /** Exact material/prompt association explicitly reviewed by the editor user. */
+  referenceReview?: string;
+  /** Explicit generation destination; omission preserves the original target. */
+  targetProjectId?: string;
+  targetPlatformUrl?: string;
   prompt: string;
   modelName: string;
   mode: ProjectMode;
@@ -345,6 +415,8 @@ export interface ResultReuseInput extends GenerationOptions {
 }
 
 export interface ReferenceAsset {
+  /** Host-proven original-result copy. Never inferred from a filename. */
+  resultEditOriginal?: { resultId: string; identity: string };
   id: string;
   projectId: string;
   sourceSharedMediaId: string | null;
@@ -406,6 +478,14 @@ export interface PlatformPortrait {
   lastSeenAt: string;
 }
 
+export interface PublicPortraitPageInput { afterPortraitId?: string; keyword?: string }
+export interface PublicPortraitPage {
+  portraits: PlatformPortrait[];
+  total: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
 export type PlatformResultSource = "personal" | "project";
 export type PlatformResultMediaKind = "video" | "image";
 
@@ -415,6 +495,10 @@ export interface PlatformResult {
   platformProjectId: string;
   platformTaskId: string;
   jobId: string | null;
+  /** Confirmed official material identity, never inferred from its CDN filename. */
+  officialMaterial?: { materialId: number; remoteProjectId: string; sessionId?: string; timestampSource?: "server" | "first-seen" | "local-job";
+    /** Small display-only projection of the official creation snapshot, not reusable generation settings. */
+    videoQuality?: { draft?: boolean; resolution?: string } };
   source: PlatformResultSource;
   mediaKind: PlatformResultMediaKind;
   name: string;
@@ -432,6 +516,11 @@ export interface PlatformResult {
   lastSeenAt: string;
   parameters?: Record<string, unknown>;
   references?: ReferenceAsset[];
+}
+
+export interface ResultHistoryEditPreview {
+  selectionId: string;
+  entry: ConversationHistoryEntry;
 }
 
 export interface PlatformPortraitDeleteResult {
@@ -478,6 +567,18 @@ export interface PortraitMetadataInput {
   applicationScope?: PortraitApplicationScope;
 }
 
+export type JobOrigin = "ai-director" | "workbench" | "reuse-edit" | "automation" | "portrait-review" | "draft-upgrade" | "unknown";
+export type JobGenerationMethod = ProjectMode | "text-to-image" | "image-to-image" | "portrait-review" | "draft-upgrade" | "unknown";
+/** Display-only projection of this job's frozen snapshot, never execution authority. */
+export interface JobPresentation {
+  category: "image" | "video" | "portrait-review" | "draft-upgrade" | "unknown";
+  method: JobGenerationMethod;
+  origin: JobOrigin;
+  modelName: string | null;
+  /** Display-only link to the original draft. No actor, engine or request body. */
+  draftUpgrade?: { sourceTaskId: number; resolution: "1080p" | "4k"; remoteProjectId: string };
+}
+
 export interface Job {
   id: string;
   kind: JobKind;
@@ -491,6 +592,8 @@ export interface Job {
   lastCheckedAt: string | null;
   promptSnapshot: string;
   parameters: Record<string, unknown>;
+  /** Also present in lightweight dashboard rows; excludes prompts and private execution objects. */
+  presentation?: JobPresentation;
   references: ReferenceAsset[];
   outputPath: string | null;
   outputUrl: string | null;
@@ -526,6 +629,8 @@ export interface JobEvent {
 
 export interface SessionState {
   status: SessionStatus;
+  /** MCP authorization is independent of the optional, manual website view. */
+  source?: "official-mcp";
   url: string;
   accountLabel?: string;
   reason?: string;
@@ -553,6 +658,17 @@ export interface SubmissionPreview {
   warnings: string[];
   ready: boolean;
 }
+
+export interface ManualSubmissionPreview extends SubmissionPreview {
+  /** Main-process digest of generation-effective fields, not a draft timestamp. */
+  snapshotDigest: string;
+}
+export interface ManualGenerationRequest {
+  /** One explicit human submission intent; retained across IPC loss/restart. */
+  requestId: string;
+  snapshotDigest: string;
+}
+export type ManualSubmissionState = { state: "not-found" | "abandoned" } | { state: "queued"; batch: GenerationBatch };
 
 export interface PlatformViewBounds {
   x: number;
@@ -590,7 +706,7 @@ export interface AppUpdateState {
   message?: string;
 }
 
-export type CodexExtensionInstallState = "not-installed" | "installed" | "update-available" | "conflict" | "source-missing";
+export type CodexExtensionInstallState = "not-installed" | "installed" | "update-available" | "conflict" | "source-missing" | "disabled";
 
 export interface CodexExtensionStatus {
   state: CodexExtensionInstallState;
@@ -710,6 +826,15 @@ export interface OfficialMcpCapabilityCatalog {
   sessionId: string;
   items: Array<{ selectionId: string; apiCode: string }>;
 }
+/** MCP protocol tools/list, distinct from blue_list_apis. This is a bounded
+ * metadata report, never an execution grant or a callable tool handle. */
+export interface OfficialMcpToolCatalog {
+  checkedAt: string;
+  projectId: string;
+  sessionId: string;
+  items: Array<{ name: string; inputProjection: OfficialMcpCapabilityContract["requestProjection"];
+    navigationDeclarations: { request: OfficialMcpNavigationDeclarationSurvey; response: OfficialMcpNavigationDeclarationSurvey } }>;
+}
 export interface OfficialMcpCapabilityContract {
   checkedAt: string;
   projectId: string;
@@ -719,7 +844,18 @@ export interface OfficialMcpCapabilityContract {
   requestProjection: { status: "resolved"; fields: string[]; omittedFieldCount: number }
     | { status: "unresolved"; issue?: OfficialRequestProjectionIssue };
   mediaDeclarations?: { request: OfficialMcpMediaDeclarationSurvey; response: OfficialMcpMediaDeclarationSurvey };
+  navigationDeclarations?: { request: OfficialMcpNavigationDeclarationSurvey; response: OfficialMcpNavigationDeclarationSurvey };
 }
+
+/** Discovery only: literal sightings from a fixed directory/history/favorite
+ * vocabulary, never validated paths, a support verdict or executable mappings.
+ * Constraints, values, defaults, descriptions and examples are not evaluated. */
+export type OfficialMcpNavigationDeclarationSurvey = { status: "inspected";
+  fields: Extract<OfficialMcpMediaDeclarationSurvey, { status: "inspected" }>["fields"];
+  omittedFieldCount: number;
+  incompleteReasons: Array<"unresolved-reference" | "reference-cycle" | "reference-scope-not-interpreted"
+    | "dynamic-properties-not-inspected" | "invalid-schema-shape">;
+} | { status: "not-declared" } | { status: "unresolved" };
 
 /** Fixed public schema paths only, not values, defaults or a support verdict.
  * `types` lists explicit observations, not their effective intersection. */
@@ -757,6 +893,13 @@ export interface OfficialMcpProjectPage {
 }
 
 export interface XinyingApi {
+  websiteHistory: {
+    status(): Promise<WebsiteHistoryStatus>;
+    conversations(catalogProjectId: string, force?: boolean): Promise<WebsiteConversationDirectory>;
+    page(catalogProjectId: string, sessionId: string, beforeEventId?: string): Promise<ConversationHistoryPage>;
+    reuse(localProjectId: string, sessionId: string, eventId: string, requireOriginalSession?: true): Promise<Project>;
+    copy(projectId: string, sessionId: string, eventId: string, localProjectId?: string, acceptDefaults?: true): Promise<Project>;
+  };
   backup: import("./managed-backup").ManagedBackupApi;
   lifecycle: import("./app-lifecycle").AppLifecycleApi;
   ai: import("./ai-contracts").AiApi;
@@ -767,6 +910,7 @@ export interface XinyingApi {
     test(projectId?: string): Promise<OfficialMcpStatus>;
     capabilities(): Promise<OfficialMcpCapabilityCatalog>;
     inspectCapability(selectionId: string): Promise<OfficialMcpCapabilityContract>;
+    toolCatalog(): Promise<OfficialMcpToolCatalog>;
     restoreContext(confirm: true): Promise<OfficialMcpContextRecoveryResult>;
     adoptContext(projectId: string, sessionId: string, confirm: true): Promise<OfficialMcpContextAdoptionResult>;
     configure(enabled: boolean): Promise<OfficialMcpStatus>;
@@ -776,7 +920,7 @@ export interface XinyingApi {
     createDirectoryConversation(contextRef: string): Promise<OfficialMcpStatus>;
     boundConversation(projectId: string, localProjectId?: string): Promise<PlatformConversation | null>;
   };
-  generationCapabilities(): Promise<GenerationCapabilities>;
+  generationCapabilities(mode?: ProjectMode): Promise<GenerationCapabilities>;
   inspectWebComposer(projectId: string, expectedPlatformUrl: string): Promise<WebComposerInspection>;
   dashboard(options?: { includeLibraries?: boolean }): Promise<DashboardSnapshot>;
   projects: {
@@ -791,6 +935,7 @@ export interface XinyingApi {
     sync(): Promise<PlatformCatalogSnapshot>;
     conversations(projectId: string): Promise<PlatformConversation[]>;
     history(projectId: string, sessionId: string, beforeEventId?: string): Promise<ConversationHistoryPage>;
+    localHistory(projectId: string, sessionId: string): Promise<ConversationHistoryPage>;
     open(projectId: string, conversationId?: string, localProjectId?: string): Promise<Project>;
     create(input: PlatformProjectCreateInput): Promise<Project>;
   };
@@ -821,32 +966,44 @@ export interface XinyingApi {
     remove(id: string): Promise<void>;
     platformList(projectId?: string): Promise<PlatformPortrait[]>;
     sync(projectId?: string): Promise<PlatformPortrait[]>;
+    publicPage(projectId: string, input?: PublicPortraitPageInput): Promise<PublicPortraitPage>;
     deletePlatform(projectId: string, ids: string[]): Promise<PlatformPortraitDeleteResult>;
     onDeleteProgress(listener: (progress: PlatformPortraitDeleteProgress) => void): () => void;
   };
   jobs: {
     list(): Promise<Job[]>;
-    preview(projectId: string): Promise<SubmissionPreview>;
-    submit(projectId: string, count?: number): Promise<Job | GenerationBatch>;
+    preview(projectId: string): Promise<ManualSubmissionPreview>;
+    submit(projectId: string, count: number, request: ManualGenerationRequest): Promise<Job | GenerationBatch>;
+    submission(projectId: string, count: number, request: ManualGenerationRequest): Promise<ManualSubmissionState>;
+    abandonSubmission(projectId: string, count: number, request: ManualGenerationRequest): Promise<ManualSubmissionState>;
     status(id: string): Promise<Job>;
     events(id: string): Promise<JobEvent[]>;
+    diagnostics(id: string): Promise<import("./job-diagnostics").JobDiagnosticReport>;
+    exportDiagnostics(id: string): Promise<{ saved: boolean }>;
     resume(id: string): Promise<Job>;
     cancel(id: string): Promise<Job>;
     refresh(ids?: string[]): Promise<Job[]>;
     refreshReceipts(ids: string[]): Promise<Job[]>;
     remove(id: string): Promise<JobDeleteResult>;
     removeMany(ids: string[]): Promise<JobDeleteResult>;
-    download(id: string): Promise<Job>;
+    download(id: string): Promise<Job | import("./download-feedback").DownloadCanceled>;
   };
   results: {
+    upgradeDraft(input: import("./draft-upgrade").DraftUpgradeInput): Promise<Job | null>;
     list(projectId?: string): Promise<PlatformResult[]>;
+    /** View only: personal results across local drafts of the same official conversation. */
+    library(projectId: string): Promise<PlatformResult[]>;
+    /** Read-only official-project view across all cached conversations/drafts. */
+    projectLibrary(catalogProjectId: string): Promise<PlatformResult[]>;
     sync(projectId: string, source?: PlatformResultSource): Promise<PlatformResult[]>;
     mark(ids: string[], marked: boolean): Promise<PlatformResult[]>;
     setClipMarker(id: string, timeMs: number, enabled: boolean): Promise<number[]>;
     onVideoShortcut(listener: (key: "1" | "2") => void): () => void;
-    download(id: string): Promise<PlatformResult>;
-    batchDownload(ids: string[]): Promise<PlatformResult[]>;
+    download(id: string): Promise<PlatformResult | import("./download-feedback").DownloadCanceled>;
+    batchDownload(ids: string[]): Promise<PlatformResult[] | import("./download-feedback").DownloadCanceled | import("./download-feedback").DownloadPartial>;
     reuse(id: string, input: ResultReuseInput): Promise<GenerationBatch>;
+    prepareHistoryEdit(id: string): Promise<ResultHistoryEditPreview>;
+    copyHistoryEdit(selectionId: string, acceptDefaults?: true): Promise<Project>;
     editReferences(id: string, requestId: string): Promise<ReferenceAsset[]>;
     importEditReferences(id: string, requestId: string, replace?: boolean): Promise<ReferenceAsset[]>;
     discardEditReferences(id: string, requestId: string): Promise<void>;

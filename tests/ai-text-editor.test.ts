@@ -222,10 +222,13 @@ describe("manual local text editor", () => {
     await act(async () => host.querySelector("button")!.click()); expect(open).toHaveBeenCalledWith(scope.path); expect(api.readFile).not.toHaveBeenCalled();
   });
   it("integrates with the local sidebar, blocking stale attachment/history actions while dirty", async () => {
-    Object.assign(api, { listFiles: vi.fn().mockResolvedValue({ path: scope.root, entries: [{ name: "提示词.md", path: scope.path, directory: false, size: 20 }], nextCursor: null }), fileOperations: vi.fn().mockResolvedValue([]) });
+    Object.assign(api, { listFiles: vi.fn().mockResolvedValue({ path: scope.root, entries: [{ name: "提示词.md", path: scope.path, directory: false, size: 20 }], nextCursor: null }),
+      fileInfo: vi.fn().mockResolvedValue({ path: scope.path, name: "提示词.md", directory: false, size: 20, version: "c".repeat(64), modifiedAt: "" }),
+      fileOperations: vi.fn().mockResolvedValue([]) });
     const conversation = { id: scope.conversationId, title: "fixture", projectId: null, engineThreadId: null, draft: "", createdAt: "", updatedAt: "", workspace: { root: scope.root, mode: "workspace-write" as const, cloudAnalysis: false, platformUpload: false } };
     await act(async () => root.render(createElement(AiWorkspacePanel, { conversation, onChanged: vi.fn(), onReference: vi.fn() })));
     await act(async () => host.querySelector<HTMLButtonElement>(".ai-file-list button")!.click()); await act(async () => button("编辑文本").click()); act(() => typeText("本地编辑"));
+    expect(api.fileInfo).toHaveBeenCalledWith(scope.conversationId, scope.path);
     expect(button("引用到消息").disabled).toBe(true); expect(host.textContent).toContain("本机文本草稿（1）");
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="关闭文件预览"]')!.click());
     expect(host.querySelector(".ai-file-preview")).toBeNull(); expect(readAiTextDraft(localStorage, scope).draft?.text).toBe("本地编辑");

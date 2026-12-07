@@ -656,11 +656,12 @@ describe("XinyingService", () => {
     const job = service.submitGeneration(project.id);
     const libraryPath = path.join(service.paths.outputsDir, `${job.id}-library.mp4`);
     const destination = path.join(tempDir, "exports", "copy.mp4");
-    fs.writeFileSync(libraryPath, "managed-result");
+    const original = Buffer.from("\x00\x00\x00\x18ftypisommanaged-result");
+    fs.writeFileSync(libraryPath, original);
     service.updateJob(job.id, { status: "completed", outputPath: libraryPath, completedAt: new Date().toISOString() });
 
     const exported = await service.downloadJob(job.id, destination);
-    expect(fs.readFileSync(destination, "utf8")).toBe("managed-result");
+    expect(fs.readFileSync(destination)).toEqual(original);
     expect(exported.outputPath).toBe(libraryPath);
     expect(service.getJob(job.id).outputPath).toBe(libraryPath);
     expect(service.listJobEvents(job.id).at(-1)?.metadata).toMatchObject({ destination, libraryPath });
@@ -681,7 +682,8 @@ describe("XinyingService", () => {
       outputPath: previewPath,
       completedAt: new Date().toISOString(),
     });
-    const fetchMock = vi.fn(async () => new Response("original-1080p-bytes", {
+    const original = Buffer.from("\x00\x00\x00\x18ftypisomoriginal-1080p-bytes");
+    const fetchMock = vi.fn(async () => new Response(original, {
       status: 200,
       headers: { "content-type": "video/mp4" },
     }));
@@ -689,8 +691,8 @@ describe("XinyingService", () => {
 
     const downloaded = await service.downloadJob(job.id, destination);
 
-    expect(fetchMock).toHaveBeenCalledWith(new URL(originalUrl));
-    expect(fs.readFileSync(destination, "utf8")).toBe("original-1080p-bytes");
+    expect(fetchMock).toHaveBeenCalledWith(new URL(originalUrl), expect.objectContaining({ redirect: "manual", credentials: "omit" }));
+    expect(fs.readFileSync(destination)).toEqual(original);
     expect(downloaded.outputUrl).toBe(originalUrl);
     expect(downloaded.outputPath).not.toBe(previewPath);
   });
@@ -798,7 +800,8 @@ describe("XinyingService", () => {
   it("stores, marks, and exports synchronized Heart project results", async () => {
     const project = service.createProject({ name: "远端结果", prompt: "固定机位" });
     const libraryPath = path.join(service.paths.outputsDir, "remote-result.mp4");
-    fs.writeFileSync(libraryPath, "remote-video");
+    const original = Buffer.from("\x00\x00\x00\x18ftypisomremote-video");
+    fs.writeFileSync(libraryPath, original);
     const synced = service.syncPlatformResults(project.id, [{
       id: "remote-result-1",
       projectId: project.id,
@@ -821,7 +824,7 @@ describe("XinyingService", () => {
     expect(service.markResults([synced[0].id], true)[0].marked).toBe(true);
     const destination = path.join(tempDir, "exports", "remote-copy.mp4");
     await service.exportResult(synced[0].id, destination);
-    expect(fs.readFileSync(destination, "utf8")).toBe("remote-video");
+    expect(fs.readFileSync(destination)).toEqual(original);
   });
 
   it("invalidates a legacy cached preview when sync discovers the original result URL", () => {
@@ -1162,7 +1165,7 @@ describe("XinyingService", () => {
     const review = service.authorizeReference(prepared.authorizationReferenceIds[0], project.id, true);
     service.updateJob(review.id, { status: "completed", completedAt: new Date().toISOString() });
     const localPortrait = service.updatePortraitReviewState(review.portraitId!, "approved", "审核通过");
-    service.syncPlatformPortraits([{
+    service.approvePortraitFromPlatform(localPortrait.id, {
       id: "director-platform-face",
       displayName: localPortrait.displayName,
       previewUrl: "https://blueaivideo.com/director-face.png",
@@ -1174,7 +1177,7 @@ describe("XinyingService", () => {
       canDelete: true,
       available: true,
       lastSeenAt: new Date().toISOString(),
-    }], "workspace-team", false);
+    }, "已核实原素材指纹和平台身份");
 
     const resolved = service.prepareDirectorRun(manifest);
     expect(resolved.authorizationReferenceIds).toEqual([]);
@@ -1261,7 +1264,7 @@ describe("XinyingService", () => {
     expect(() => service.submitGenerationBatch(project.id, 0)).toThrow(/1 到 20/);
   });
 
-  it("creates editable generation jobs from a reusable personal result", () => {
+  it("preserves an opaque legacy result without queuing a webpage reuse job", () => {
     const project = service.createProject({ name: "结果复用", prompt: "原提示词 @图1", mode: "reference-to-video" });
     service.addReferences(project.id, [fixture("reuse-reference.png", "image")]);
     const sourceJob = service.submitGeneration(project.id);
@@ -1286,7 +1289,7 @@ describe("XinyingService", () => {
     }]);
 
     expect(result.references).toHaveLength(1);
-    const batch = service.submitResultReuse(result.id, {
+    expect(() => service.submitResultReuse(result.id, {
       prompt: "修改后的提示词 @图1",
       modelName: "Seedance 2.5 全能参考",
       mode: "reference-to-video",
@@ -1295,21 +1298,9 @@ describe("XinyingService", () => {
       resolution: "1080p",
       audioEnabled: true,
       count: 2,
-    });
-
-    expect(batch.jobs).toHaveLength(2);
-    expect(batch.jobs[0].promptSnapshot).toBe("修改后的提示词 @图1");
-    expect(batch.jobs[0].references).toHaveLength(1);
-    expect(batch.jobs[0].parameters).toMatchObject({
-      reuseFromPlatformTaskId: "chat:platform-project:test-session:3",
-      reuseSourcePrompt: "原提示词 @图1",
-      reuseUnknownMaterials: false,
-      takeNumber: 1,
-      takeCount: 2,
-      aspectRatio: "9:16",
-      duration: 8,
-    });
-    expect(batch.jobs[1].parameters.reuseFromPlatformTaskId).toBeUndefined();
+    })).toThrow("本地官方生成快照");
+    expect(service.listJobsByKind("generation")).toHaveLength(1);
+    expect(service.getResult(result.id).references).toHaveLength(1);
   });
 
   it("prevents duplicate portrait reviews and deletion while work is active", () => {

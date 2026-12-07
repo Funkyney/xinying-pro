@@ -9,6 +9,8 @@ import { _electron as electron } from "playwright-core";
 import { waitForSnapshot } from "./lib/wait-for-snapshot.mjs";
 import { assertFileHashes, createAttemptArchive, fileHashes, sha256 } from "./lib/verifier-evidence.mjs";
 
+assert.ok(process.argv.length === 2 || process.argv.length === 3 && process.argv[2] === "--aliases");
+const aliases = process.argv[2] === "--aliases";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), attemptId = randomUUID(), startedAt = new Date().toISOString();
 const temporary = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "xinying-plan-reference-sync-")), content = path.join(temporary, "content"); fs.mkdirSync(content);
 const archive = createAttemptArchive(repo, "ai-plan-reference-sync", { attemptId, startedAt, temporary }); archive.attempt({ status: "running" });
@@ -25,7 +27,7 @@ try {
   const fixtures = JSON.parse(fs.readFileSync(path.join(repo, "tests/fixtures/ai-media.json"), "utf8")); fs.writeFileSync(path.join(content, "动作.mp4"), Buffer.from(fixtures.portraitAudio1, "base64"));
   const wav = Buffer.alloc(44 + 32000); wav.write("RIFF"); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(32000, 40); fs.writeFileSync(path.join(content, "声音.wav"), wav);
   const originals = fileHashes(content, fs.readdirSync(content));
-  application = await electron.launch({ args: [path.join(repo, "scripts/fixtures/ai-plan-reference-sync.cjs"), repo, temporary], cwd: temporary, env }); child = application.process();
+  application = await electron.launch({ args: [path.join(repo, "scripts/fixtures/ai-plan-reference-sync.cjs"), repo, temporary, ...(aliases ? ["--aliases"] : [])], cwd: temporary, env }); child = application.process();
   exited = new Promise(resolve => child.once("close", (code, signal) => { closed = true; resolve({ code, signal }); }));
   const record = chunk => { output = (output + String(chunk)).slice(-32_768); }; child.stdout?.on("data", record); child.stderr?.on("data", record);
   const page = await application.firstWindow(); page.setDefaultTimeout(15_000); const errors = []; page.on("pageerror", error => errors.push(error.message));
@@ -37,8 +39,14 @@ try {
     await editor.waitFor();
   };
   const cache = () => page.evaluate(id => JSON.parse(localStorage.getItem(`xinying:ai-plan-draft:v1:${id}`) ?? "null"), initial.id);
-  const move = () => page.getByRole("button", { name: "下移素材1", exact: true }).click(), open = () => page.getByRole("button", { name: "预览同步引用编号", exact: true }).click();
-  const expected = initial.plan.manifest.prompt.replace(/@图[12]/g, label => label === "@图1" ? "@图2" : "@图1");
+  const move = async () => {
+    const thumbnail = page.getByRole("button", { name: "预览素材1", exact: true });
+    await waitForSnapshot(() => thumbnail.isDisabled(), disabled => !disabled, { label: "material editor idle after asynchronous Save" });
+    const previous = JSON.stringify((await cache())?.input.materials ?? (await stats()).plan.manifest.materials);
+    await thumbnail.focus(); await page.keyboard.press("ArrowRight");
+    await waitForSnapshot(cache, value => Boolean(value && JSON.stringify(value.input.materials) !== previous), { label: "keyboard reorder persisted in recovery draft" });
+  }, open = () => page.getByRole("button", { name: "预览同步引用编号", exact: true }).click();
+  const expected = initial.plan.manifest.prompt.replace(/@(图|图片|Image)([12])/g, (_tag, kind, index) => `@${kind}${index === "1" ? "2" : "1"}`);
   await openDirector(); assert.equal(await stats().then(value => value.saves), 0); await move();
   assert.equal((await cache()).input.prompt, initial.plan.manifest.prompt); assert.deepEqual((await stats()).plan, initial.plan);
   checks.push("reordering preserves the exact saved prompt, BOM/CRLF, backend plan and original workbench until confirmation");
@@ -87,18 +95,28 @@ try {
   assert.deepEqual(saved.plan.manifest.materials.map(item => item.path), [initial.plan.manifest.materials[1].path, initial.plan.manifest.materials[0].path, ...initial.plan.manifest.materials.slice(2).map(item => item.path)]);
   assert.equal(saved.plan.manifest.count, initial.plan.manifest.count); assert.deepEqual(saved.plan.manifest.settings, initial.plan.manifest.settings); assert.deepEqual(saved.workbench, initial.workbench);
   checks.push("only explicit Save crosses preload/IPC into the production plan service and SQLite, retaining order, count, settings and untouched workbench");
+  await move(); await page.getByRole("button", { name: "保存方案", exact: true }).click();
+  const pendingReview = await waitForSnapshot(stats, value => value.plan.revision === 3 && Boolean(value.plan.referenceReview), { label: "unsynchronized Save retains original reference associations" });
+  assert.equal(pendingReview.plan.manifest.prompt, expected); assert.equal(pendingReview.saves, 2);
+  await waitForSnapshot(cache, value => value === null, { label: "pending review saved locally" });
+  await page.reload(); await openDirector();
+  assert.equal(await page.getByRole("button", { name: "确认生成", exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "填入工作台", exact: true }).isDisabled(), true);
+  await page.getByRole("button", { name: "已逐项核对，确认当前引用", exact: true }).click();
+  await waitForSnapshot(stats, value => value.plan.revision === 4 && !value.plan.referenceReview, { label: "human-only version-bound reference acknowledgment" });
+  checks.push("saving an unresolved reorder cannot erase its reference review; renderer reload retains the block until explicit human IPC acknowledgment without upload or generation");
   await move(); await open(); assert.equal(await preview.locator("pre").textContent(), initial.plan.manifest.prompt);
   const pushed = await application.evaluate(() => globalThis.fixture.push()); await preview.waitFor({ state: "detached" });
   assert.equal(await page.getByRole("button", { name: "预览同步引用编号", exact: true }).isDisabled(), true); assert.equal((await cache()).input.prompt, expected);
   await page.getByRole("button", { name: "载入最新方案（放弃本地修改）", exact: true }).click();
   assert.equal(await editor.inputValue(), pushed.manifest.prompt); assert.equal(await cache(), null);
   checks.push("a new persisted baseline supports a second reorder, while a conflicting newer proposal discards its preview and keeps local text until explicit reload");
-  const final = await stats(); assert.equal(final.saves, 2); assert.equal(final.network, 0); assert.equal(final.rejectedProcesses, 0); assert.equal(final.generationAttempts, 0); assert.equal(final.jobs, 0); assert.equal(final.references, 0);
+  const final = await stats(); assert.equal(final.saves, 3); assert.equal(final.network, 0); assert.equal(final.rejectedProcesses, 0); assert.equal(final.generationAttempts, 0); assert.equal(final.jobs, 0); assert.equal(final.references, 0);
   assert.equal(final.grant.cloudAnalysis, false); assert.equal(final.grant.platformUpload, false); assert.deepEqual(final.workbench, initial.workbench); assert.deepEqual(errors, []); assertFileHashes(content, originals);
   const reopened = await application.evaluate(() => globalThis.fixture.shutdown()); shutdown = true; assert.deepEqual(reopened.plan, final.plan); assert.deepEqual(reopened.workbench, initial.workbench);
   await application.close(); nativeExit = await exited; assert.deepEqual(nativeExit, { code: 0, signal: null });
-  report = { scope: "actual compiled renderer, sandbox preload, trusted IPC, production generation-plan save, isolated synthetic mixed-media references, real renderer reload and SQLite reopen", checks, screenshots, buildHashes: before, stats: final,
-    originalFilesUnchanged: true, sqliteReopened: true, productionMainStarted: false, liveModelVerified: false, livePlatformVerified: false, installedAppVerified: false, macVerified: false };
+  report = { scope: "actual compiled renderer, sandbox preload, trusted IPC, production generation-plan save, isolated synthetic mixed-media references, real renderer reload and SQLite reopen", referenceAliases: aliases, checks, screenshots, buildHashes: before, stats: final,
+    originalFilesUnchanged: true, sqliteReopened: true, videoThumbnailStub: true, productionMainStarted: false, liveModelVerified: false, livePlatformVerified: false, installedAppVerified: false, macVerified: false };
 } catch (error) { failure = error; }
 finally {
   if (application && !closed) {

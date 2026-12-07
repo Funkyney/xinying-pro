@@ -86,7 +86,7 @@ function harness(job, variant, ids, eventShape) {
       const ids = { eventId: 100 + results.length, taskId: 200 + results.length }, h = harness(job, variant, ids, eventShape);
       const web = { submitGeneration: async () => { webCalls++; throw Error("No web fallback"); } };
       const advisor = { advise: async () => { advisorCalls++; throw Error("No recovery advisor"); } };
-      const worker = new JobWorker(core, web, undefined, undefined, advisor, h.service);
+      const worker = new JobWorker(core, h.service);
       await worker.processQueue(); worker.stop(); await worker.drain();
       const persisted = core.getJob(job.id);
       const actualIds = ["task-only", "null-event"].includes(variant) ? { taskId: ids.taskId } : ids;

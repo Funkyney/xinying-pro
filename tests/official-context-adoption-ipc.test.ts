@@ -23,7 +23,7 @@ beforeEach(() => {
   activity = new AppActivityGate(); status = vi.fn().mockResolvedValue(original);
   adopt = vi.fn().mockResolvedValue({ ...original, sessionId: "approved-session" });
   prepare = vi.fn(() => ({ projectName: original.projectName, projectId: original.remoteProjectId, previousSessionId: original.sessionId, sessionId: "approved-session", adopt }));
-  registerIpcHandlers(window, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, { status, prepareContextAdoption: prepare } as any, activity);
+  registerIpcHandlers(window, {} as any, {} as any, {} as any, {} as any, {} as any, { status, prepareContextAdoption: prepare } as any, activity);
 });
 afterEach(() => vi.restoreAllMocks());
 

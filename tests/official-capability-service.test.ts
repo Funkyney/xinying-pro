@@ -39,7 +39,8 @@ describe("Pro original-identity capability inspection", () => {
     const catalog = await official.capabilities();
     expect(catalog).toMatchObject({ projectId: context.project_id, sessionId: context.avp_session_id, items: [{ apiCode: "image_create" }, { apiCode: "video_create" }] });
     const first = catalog.items[0];
-    expect(await official.inspectCapability(first.selectionId)).toMatchObject({ apiCode: "image_create", requestProjection: { status: "resolved", fields: ["prompt", "tools"] } });
+    expect(await official.inspectCapability(first.selectionId)).toMatchObject({ apiCode: "image_create", requestProjection: { status: "resolved", fields: ["prompt", "tools"] },
+      navigationDeclarations: { request: { status: "inspected", fields: [], omittedFieldCount: 2, incompleteReasons: [] }, response: { status: "not-declared" } } });
     expect(callTool.mock.calls).toEqual([
       ["get_current_context", { context_ref: context.context_ref }], ["blue_list_apis", { context_ref: context.context_ref }],
       ["get_current_context", { context_ref: context.context_ref }], ["blue_query_api_docs", { api_code: "image_create", context_ref: context.context_ref }],

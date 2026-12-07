@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
+import { renameSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { normalizedClipMarkers } from "../shared/result-annotations";
 
 const execute = promisify(execFile);
 
-export async function exportMarkedClip(source: string, destination: string, times: readonly number[]): Promise<void> {
+export async function exportMarkedClip(source: string, destination: string, times: readonly number[], assertCurrent: () => void = () => {}): Promise<void> {
+  assertCurrent();
   const extension = path.extname(destination).toLowerCase();
   if (![".mov", ".mp4"].includes(extension)) throw new Error("带剪辑标记的视频请保存为原片的 MP4 或 MOV 格式");
   if (path.extname(source).toLowerCase() !== extension) throw new Error("打点导出不转码，请保持原片的 MP4 或 MOV 扩展名");
@@ -34,7 +36,10 @@ export async function exportMarkedClip(source: string, destination: string, time
       cwd: directory, windowsHide: true, timeout: 180_000,
     });
     if (!/1 image files? updated/.test(stdout)) throw new Error("元数据工具未确认写入");
-    await fs.rename(staged, destination);
+    // Metadata-only publication stays in the same turn as the source check;
+    // another IPC operation cannot replace the source identity between them.
+    assertCurrent();
+    renameSync(staged, destination);
   } catch (error) {
     throw new Error("剪辑标记导出失败：" + (error instanceof Error ? error.message : String(error)));
   } finally {

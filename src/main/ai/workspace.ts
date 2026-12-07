@@ -22,6 +22,7 @@ import { AiDirectoryReadSession } from "./directory-read-session";
 import { AiContentSearch as ContentSearch } from "./content-search";
 import type { AiContentSearchInput, AiContentSearchPage } from "../../shared/ai-contracts";
 import type { AiFileSearchInput, AiFileSearchPage } from "../../shared/ai-contracts";
+import { hasAiFullAccess } from "../../shared/ai-access";
 
 const SENSITIVE_AI_SEGMENTS = new Set([".ssh", ".aws", ".azure", ".kube", ".gnupg", ".codex", ".git", "browser-profile", "keychains", "ai-file-history", "ai-script-runs", "ai-chat-attachments", "python-runtime-cache"]);
 // Match known browser data layouts, including the directory itself. A creative
@@ -94,6 +95,15 @@ export class AiWorkspaceService {
     return () => { if (this.textConfirmation === confirm) { this.textConfirmation = undefined; this.cancelPending(); } };
   }
   hasTextConfirmation(): boolean { return Boolean(this.textConfirmation); }
+  isBusy(): boolean { return this.inFlight.size > 0 || this.textChanges.size > 0; }
+  /** Permission facts only. Does not list files or expand a grant. */
+  agentAccess(conversationId: string) {
+    const grant = this.store.getConversation(conversationId).workspace;
+    return { mode: grant?.mode ?? "not-granted", root: grant?.root ?? null, cloudAnalysis: grant?.cloudAnalysis === true,
+      fullAccess: hasAiFullAccess(grant), platformUpload: grant?.platformUpload === true,
+      absolutePathsOnOtherDrives: grant?.mode === "full-access", nativeShell: false,
+      scriptsRequireSeparateApproval: true, paidGenerationRequiresSeparateApproval: true };
+  }
   setFileOperations(native: { confirm(input: AiFileOperationConfirmation, signal: AbortSignal): Promise<boolean>; trash(path: string): Promise<void> }): () => void {
     const release = this.files.setNative(native);
     return () => { release(); this.cancelPending(); };
@@ -156,6 +166,12 @@ export class AiWorkspaceService {
       const assertAccess = () => { if (resolve() !== file) throw new Error("导出位置已变化，未继续写入"); };
       const value = await action(file, active, assertAccess); assertAccess(); return value;
     });
+  }
+  async openMediaPlayback(conversationId: string, candidate: string, expectedVersion: string) {
+    const { openAiPlaybackFile } = await import("./media-preview");
+    const check = () => { const info = this.fileInfo(conversationId, candidate); if (info.directory || info.version !== expectedVersion) throw Error("媒体文件已变化，请重新打开"); };
+    check(); const info = this.fileInfo(conversationId, candidate);
+    return openAiPlaybackFile(info.path, check);
   }
   fileInfo(conversationId: string, candidate: string, cloud = false): AiFileInfo {
     return this.files.info(candidate, (file, op, write, action, allowMissing) => this.access(conversationId, file, op, cloud, write, action, allowMissing));
@@ -298,7 +314,7 @@ export class AiWorkspaceService {
       const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
       try {
         const stat = fs.fstatSync(fd);
-        if (!stat.isFile() || !stat.size || stat.size > AI_IMAGE_MAX_BYTES) throw new Error("图片必须是非空普通文件，且不超过32MB");
+        if (!stat.isFile() || !stat.size || stat.size > AI_IMAGE_MAX_BYTES) throw new Error("图片必须是非空普通文件，且不超过64MB");
         const bytes = Buffer.alloc(stat.size); let offset = 0;
         while (offset < bytes.length) { const count = fs.readSync(fd, bytes, offset, bytes.length - offset, offset); if (!count) throw new Error("读取时图片发生变化，请重试"); offset += count; }
         const after = fs.fstatSync(fd);
@@ -358,10 +374,18 @@ export class AiWorkspaceService {
    * a fresh source/permission check before each irreversible network request. */
   withAudioForTranscription<T extends { path: string }>(conversationId: string, candidate: string, options: AiAudioRange,
     action: (audio: PreparedAiAudio, source: { sha256: string; signal: AbortSignal; assertAccess(): void }) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    return this.withPreparedAudioSnapshot(conversationId, candidate, options, action, "audio-transcription", signal);
+  }
+  withAudioForAnalysis<T extends { path: string }>(conversationId: string, candidate: string, options: AiAudioRange,
+    action: (audio: PreparedAiAudio, source: { sha256: string; signal: AbortSignal; assertAccess(): void }) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    return this.withPreparedAudioSnapshot(conversationId, candidate, options, action, "audio-signal-analysis", signal);
+  }
+  private withPreparedAudioSnapshot<T extends { path: string }>(conversationId: string, candidate: string, options: AiAudioRange,
+    action: (audio: PreparedAiAudio, source: { sha256: string; signal: AbortSignal; assertAccess(): void }) => Promise<T>, operation: string, signal?: AbortSignal): Promise<T> {
     return this.operation(conversationId, signal, active => {
       const range = aiAudioRangeSchema.parse(options);
       if (!this.media.withAudio) throw Error("当前媒体组件不支持安全音轨准备；不会直接上传原视频");
-      return this.withMediaSnapshot(conversationId, candidate, true, "audio-transcription", active, (file, _size, snapshot) =>
+      return this.withMediaSnapshot(conversationId, candidate, true, operation, active, (file, _size, snapshot) =>
         this.media.withAudio!(file, range, audio => action(audio, { ...snapshot, signal: active }), active));
     });
   }

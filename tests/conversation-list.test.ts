@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeOfficialConversation } from "../src/shared/conversation-list";
+import { mergeOfficialConversation, mergeProjectConversations } from "../src/shared/conversation-list";
 import type { PlatformConversation } from "../src/shared/contracts";
 
 const official: PlatformConversation = { id: "confirmed-mcp-session", projectId: "p", title: "官方 MCP 对话", updatedAt: "", isCurrent: false, source: "official-mcp" };
@@ -19,4 +19,12 @@ describe("confirmed MCP conversation rows", () => {
     expect(mergeOfficialConversation([], null, "p")).toEqual([]);
     expect(mergeOfficialConversation([], { ...official, source: undefined }, "p")).toEqual([]);
   });
+});
+
+it("merges exact same-project website rows while keeping provenance separate from execution evidence", () => {
+  const website = [{ ...official, title: "官网改名", source: undefined, isPinned: true }, { ...official, id: "old-only", source: undefined }];
+  const rows = mergeProjectConversations([...website, website[0], { ...official, projectId: "foreign" }], [official, { ...official, id: "mcp-only" }, { ...official, id: "foreign", projectId: "foreign" }], "p");
+  expect(rows.map(row => [row.id, row.hasWebsiteHistory, row.canContinue])).toEqual([[official.id, true, true], ["old-only", true, false], ["mcp-only", false, true]]);
+  expect(rows[0].title).toBe("官网改名"); expect(rows[0].isPinned).toBe(true);
+  expect(rows[1].source).toBeUndefined();
 });

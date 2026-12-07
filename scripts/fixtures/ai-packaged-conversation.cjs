@@ -129,9 +129,17 @@ const verifyPreviewUpdater = require("./ai-preview-updater.cjs");
     const { bundledCodexBinary } = require(path.join(asar, "dist-electron/main/ai/security.js"));
     const engine = bundledCodexBinary();
     assert.ok(engine.startsWith(path.join(resources, "app.asar.unpacked") + path.sep));
-    const packageVersion = require(path.join(asar, "package.json")).version;
+    const packageMetadata = require(path.join(asar, "package.json")), packageVersion = packageMetadata.version;
+    const localMcpPreview = packageMetadata.xinyingLocalPreview === "pure-mcp-local-v1";
+    if (Object.hasOwn(packageMetadata, "xinyingLocalPreview")) assert.equal(localMcpPreview, true);
     const { IPC } = require(path.join(asar, "dist-electron/shared/ipc.js"));
-    const previewUpdater = verifyPreviewUpdater(fs.readFileSync(path.join(asar, "dist-electron/main/app-updater.js"), "utf8"), packageVersion, IPC);
+    // This generic package probe also accepts public-version packages. Their
+    // updater is intentionally not the AI-preview-only branch; do not turn a
+    // release into a preview, suppress a real failing preview assertion, or
+    // claim that production update/install has been tested by this fixture.
+    const previewUpdater = localMcpPreview || /^\d+\.\d+\.\d+-local\.ai-client\.\d+$/.test(packageVersion)
+      ? verifyPreviewUpdater(fs.readFileSync(path.join(asar, "dist-electron/main/app-updater.js"), "utf8"), packageVersion, IPC, { localPreview: localMcpPreview })
+      : { verified: false, notApplicable: true, reason: "Public-version package: preview-only update gate is not applicable; production updater was not executed", productionUpdaterOperations: 0 };
     const buildHashes = Object.fromEntries(["service", "generation-submission", "tool-server", "ipc", "runtime", "text-approval", "generation-request-schema"]
       .map(name => [name, createHash("sha256").update(fs.readFileSync(path.join(asar, "dist-electron/main/ai", `${name}.js`))).digest("hex")]));
     result = { ok: true, ...result, context, creativeWorkflow, projectMediaWorkflow, resources: runtimeResources, engineExits,

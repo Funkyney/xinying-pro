@@ -8,7 +8,7 @@ vi.mock("electron", () => ({ app: {}, BrowserWindow: class {}, dialog: {}, shell
 } }));
 import { registerIpcHandlers } from "../src/main/ipc-handlers";
 const url = "https://blueaivideo.com/agentlab?tab=generation&projectId=p&sessionId=s";
-describe("explicit no-cost web editor inspection", () => {
+describe("retired web editor inspection in a pure MCP client", () => {
   let window: any, event: any, project: any, service: any, platform: any, adapter: any;
   beforeEach(() => {
     f.handlers.clear(); const frame = { url: pathToFileURL(path.resolve("dist/index.html")).href };
@@ -17,32 +17,34 @@ describe("explicit no-cost web editor inspection", () => {
     project = { id: "local", platformUrl: url }; service = { getProject: vi.fn(() => project) };
     platform = { withAutomationViewport: vi.fn(async action => action()) };
     adapter = { inspectWebComposer: vi.fn(async () => ({ projectId: "p", sessionId: "s", presentation: "revealed" })) };
-    registerIpcHandlers(window, service, platform, adapter, {} as any, {} as any, {} as any);
+    registerIpcHandlers(window, service, platform, {} as any, {} as any, {} as any);
   });
   const invoke = (e = event, id: any = "local", expected: any = url) => f.handlers.get(IPC.inspectWebComposer)!(e, id, expected);
-  it("inspects the saved project only inside the shared automation lock, without changing it", async () => {
-    expect(await invoke()).toMatchObject({ projectId: "p", sessionId: "s", presentation: "revealed" });
-    expect(adapter.inspectWebComposer).toHaveBeenCalledExactlyOnceWith(project);
-    expect(platform.withAutomationViewport).toHaveBeenCalledOnce(); expect(project.platformUrl).toBe(url);
+  const expectNoProbe = () => {
+    expect(adapter.inspectWebComposer).not.toHaveBeenCalled(); expect(platform.withAutomationViewport).not.toHaveBeenCalled();
+    expect(service.getProject).not.toHaveBeenCalled(); expect(project.platformUrl).toBe(url);
+  };
+  it("rejects even a correctly bound trusted caller without starting browser automation", () => {
+    expect(() => invoke()).toThrow("只通过官方 MCP");
+    try { invoke(); } catch (error) { expect(error).toMatchObject({ code: "OFFICIAL_MCP_ONLY" }); }
+    expectNoProbe();
   });
   it("rejects remote frames and other windows before touching the project or browser", () => {
     for (const e of [{ ...event, sender: { id: 72 } }, { ...event, senderFrame: { ...event.senderFrame } }, { ...event, senderFrame: { url: "https://blueaivideo.com" } }]) expect(() => invoke(e)).toThrow("无权");
-    expect(service.getProject).not.toHaveBeenCalled(); expect(platform.withAutomationViewport).not.toHaveBeenCalled();
+    expectNoProbe();
   });
-  it("refuses stale targets both before queuing and after acquiring the lock", async () => {
-    expect(() => invoke(event, "local", url + "&stale=1")).toThrow("会话已变化");
-    platform.withAutomationViewport.mockImplementationOnce(async (action: () => Promise<unknown>) => { project = { ...project, platformUrl: "changed" }; return action(); });
-    await expect(invoke()).rejects.toThrow("会话已变化"); expect(adapter.inspectWebComposer).not.toHaveBeenCalled();
+  it("does not use a stale target as a reason to navigate, queue or inspect a different session", () => {
+    expect(() => invoke(event, "local", url + "&stale=1")).toThrow("不再检查或操作官网编辑器"); expectNoProbe();
   });
-  it("refuses to return a successful delayed observation for a changed target", async () => {
-    adapter.inspectWebComposer.mockImplementationOnce(async () => { project = { ...project, platformUrl: "changed" }; return {}; });
-    await expect(invoke()).rejects.toThrow("会话已变化");
+  it("cannot reach an adapter that would otherwise report a usable web editor", () => {
+    adapter.inspectWebComposer.mockImplementationOnce(async () => { throw Error("Must never reach adapter"); });
+    expect(() => invoke()).toThrow("请在设置中检查官方连接"); expectNoProbe();
   });
-  it("refuses to attribute a delayed metadata error to a changed target", async () => {
-    adapter.inspectWebComposer.mockImplementationOnce(async () => { project = { ...project, platformUrl: "changed" }; throw Error("old session metadata"); });
-    await expect(invoke()).rejects.toThrow("会话已变化");
+  it("does not read project state or expose old editor errors from a queued browser callback", () => {
+    platform.withAutomationViewport.mockImplementationOnce(() => { throw Error("old session metadata"); });
+    expect(() => invoke()).toThrow("未打开网页、上传或生成"); expectNoProbe();
   });
   it.each([null, {}, "", "a".repeat(101)])("rejects malformed project IDs: %j", id => {
-    expect(() => invoke(event, id)).toThrow(); expect(platform.withAutomationViewport).not.toHaveBeenCalled();
+    expect(() => invoke(event, id)).toThrow("只通过官方 MCP"); expectNoProbe();
   });
 });

@@ -137,7 +137,7 @@ export function OfficialMcpSettings({ projects, selectedProjectId, onChanged }: 
   </> : null;
   return <section className="official-mcp-settings" aria-labelledby="official-mcp-heading">
     <div className="page-heading">
-      <div><span className="eyebrow">OFFICIAL CONNECTION</span><h1 id="official-mcp-heading">官方心影 MCP</h1><p>优先通过官方接口提交可等效执行的任务，减少网页操作。保留现有工作台、Skill 和本地 MCP 入口。</p></div>
+      <div><span className="eyebrow">OFFICIAL CONNECTION</span><h1 id="official-mcp-heading">官方心影 MCP</h1><p>生成只通过官方 MCP 与官方 Runtime 执行，不再自动操作官网页面。保留现有工作台、Skill 和本地 MCP 入口。</p></div>
       <span className={`typesafe-state ${status?.connected ? "configured" : "unconfigured"}`}><span />{working === "connect" ? "等待浏览器授权" : status?.connected ? "已保存授权" : "未连接"}</span>
     </div>
     <section className="panel official-mcp-panel">
@@ -158,9 +158,9 @@ export function OfficialMcpSettings({ projects, selectedProjectId, onChanged }: 
           void action("configure", () => {
             setStatus(current => current ? { ...current, enabled } : current);
             return window.xinying.officialMcp.configure(enabled);
-          }, "执行通道偏好已保存");
-        }} />优先使用官方 MCP</label>
-        <p>只有项目、对话、素材和参数都能完整对应时才直调。未开放的参数在提交前走网页；授权、权限、审核或额度拒绝不会换身份绕过。</p>
+          }, "官方 MCP 通道状态已保存");
+        }} />启用官方 MCP</label>
+        <p>项目、对话、素材和参数必须完整对应。未开放或尚未核实的设置会在提交前停止，不会改走网页、关闭审核或切换身份。停用后 Pro 不提交新生成，已有授权和历史保留。</p>
         <p>当前工作区：{status?.projectName || "尚未绑定"}{status?.remoteProjectId ? ` · ${status.remoteProjectId.slice(0, 8)}` : ""}<br />对话：{status?.sessionId || "未选择"}</p>
         {status?.remoteProjectId && status.sessionId
           ? <p>检查未返回活动会话时，可明确确认恢复上方原对话；恢复不会新建对话或重提生成。</p>
@@ -192,6 +192,6 @@ export function OfficialMcpSettings({ projects, selectedProjectId, onChanged }: 
     <OfficialContractNotice inspection={status?.contractInspection} selectedProjectId={selectedProjectId} />
     <OfficialCapabilityInspector key={`${metadataRevision}:${status?.connected}:${status?.connecting}:${status?.remoteProjectId}:${status?.sessionId}`}
       projectId={status?.remoteProjectId ?? ""} sessionId={status?.sessionId ?? ""} disabled={disabled || !status?.connected || Boolean(status.connecting)} begin={beginInspection} />
-    {status?.secureStorageAvailable === false && <div className="extension-notice error"><ShieldAlert size={17} /><span>系统安全存储不可用，未启用官方授权；网页通道仍可使用。</span></div>}
+    {status?.secureStorageAvailable === false && <div className="extension-notice error"><ShieldAlert size={17} /><span>系统安全存储不可用，未启用官方授权，Pro 无法提交生成；原网页模式仅供你手动操作，不会自动兜底。</span></div>}
   </section>;
 }

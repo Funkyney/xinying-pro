@@ -3,7 +3,7 @@ const vm = require("node:vm");
 
 // Runs the actual compiled updater with fail-closed native dependencies. The
 // preview must return before touching network, logging, relaunch or timers.
-module.exports = function verifyPreviewUpdater(source, version, IPC) {
+module.exports = function verifyPreviewUpdater(source, version, IPC, options = {}) {
   const handlers = new Map(), blockedCalls = [];
   const forbidden = name => () => { blockedCalls.push(name); throw Error(`Unexpected preview updater action: ${name}`); };
   const automatic = new Proxy({}, { get: (_target, name) => { throw Error(`Unexpected updater access: ${String(name)}`); } });
@@ -22,15 +22,15 @@ module.exports = function verifyPreviewUpdater(source, version, IPC) {
       throw Error(`Unexpected preview updater module: ${name}`);
     },
   }, { filename: "actual-compiled-preview-updater.js", timeout: 3000 });
-  assert.equal(exports.isLocalAiPreviewVersion(version), true);
-  exports.registerAppUpdater(forbidden("window"));
+  assert.equal(options.localPreview === true || exports.isLocalAiPreviewVersion(version), true);
+  exports.registerAppUpdater(forbidden("window"), undefined, options);
   exports.registerAppUpdater(forbidden("second registration"));
   assert.equal(handlers.size, 4);
   for (const channel of [IPC.updateState, IPC.updateCheck, IPC.updateDownload, IPC.updateInstall]) {
     const result = handlers.get(channel)();
     assert.equal(result.status, "unsupported"); assert.equal(result.currentVersion, version);
     assert.equal(result.installMode, "manual"); assert.equal(result.releaseUrl, undefined);
-    assert.match(result.message, /本地 AI 预览版/);
+    assert.match(result.message, /本地体验版/);
     // A renderer cannot mutate the process-global gate by editing its reply.
     result.status = "downloaded"; assert.equal(handlers.get(channel)().status, "unsupported");
   }

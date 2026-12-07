@@ -60,7 +60,7 @@ app.whenReady().then(async () => {
   dialog.showMessageBox = async () => { stats.confirmations++; throw Error("Read-only inspection must not request shutdown approval"); };
   const disposeAi = registerAiIpc(window, ai, activity);
   const idle = { phase: "idle", label: "", detail: "", pendingCount: 0, current: null, total: null, startedAt: null };
-  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, { sessionState: async () => ({ status: "logged-in", accountLabel: "fixture", checkedAt: new Date().toISOString() }) }, {}, {},
+  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, {}, {},
     { status: () => ({ configured: false, source: "none", maskedKey: null, secureStorageAvailable: false, model: "jev-latest" }) }, undefined, activity);
   ipcMain.handle(IPC.updateState, () => ({ status: "unsupported", currentVersion: "fixture", message: "isolated" }));
   ipcMain.handle(IPC.officialMcpStatus, () => ({ connected: false, connecting: false, enabled: false, secureStorageAvailable: false, runtimeAvailable: false, busy: false, accountLabel: "", projectName: "", remoteProjectId: "", sessionId: "", lastRoute: "" }));

@@ -33,7 +33,7 @@ describe("one exact content-generation entry", () => {
   it("visible navigation and the real submission adapter choose the same URL without business writes", async () => {
     let currentUrl = "https://blueaivideo.com/home?projectId=approved-project";
     const loadURL = vi.fn(async () => undefined), goto = vi.fn(async (value: string) => { currentUrl = value; });
-    const visible = Object.assign(Object.create(PlatformViewManager.prototype), { view: { webContents: { loadURL } }, cancelLogin: vi.fn(), show: vi.fn() });
+    const visible = Object.assign(Object.create(PlatformViewManager.prototype), { optionalView: { webContents: { loadURL } }, cancelLogin: vi.fn(), show: vi.fn() });
     await visible.openUrl(legacy);
     const page = { url: () => currentUrl, goto, evaluate: vi.fn(async () => ({ url: currentUrl, denied: false })) };
     const adapter = Object.assign(Object.create(PlaywrightXinyingAdapter.prototype), {
@@ -45,7 +45,7 @@ describe("one exact content-generation entry", () => {
     expect(visible.show).toHaveBeenCalledOnce();
   });
   it("rejects invalid visible links without cancelling login or loading a page", async () => {
-    const visible = Object.assign(Object.create(PlatformViewManager.prototype), { view: { webContents: { loadURL: vi.fn() } }, cancelLogin: vi.fn(), show: vi.fn() });
+    const visible = Object.assign(Object.create(PlatformViewManager.prototype), { optionalView: { webContents: { loadURL: vi.fn() } }, cancelLogin: vi.fn(), show: vi.fn() });
     await expect(visible.openUrl(`${legacy}&sessionId=other`)).rejects.toThrow();
     expect(visible.cancelLogin).not.toHaveBeenCalled(); expect(visible.show).not.toHaveBeenCalled(); expect(visible.view.webContents.loadURL).not.toHaveBeenCalled();
   });

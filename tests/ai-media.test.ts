@@ -27,6 +27,15 @@ afterEach(async () => {
 });
 
 describe("bounded local image decoding", () => {
+  it("decodes valid image originals above the former 32 MB limit up to 64 MB", async () => {
+    const original = await image();
+    for (const size of [33 * 1024 * 1024, AI_IMAGE_MAX_BYTES]) {
+      const bytes = Buffer.alloc(size); original.copy(bytes);
+      const result = await processor().image(bytes);
+      expect(result).toMatchObject({ originalWidth: 1800, originalHeight: 900, width: 1536, height: 768 });
+      expect(bytes.subarray(0, original.length)).toEqual(original);
+    }
+  });
   it("decodes real pixels, retains aspect ratio, strips metadata and never enlarges the original", async () => {
     const result = await processor().image(await image());
     expect(result).toMatchObject({ mimeType: "image/jpeg", originalWidth: 1800, originalHeight: 900, width: 1536, height: 768 });
@@ -37,7 +46,7 @@ describe("bounded local image decoding", () => {
   });
   it("rejects SVG/web content, corrupt images, excessive source size and pixel bombs", async () => {
     await expect(processor().image(Buffer.from('<svg><image href="file:///sensitive"/></svg>'))).rejects.toThrow("不执行SVG");
-    await expect(processor().image(Buffer.alloc(AI_IMAGE_MAX_BYTES + 1))).rejects.toThrow("32MB");
+    await expect(processor().image(Buffer.alloc(AI_IMAGE_MAX_BYTES + 1))).rejects.toThrow("64MB");
     await expect(processor().image(Buffer.from([255, 216, 255, 0, 0]))).rejects.toThrow("损坏");
     const bomb = await image(); bomb.writeUInt32BE(50_000, 16); bomb.writeUInt32BE(50_000, 20); bomb.writeUInt32BE(crc32(bomb.subarray(12, 29)), 29);
     await expect(processor().image(bomb)).rejects.toThrow("4000万像素");

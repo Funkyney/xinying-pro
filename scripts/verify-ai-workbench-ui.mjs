@@ -67,7 +67,7 @@ app.whenReady().then(async()=>{
  };
  let releaseAi;
  const wire=()=>{
-   registerIpcHandlers(window,core,platform,adapter,{}, {kick:()=>{throw Error('NO GENERATION ALLOWED');}},{});
+   registerIpcHandlers(window,core,platform,{}, {kick:()=>{throw Error('NO GENERATION ALLOWED');}},{});
    releaseAi=registerAiIpc(window,ai);
  };
  wire();

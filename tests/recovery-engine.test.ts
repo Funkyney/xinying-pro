@@ -36,6 +36,12 @@ function job(overrides: Partial<Job> = {}): Job {
 }
 
 describe("automation recovery classification", () => {
+  it.each(["OFFICIAL_IMAGE_REFERENCE_INVALID", "OFFICIAL_IMAGE_CONTRACT_INVALID"])("does not retry deterministic image validation failures: %s", code => {
+    for (const pendingSubmission of [true, false]) {
+      expect(classifyAutomationFailure(job(), { code, message: "图片尺寸或目录限制无法确认 network timeout 429", pendingSubmission }))
+        .toMatchObject({ action: "manual", category: "page-state", source: "rules", maxAttempts: 0, delayMs: 0 });
+    }
+  });
   it.each([true, false])("never retries or asks an AI to reinterpret an explicit web rejection (pending %s)", pendingSubmission => {
     expect(classifyAutomationFailure(job(), { code: "WEB_GENERATION_REJECTED", message: "页面 busy 429，上传未完成", reason: "approval", pendingSubmission }))
       .toMatchObject({ action: "manual", category: "human-approval", maxAttempts: 0, delayMs: 0, source: "rules" });

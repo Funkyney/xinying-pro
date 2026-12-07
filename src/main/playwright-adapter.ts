@@ -80,12 +80,8 @@ import {
   type PageRecoveryAdvisor,
 } from "./typesafe-page-recovery";
 
-export type AdapterOutcome =
-  | { status: "running"; platformTaskId?: string; platformExecutionId?: string; generationUrl?: string; progress?: number; progressLabel?: string; message: string }
-  | { status: "completed"; platformTaskId?: string; platformExecutionId?: string; outputUrl?: string; outputPath?: string; platformPortrait?: PlatformPortrait; progress?: number; progressLabel?: string; message: string }
-  | { status: "failed"; platformTaskId?: string; platformExecutionId?: string; code: string; progress?: number; progressLabel?: string; message: string }
-  | { status: "needs-human"; platformTaskId?: string; checkpoint: HumanCheckpoint }
-  | { status: "needs-login"; message: string };
+import type { ExecutionOutcome as AdapterOutcome } from "./execution-outcome";
+export type { ExecutionOutcome as AdapterOutcome } from "./execution-outcome";
 
 interface ChatTaskRef {
   projectId: string;

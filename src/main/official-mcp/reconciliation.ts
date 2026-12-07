@@ -33,6 +33,7 @@ export class OfficialSubmissionReconciler {
   private original(jobId: string, context: OfficialContext, actor: string): Job {
     const job = this.core.getJob(jobId), attempt = job.parameters.officialAttempt as JsonObject | undefined;
     if (job.kind !== "generation" || job.parameters.executionEngine !== "official-mcp" || !object(attempt) || job.parameters.officialReceipt) throw new AppError("OFFICIAL_RECONCILE_NOT_UNKNOWN", "此任务不是待核对的官方提交，未更改已有回执");
+    if (attempt.receiptRejected) throw new AppError("OFFICIAL_RECONCILE_MISMATCH", "原创建回执存在矛盾，只能按原任务号只读诊断，不能用后来的会话记录消除原证据");
     if (job.status === "submitting") throw new AppError("OFFICIAL_RECONCILE_IN_FLIGHT", "原提交仍在执行，请等待原请求结束后再核对");
     if (attempt.projectId !== context.project_id || attempt.sessionId !== context.avp_session_id || attempt.actor && attempt.actor !== actor) throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "当前官方账号、项目或会话与原提交不一致；未切换工作区或查询其他任务");
     let target: URL;

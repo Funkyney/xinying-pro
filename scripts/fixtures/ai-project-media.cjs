@@ -47,7 +47,7 @@ app.whenReady().then(async () => {
   dialog.showMessageBox = async () => { generationAttempts++; throw Error("No generation, script or permission dialog"); };
   const window = new BrowserWindow({ width: 1440, height: 1000, show: false, webPreferences: { preload: path.join(repo, "dist-electron/main/preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   const idle = { phase: "idle", label: "", detail: "", pendingCount: 0, current: null, total: null, startedAt: null };
-  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, { sessionState: async () => ({ status: "logged-in", accountLabel: "fixture", checkedAt: stamp }) }, {}, { kick() { generationAttempts++; throw Error("No generation"); } }, {});
+  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, {}, { kick() { generationAttempts++; throw Error("No generation"); } }, {});
   const dispose = registerAiIpc(window, ai); ipcMain.handle(IPC.updateState, () => ({ status: "unsupported", currentVersion: "fixture", message: "isolated" }));
   ipcMain.handle(IPC.managedBackupState, () => ({ phase: "idle", message: "" }));
   globalThis.projectMediaFixture = {

@@ -2,8 +2,11 @@ import Database from "better-sqlite3";
 import type { Database as DatabaseType } from "better-sqlite3";
 import { DatabaseMigrationGuard, type DatabaseMigrationCheckpoint } from "./database-migration";
 import { assertNoManagedRecoveryHold } from "./recovery-hold";
+import { GenerationBatchRequests } from "./generation-batch-requests";
 import { generationOptions } from "../shared/generation-options";
 import { proLocalExecutionPolicy } from "../shared/web-compatibility-session";
+import { isOfficialMaterialIdentity } from "../shared/platform-results";
+import { jobPresentationFromSnapshot } from "../shared/job-presentation";
 import type { GenerationOptions } from "../shared/contracts";
 import type {
   Job,
@@ -119,6 +122,7 @@ interface PlatformResultRow {
   output_path: string | null;
   marked: number;
   platform_marked: number | null;
+  official_material_json: string | null;
   clip_markers_json: string;
   available: number;
   created_at: string;
@@ -138,6 +142,8 @@ interface JobRow {
   last_checked_at: string | null;
   prompt_snapshot: string;
   parameters_json: string;
+  display_parameters_json?: string;
+  display_reference_count?: number;
   references_json: string;
   output_path: string | null;
   output_url: string | null;
@@ -187,6 +193,7 @@ export class XinyingDatabase {
       this.db.pragma("journal_mode = WAL");
       this.db.pragma("foreign_keys = ON");
       this.migrateSchema("core", () => this.migrate());
+      this.migrateSchema("generation-batch-requests", () => new GenerationBatchRequests(this).captureLegacy());
     } catch (error) { this.db.close(); throw error; }
   }
 
@@ -532,11 +539,15 @@ export class XinyingDatabase {
     if (!platformResultColumns.has("platform_marked")) {
       this.db.exec("ALTER TABLE platform_results ADD COLUMN platform_marked INTEGER");
     }
+    if (!platformResultColumns.has("official_material_json")) {
+      this.db.exec("ALTER TABLE platform_results ADD COLUMN official_material_json TEXT");
+    }
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_platform_results_annotation_scope ON platform_results(platform_project_id, media_kind)");
 
     const jobColumns = new Set(
       (this.db.prepare("PRAGMA table_info(jobs)").all() as Array<{ name: string }>).map((column) => column.name),
     );
+    if (!jobColumns.has("archived_at")) this.db.exec("ALTER TABLE jobs ADD COLUMN archived_at TEXT");
     if (!jobColumns.has("platform_execution_id")) {
       this.db.exec("ALTER TABLE jobs ADD COLUMN platform_execution_id TEXT");
     }
@@ -571,6 +582,14 @@ export class XinyingDatabase {
       this.db.exec("ALTER TABLE jobs ADD COLUMN last_recovery_code TEXT");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_jobs_retry ON jobs(status, next_retry_at, created_at)");
+    // Request recovery runs frequently. Never repeatedly parse every large
+    // prompt/reference snapshot just to locate a 1–20 member batch.
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_generation_request_key ON jobs
+      (json_extract(parameters_json,'$.directorRunKey'), CAST(json_extract(parameters_json,'$.takeNumber') AS INTEGER), created_at)
+      WHERE kind='generation' AND json_valid(parameters_json);
+      CREATE INDEX IF NOT EXISTS idx_generation_batch_key ON jobs
+      (json_extract(parameters_json,'$.batchId'), CAST(json_extract(parameters_json,'$.takeNumber') AS INTEGER), created_at)
+      WHERE kind='generation' AND json_valid(parameters_json)`);
   }
 
   mapProject(row: ProjectRow): Project {
@@ -676,12 +695,14 @@ export class XinyingDatabase {
 
   mapPlatformResult(row: PlatformResultRow): PlatformResult {
     const clipMarkers = parseJson<unknown>(row.clip_markers_json, []);
+    const officialMaterial = parseJson<unknown>(row.official_material_json ?? "null", undefined);
     return {
       id: row.id,
       projectId: row.project_id,
       platformProjectId: row.platform_project_id,
       platformTaskId: row.platform_task_id,
       jobId: row.job_id,
+      ...(isOfficialMaterialIdentity(officialMaterial) ? { officialMaterial } : {}),
       source: row.source,
       mediaKind: row.media_kind,
       name: row.name,
@@ -699,6 +720,8 @@ export class XinyingDatabase {
   }
 
   mapJob(row: JobRow): Job {
+    const parameters = parseJson<Record<string, unknown>>(row.parameters_json, {});
+    const references = parseJson<ReferenceAsset[]>(row.references_json, []);
     return {
       id: row.id,
       kind: row.kind,
@@ -711,8 +734,10 @@ export class XinyingDatabase {
       progressLabel: row.progress_label,
       lastCheckedAt: row.last_checked_at,
       promptSnapshot: row.prompt_snapshot,
-      parameters: parseJson(row.parameters_json, {}),
-      references: parseJson(row.references_json, []),
+      parameters,
+      presentation: jobPresentationFromSnapshot(row.kind, row.display_parameters_json
+        ? parseJson<Record<string, unknown>>(row.display_parameters_json, {}) : parameters, row.display_reference_count ?? references.length),
+      references,
       outputPath: row.output_path,
       outputUrl: row.output_url,
       errorCode: row.error_code,
@@ -764,33 +789,56 @@ export class XinyingDatabase {
       ? this.db.prepare("SELECT * FROM platform_results WHERE platform_project_id = ? AND media_kind = ?").all(row.platform_project_id, row.media_kind)
       : this.db.prepare("SELECT * FROM platform_results WHERE platform_project_id = '' AND project_id = ? AND media_kind = ?").all(row.project_id, row.media_kind)) as PlatformResultRow[],
     portrait: (id: string) => this.db.prepare("SELECT * FROM portrait_assets WHERE id = ?").get(id) as PortraitRow | undefined,
-    jobs: () => this.db.prepare("SELECT * FROM jobs ORDER BY created_at DESC").all() as JobRow[],
+    jobs: (includeArchived = false) => this.db.prepare(`SELECT * FROM jobs ${includeArchived ? "" : "WHERE archived_at IS NULL"} ORDER BY created_at DESC`).all() as JobRow[],
     jobSummaries: () => this.db.prepare(`SELECT
       id, kind, project_id, portrait_id, status, platform_task_id, platform_execution_id,
       progress, progress_label, last_checked_at, '' AS prompt_snapshot,
       '{}' AS parameters_json, '[]' AS references_json, output_path, output_url,
+      CASE WHEN json_valid(parameters_json) THEN json_object(
+        'mode', CASE WHEN json_type(parameters_json, '$.mode') IS NULL OR json_type(parameters_json, '$.mode') IN ('text', 'null') THEN json_extract(parameters_json, '$.mode') ELSE json('{}') END,
+        'modelName', CASE WHEN json_type(parameters_json, '$.modelName') = 'text' THEN json_extract(parameters_json, '$.modelName') ELSE NULL END,
+        'taskOrigin', CASE WHEN json_type(parameters_json, '$.taskOrigin') = 'text' THEN json_extract(parameters_json, '$.taskOrigin') ELSE NULL END,
+        'directorRunKey', CASE WHEN json_type(parameters_json, '$.directorRunKey') = 'text' THEN json_extract(parameters_json, '$.directorRunKey') ELSE NULL END,
+        'manualSubmissionRequestId', CASE WHEN json_type(parameters_json, '$.manualSubmissionRequestId') = 'text' THEN json_extract(parameters_json, '$.manualSubmissionRequestId') ELSE NULL END,
+        'reuseResultId', CASE WHEN json_type(parameters_json, '$.reuseResultId') = 'text' THEN json_extract(parameters_json, '$.reuseResultId') ELSE NULL END,
+        'conversationHistorySource', CASE WHEN json_type(parameters_json, '$.conversationHistorySource') = 'object' THEN json('{}') ELSE NULL END,
+        'draftUpgrade', CASE WHEN json_type(parameters_json, '$.draftUpgrade') = 'object' THEN json_object(
+          'sourceTaskId', CASE WHEN json_type(parameters_json, '$.draftUpgrade.sourceTaskId') = 'integer' THEN json_extract(parameters_json, '$.draftUpgrade.sourceTaskId') ELSE NULL END,
+          'resolution', CASE WHEN json_type(parameters_json, '$.draftUpgrade.resolution') = 'text' THEN json_extract(parameters_json, '$.draftUpgrade.resolution') ELSE NULL END,
+          'remoteProjectId', CASE WHEN json_type(parameters_json, '$.draftUpgrade.remoteProjectId') = 'text' THEN json_extract(parameters_json, '$.draftUpgrade.remoteProjectId') ELSE NULL END
+        ) ELSE NULL END
+      ) ELSE '{}' END AS display_parameters_json,
+      MAX(CASE WHEN json_valid(references_json) THEN json_array_length(references_json) ELSE 0 END,
+        CASE WHEN json_valid(parameters_json) THEN MAX(
+          COALESCE(json_array_length(parameters_json, '$.materialOrder'), 0),
+          COALESCE(json_array_length(parameters_json, '$.portraitIds'), 0)) ELSE 0 END) AS display_reference_count,
       error_code, error_message, requires_human_reason, retry_count, created_at,
       automation_stage, recovery_state, next_retry_at, last_recovery_code,
       submitted_at, completed_at, updated_at
-      FROM jobs ORDER BY created_at DESC`).all() as JobRow[],
-    jobsByKind: (kind: JobKind) =>
-      this.db.prepare("SELECT * FROM jobs WHERE kind = ? ORDER BY created_at DESC").all(kind) as JobRow[],
+      FROM jobs WHERE archived_at IS NULL ORDER BY created_at DESC`).all() as JobRow[],
+    jobsByKind: (kind: JobKind, includeArchived = false) =>
+      this.db.prepare(`SELECT * FROM jobs WHERE kind = ? ${includeArchived ? "" : "AND archived_at IS NULL"} ORDER BY created_at DESC`).all(kind) as JobRow[],
     jobsByKindAndStatus: (kind: JobKind, status: JobStatus) =>
       this.db.prepare("SELECT * FROM jobs WHERE kind = ? AND status = ? ORDER BY created_at DESC").all(kind, status) as JobRow[],
     generationJobByBatchTake: (batchId: string, takeNumber: number) => this.db.prepare(`SELECT * FROM jobs
-      WHERE kind = 'generation'
+      WHERE kind = 'generation' AND json_valid(parameters_json)
         AND json_extract(parameters_json, '$.batchId') = ?
         AND json_extract(parameters_json, '$.takeNumber') = ?
       LIMIT 1`).get(batchId, takeNumber) as JobRow | undefined,
     generationJobsByBatch: (batchId: string) => this.db.prepare(`SELECT * FROM jobs
-      WHERE kind = 'generation' AND json_extract(parameters_json, '$.batchId') = ?
+      WHERE kind = 'generation' AND json_valid(parameters_json) AND json_extract(parameters_json, '$.batchId') = ?
       ORDER BY CAST(json_extract(parameters_json, '$.takeNumber') AS INTEGER) ASC, created_at ASC`).all(batchId) as JobRow[],
     generationJobsByDirectorRun: (directorRunKey: string) => this.db.prepare(`SELECT * FROM jobs
-      WHERE kind = 'generation'
+      WHERE kind = 'generation' AND json_valid(parameters_json)
         AND json_extract(parameters_json, '$.directorRunKey') = ?
       ORDER BY CAST(json_extract(parameters_json, '$.takeNumber') AS INTEGER) ASC, created_at ASC`).all(directorRunKey) as JobRow[],
     jobsByStatus: (status: JobStatus) =>
       this.db.prepare("SELECT * FROM jobs WHERE status = ? ORDER BY created_at DESC").all(status) as JobRow[],
+    restartPausedOfficialAcceptances: () => this.db.prepare(`SELECT * FROM jobs WHERE kind = 'generation' AND status = 'needs-human'
+      AND error_code = 'APP_RESTART_DURING_SUBMIT' AND last_recovery_code = 'APP_RESTART_DURING_SUBMIT'
+      AND json_extract(parameters_json, '$.executionEngine') = 'official-mcp'
+      AND json_extract(parameters_json, '$.officialAttempt.state') = 'accepted'
+      ORDER BY created_at DESC`).all() as JobRow[],
     jobsByProject: (projectId: string) =>
       this.db.prepare("SELECT * FROM jobs WHERE project_id = ? ORDER BY created_at DESC").all(projectId) as JobRow[],
     jobsByPortrait: (portraitId: string) =>

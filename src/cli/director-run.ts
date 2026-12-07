@@ -1,4 +1,4 @@
-import type { DirectorManifest, DirectorRunPreparation, Job, JobStatus } from "../shared/contracts";
+import type { DirectorManifest, DirectorRunPreparation, GenerationBatch, Job, JobStatus } from "../shared/contracts";
 import type { XinyingService } from "../core/service";
 import { AppError } from "../core/errors";
 import {
@@ -6,10 +6,18 @@ import {
   type MaterialRoutingAdvisor,
 } from "../core/typesafe-material-router";
 import { compactJob } from "./compact";
-import { createHash } from "node:crypto";
+import { directorBatchApproval, directorManifestDigest, type DirectorBatchApproval } from "../core/director-batch";
+import { requireGenerationRequestId } from "../core/generation-batch-requests";
+import { manualSnapshotDigest } from "../core/generation-snapshot";
 import { inspectGenerationReceiptTarget } from "../shared/generation-receipt-target";
 
 const BLOCKING_STATUSES = new Set<JobStatus>(["failed", "needs-login", "needs-human", "cancelled"]);
+
+/** Internal control flow only: the writer-locked check found the original
+ * batch, so the caller must observe it instead of preparing a mutable draft. */
+class QueuedDirectorBatch extends Error {
+  constructor(readonly batch: GenerationBatch, readonly summary: DirectorBatchApproval["summary"]) { super("Original director batch already queued"); }
+}
 
 export interface DirectorRunOptions {
   count?: number;
@@ -122,12 +130,16 @@ const inFlightRuns = new WeakMap<XinyingService, Map<string, {
 
 /** Share a pending request before routing/authorization, not just at submission. */
 export function runDirectorManifest(service: XinyingService, manifest: DirectorManifest, options: DirectorRunOptions) {
-  const requestId = options.requestId?.trim();
-  if (!requestId) return executeDirectorManifest(service, manifest, options);
+  // The caller's later editor changes cannot change an already-approved run,
+  // including the digest saved after readiness/authorization awaits.
+  manifest = structuredClone(manifest);
+  options = { ...options };
+  if (options.requestId === undefined) return executeDirectorManifest(service, manifest, options);
+  const requestId = requireGenerationRequestId(options.requestId);
   let runs = inFlightRuns.get(service);
   if (!runs) { runs = new Map(); inFlightRuns.set(service, runs); }
   const count = options.count ?? manifest.count;
-  const fingerprint = createHash("sha256").update(JSON.stringify({ ...manifest, count })).digest("hex");
+  const fingerprint = directorManifestDigest(manifest, count);
   const existing = runs.get(requestId);
   if (existing) {
     if (existing.fingerprint !== fingerprint) {
@@ -149,13 +161,40 @@ async function executeDirectorManifest(
   const startedAt = Date.now();
   const deadline = startedAt + options.timeoutMs;
   const guard = () => { options.signal?.throwIfAborted(); options.beforeMutation?.(); };
-  const prepare = (value: DirectorManifest) => {
-    guard();
+  const finish = async (batch: GenerationBatch, summary: DirectorBatchApproval["summary"]) => {
+    options.onProgress?.("submitting", batch.jobs);
+    const generationJobs = await waitForJobs(service, batch.jobs.map(job => job.id), new Set<JobStatus>(["running", "completed"]),
+      deadline, "generation", options.sleep, options.signal);
+    return { success: true, successBoundary: "heart-generating", requestId: options.requestId ?? null, deduplicated: batch.deduplicated,
+      elapsedMs: Date.now() - startedAt, ...summary,
+      batch: { batchId: batch.batchId, count: batch.count, jobs: generationJobs.map(job => ({ id: job.id, status: job.status, platformTaskId: job.platformTaskId })) } };
+  };
+  // A known batch owns its immutable materials and target. Re-observing it
+  // must not reroute, require deleted source files, mutate a draft or reauthorize.
+  const knownBatch = () => {
+    if (!options.requestId) return null;
+    options.signal?.throwIfAborted();
+    const existing = service.generationBatchForRequest(options.requestId);
+    return existing ? { batch: existing, summary: directorBatchApproval(existing, manifest, options.count ?? manifest.count).summary } : null;
+  };
+  const original = knownBatch();
+  if (original) return finish(original.batch, original.summary);
+  guard();
+  if (options.requestId) service.bindDirectorGenerationRequest(options.requestId, manifest, options.count ?? manifest.count);
+  const prepare = async (value: DirectorManifest) => {
     const operation = () => {
-      const prepared = service.prepareDirectorRun(value, { preserveRemovedFiles: options.preserveRemovedFiles });
+      const prepared = service.prepareDirectorRun(value, { preserveRemovedFiles: options.preserveRemovedFiles, beforePreparation: () => {
+        // Recheck UNDER the SQLite writer reservation, not just after awaits.
+        // Another process may win in the gap before this synchronous call.
+        const original = knownBatch();
+        if (original) throw new QueuedDirectorBatch(original.batch, original.summary);
+        guard();
+      } });
       options.onPrepared?.(prepared); return prepared;
     };
-    return options.preparationTransaction ? options.preparationTransaction(operation) : operation();
+    try { return await service.prepareMedia(value.materials.flatMap(item => item.kind === "file" ? [item.path] : []), 2,
+      () => { guard(); return options.preparationTransaction ? options.preparationTransaction(operation) : operation(); }, guard); }
+    catch (error) { if (error instanceof QueuedDirectorBatch) return { batch: error.batch, summary: error.summary }; throw error; }
   };
 
   guard(); options.onProgress?.("preparing", []);
@@ -163,11 +202,17 @@ async function executeDirectorManifest(
     options.ensureAppReady(),
     resolveDirectorMaterialRouting(service, manifest, options.materialRoutingAdvisor),
   ]);
+  // Another CLI/MCP/AI process may have queued the immutable original while
+  // this one was awaiting readiness or routing. Observe it before touching a
+  // later draft, even if our own readiness check would now fail.
+  const queuedWhilePreparing = knownBatch();
+  if (queuedWhilePreparing) return finish(queuedWhilePreparing.batch, queuedWhilePreparing.summary);
   if (readiness && typeof readiness === "object" && "ready" in readiness && readiness.ready !== true) {
     throw new AppError("APP_NOT_READY", "心影Pro APP 已连接，但本地控制接口尚未就绪");
   }
   const routedManifest = routing.manifest;
-  let preparation = prepare(routedManifest);
+  let preparation = await prepare(routedManifest);
+  if ("batch" in preparation) return finish(preparation.batch, preparation.summary);
   let authorizationJobs = preparation.authorizationReferenceIds.map((referenceId) => {
     guard(); return service.authorizeReference(referenceId, routedManifest.projectId, true);
   });
@@ -191,13 +236,19 @@ async function executeDirectorManifest(
       options.sleep,
       options.signal,
     );
-    preparation = prepare(routedManifest);
+    const queuedWhileAuthorizing = knownBatch();
+    if (queuedWhileAuthorizing) return finish(queuedWhileAuthorizing.batch, queuedWhileAuthorizing.summary);
+    preparation = await prepare(routedManifest);
+    if ("batch" in preparation) return finish(preparation.batch, preparation.summary);
   }
 
   if (unresolvedMaterials(preparation).length && options.syncPortraits) {
     guard();
     await options.syncPortraits(routedManifest.projectId);
-    preparation = prepare(routedManifest);
+    const queuedWhileSyncing = knownBatch();
+    if (queuedWhileSyncing) return finish(queuedWhileSyncing.batch, queuedWhileSyncing.summary);
+    preparation = await prepare(routedManifest);
+    if ("batch" in preparation) return finish(preparation.batch, preparation.summary);
   }
 
   const unresolved = unresolvedMaterials(preparation);
@@ -219,45 +270,24 @@ async function executeDirectorManifest(
 
   const count = options.count ?? routedManifest.count;
   guard();
-  const batch = service.submitGenerationBatch(routedManifest.projectId, count, options.requestId, routedManifest.execution);
-  options.onProgress?.("submitting", batch.jobs);
-  const generationJobs = await waitForJobs(
-    service,
-    batch.jobs.map((job) => job.id),
-    new Set<JobStatus>(["running", "completed"]),
-    deadline,
-    "generation",
-    options.sleep,
-    options.signal,
-  );
-
-  return {
-    success: true,
-    successBoundary: "heart-generating",
-    requestId: options.requestId ?? null,
-    deduplicated: batch.deduplicated,
-    elapsedMs: Date.now() - startedAt,
+  const summary: DirectorBatchApproval["summary"] = {
     materialRouting: routing.summary,
     authorization: {
       required: authorizationJobs.length,
       reused: reusedAuthorizationCount,
       jobs: authorizationJobs.map((job) => {
         const current = service.getJob(job.id);
-        return { id: current.id, status: current.status };
+        if (current.status !== "completed") throw new AppError("DIRECTOR_AUTHORIZATION_BLOCKED", "原人物授权尚未完成，未创建生成任务");
+        return { id: current.id, status: "completed" };
       }),
     },
     mapping: {
       materialCount: preparation.materialCount,
       orderedLabels: preparation.preview.orderedLabels,
     },
-    batch: {
-      batchId: batch.batchId,
-      count: batch.count,
-      jobs: generationJobs.map((job) => ({
-        id: job.id,
-        status: job.status,
-        platformTaskId: job.platformTaskId,
-      })),
-    },
   };
+  const approval = options.requestId ? { inputDigest: directorManifestDigest(manifest, count), snapshotDigest: manualSnapshotDigest(preparation.preview), summary } : undefined;
+  const batch = await service.prepareMedia(service.listReferences(routedManifest.projectId).map(item => item.filePath), count,
+    () => { guard(); return service.submitGenerationBatch(routedManifest.projectId, count, options.requestId, routedManifest.execution, approval); }, guard);
+  return finish(batch, summary);
 }

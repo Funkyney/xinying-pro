@@ -16,7 +16,7 @@ describe("xinying-pro-generate completion policy", () => {
     expect(source).toContain('{"manifestPath":"<absolute-manifest-path>","requestId":"<stable-id-for-this-user-request>","confirm":true}');
     expect(source).toContain("同一次用户生成指令必须始终复用相同的 `requestId`");
     expect(source).toContain("当前 Codex 会话没有心影Pro MCP 时，才执行");
-    expect(source).toContain('director run --manifest "<absolute-manifest-path>" --confirm');
+    expect(source).toContain('director run --manifest "<absolute-manifest-path>" --request-id "<stable-id-for-this-user-request>" --confirm');
     expect(source).toContain("不要另开 `job status`");
     expect(source).toContain("media cache --file");
     expect(source).toContain("SHA-256");
@@ -45,17 +45,17 @@ describe("xinying-pro-generate completion policy", () => {
     expect(source).not.toContain("暂停并请用户提供可审核的单人素材");
   });
 
-  it("leaves transient portrait-form and material mapping recovery inside the app", () => {
-    expect(source).toContain("全部由 APP 内部自动清理、重试、回绑和重写编号");
-    expect(source).toContain("不要执行 `job resume`");
-    expect(source).toContain("不要让用户删除重传、改提示词或进入网页补操作");
-    expect(source).toContain("视频人像被角色槽显示为 `@图N`");
+  it("keeps unknown official receipts non-replayable instead of repairing website forms", () => {
+    expect(source).toContain("OFFICIAL_UPLOAD_UNKNOWN/OFFICIAL_SUBMISSION_UNKNOWN");
+    expect(source).toContain("不执行 `job resume` 重放旧提交");
+    expect(source).toContain("不让用户删除重传、改提示词或进入网页补操作");
+    expect(source).toContain("已经收到正式回执的任务不能因此重投");
   });
 
   it("carries Seedance 2.5 MOV and network settings through the manifest", () => {
     expect(source).toContain('videoFormat: "mp4"');
     expect(source).toContain("networkEnabled: true");
-    expect(source).toContain("高级配置");
+    expect(source).toContain("optionTransmission");
   });
 
   it("avoids per-image approvals and repeated discovery but retains a manual video entry", () => {

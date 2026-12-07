@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { assignMediaLabels, findAddedMediaLabel, findAddedMediaLabels, portraitMediaKindFromPreviewUrl } from "../src/shared/media";
+import { assignMediaLabels, canonicalizePromptMaterialReferences, promptMaterialLabels, findAddedMediaLabel, findAddedMediaLabels, portraitMediaKindFromPreviewUrl } from "../src/shared/media";
 
 describe("media helpers", () => {
+  it("recognizes Chinese image and English media tags for the same ordered slots", () => {
+    expect(canonicalizePromptMaterialReferences("@图片1 @Image2 @VIDEO3 @audio4 @图5"))
+      .toBe("@图1 @图2 @视频3 @音频4 @图5");
+    expect(promptMaterialLabels("@图片30 @Image2 @Video10 @Audio10"))
+      .toEqual(["@图30", "@图2", "@视频10", "@音频10"]);
+  });
   it("recognizes Heart video portrait snapshot URLs", () => {
     expect(portraitMediaKindFromPreviewUrl("https://cdn.example/portrait.mp4?x-tos-process=video/snapshot,t_0,f_jpg")).toBe("video");
     expect(portraitMediaKindFromPreviewUrl("https://cdn.example/portrait.jpg")).toBe("unknown");

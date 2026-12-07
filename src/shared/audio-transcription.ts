@@ -22,6 +22,7 @@ export interface AiTranscriptionArchiveSource {
   sourceVersion: string;
 }
 export interface AiTranscriptionConfirmation {
+  conversationId: string;
   requestId: string;
   path: string;
   archive?: AiTranscriptionArchiveSource;
@@ -43,6 +44,8 @@ export interface AiTranscriptionSegment {
   sha256: string;
   bytes: number;
   status: "pending" | "sending" | "completed" | "unknown" | "rejected";
+  /** Transport status only; provider error bodies/headers are never retained. */
+  httpStatus?: number;
   text?: string;
   languages?: string[];
 }
@@ -75,6 +78,13 @@ export type AiTranscriptionView = Omit<AiTranscriptionReceipt, "segments"> & {
   offset: number;
   nextOffset: number | null;
   warnings: string[];
+  recovery?: {
+    kind: "service-unavailable" | "request-rejected" | "receipt-unknown" | "not-needed" | "incomplete";
+    automaticResend: false;
+    originalAudioCanStillBeReferenced: true;
+    localSignalAnalysisAvailable: true;
+    completeTranscriptAvailable: boolean;
+  };
 };
 export type AiTranscriptionSummary = Pick<AiTranscriptionReceipt, "requestId" | "path" | "archive" | "status" | "updatedAt" | "error" | "textClearedAt"> & { completedSegments: number; segments: number };
 

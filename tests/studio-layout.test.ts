@@ -22,7 +22,7 @@ function Harness() {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); localStorage.clear();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  change = vi.fn(); chooseModel = vi.fn(); sync = vi.fn();
+  change = vi.fn(); chooseModel = vi.fn(); sync = vi.fn().mockRejectedValue(Error("Fixture catalog unavailable"));
   window.xinying = { generationCapabilities: sync, references: { mediaUrl: (file: string) => `https://fixture.invalid/${file}` } } as unknown as XinyingApi;
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -189,24 +189,23 @@ it("shows image presets as a compact menu and hides inapplicable video fields wi
   expect(host.querySelector(".studio-parameters-heading")?.textContent).toContain("2K");
   expect(host.textContent).toContain("数量按独立任务计算");
   expect(value.prompt).toBe(project.prompt); expect(value.duration).toBe(5); expect(value.videoFormat).toBe("mov");
-  expect(change).not.toHaveBeenCalled(); expect(sync).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled(); expect(sync).toHaveBeenCalledExactlyOnceWith("image-generation");
   const select = field("图片模型");
   act(() => { select.value = "Seedream 5.5"; select.dispatchEvent(new Event("change", { bubbles: true })); });
   expect(chooseModel).toHaveBeenCalledExactlyOnceWith("Seedream 5.5");
 });
 
-it("preserves unsupported image audit/network settings and lets users explicitly turn them off", () => {
+it("hides video-only portrait controls for images while allowing inherited network settings to be changed", () => {
   const imageProject = { ...project, modelName: "GPT Image 2 稳定版", mode: "image-generation" as const, resolution: "2K", autoPortraitAudit: true, promptOptimizer: true, smartBalance: true };
   const value = projectDraft(imageProject);
   act(() => root.render(createElement(StudioParameters, { value, project: imageProject, onChange: change, onModelChange: chooseModel })));
   act(() => tab("高级选项").click());
-  for (const name of ["自动图片人像审核", "联网搜索", "提示词优化", "智能均衡模式"]) {
+  for (const name of ["联网搜索", "提示词优化", "智能均衡模式"]) {
     expect(checkbox(name).checked).toBe(true); expect(checkbox(name).disabled).toBe(false);
   }
   expect(checkbox("样片模式").disabled).toBe(true);
-  expect(change).not.toHaveBeenCalled(); expect(sync).not.toHaveBeenCalled();
-  act(() => checkbox("自动图片人像审核").click());
-  expect(change).toHaveBeenLastCalledWith({ autoPortraitAudit: false });
+  expect(change).not.toHaveBeenCalled(); expect(sync).toHaveBeenCalledExactlyOnceWith("image-generation");
+  expect(host.textContent).not.toContain("自动图片人像审核");
   act(() => checkbox("联网搜索").click());
   expect(change).toHaveBeenLastCalledWith({ networkEnabled: false });
 });

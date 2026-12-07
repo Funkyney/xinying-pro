@@ -14,9 +14,14 @@ import { AiWorkspaceService } from "./workspace";
 import { pinnedGenerationConversation, projectGenerationTarget, sameGenerationTarget } from "./generation-target";
 import { AiGenerationWorkbenchService } from "./generation-workbench";
 import { throwIfAiAborted } from "./cancellation";
+import sharp from "sharp";
+import { pendingPlanReferenceReview } from "../../shared/ai-plan-references";
+import { assertAiGenerationModel, selectedAiGenerationModel } from "../../shared/ai-generation-models";
 
 export const aiGenerationMaterialPreviewSchema = z.object({ requestId: z.string().uuid(),
-  revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 1), materialIndex: z.number().int().min(0).max(49) }).strict();
+  revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 1), materialIndex: z.number().int().min(0).max(49),
+  draft: z.object({ path: z.string().min(1).max(2048), label: z.string().regex(/^@(图|视频|音频)([1-9]|[1-4]\d|50)$/) }).strict().optional(),
+  thumbnail: z.literal(true).optional() }).strict();
 
 // Model-created proposals cannot retarget a project/session, rename projects,
 // grant permissions, append hidden references, or authorize paid generation.
@@ -26,7 +31,9 @@ export const aiGenerationPlanInputSchema = directorManifestSchema.omit({ version
 }).strict();
 
 /** Keep the full local snapshots for UI/recovery, not repeated model context. */
-export function generationContextForModel(value: AiGenerationContext, choiceModelName = value.plan?.manifest.settings?.modelName ?? value.project.modelName, includeModels = false, includeWorkbenchDraft = true) {
+export function generationContextForModel(value: AiGenerationContext, choiceModelName?: string, includeModels = false, includeWorkbenchDraft = true) {
+  const selectedMode = value.plan?.manifest.settings?.mode ?? value.project.mode;
+  choiceModelName ??= value.generationModels ? selectedAiGenerationModel(value.generationModels, selectedMode) : value.plan?.manifest.settings?.modelName ?? value.project.modelName;
   const proposal = value.plan ? (() => {
     const { project: _snapshot, sources: _sources, workbenchVersion: _fingerprint, ...plan } = value.plan;
     return plan;
@@ -65,7 +72,9 @@ export function generationContextForModel(value: AiGenerationContext, choiceMode
   // no proposal there is no equivalent creative basis, so keep the full draft.
   const workbenchDraftIncluded = includeWorkbenchDraft || !proposal;
   return { target: value.target, project: { id: value.project.id, ...(workbenchDraftIncluded ? projectDraft(value.project) : {}) }, workbenchDraftIncluded,
-    plan: proposal, planRevision: value.planRevision, modelSelection, choices, notes: value.notes };
+    plan: proposal, planRevision: value.planRevision, modelSelection, choices, notes: value.notes,
+    ...(value.generationModels ? { generationModelLock: { ...value.generationModels, revision: value.generationModelsRevision,
+      source: "human-composer", automaticModelSwitching: false, note: "图片使用imageModel，视频使用videoModel；保存及提交强制校验。查询其他模型不改变选择；不能从Skill或聊天文字擅自换模型。" } } : {}) };
 }
 
 export class AiGenerationPlanService {
@@ -93,6 +102,12 @@ export class AiGenerationPlanService {
   assertCurrent(conversationId: string, revision: number, workbenchVersion?: string): AiGenerationPlan {
     const plan = this.store.generationPlan(conversationId);
     if (!plan || plan.revision !== revision) throw new Error("生成方案已更新，请重新查看后确认");
+    const conversation = this.store.getConversation(conversationId);
+    if (conversation.generationModels) {
+      assertAiGenerationModel(conversation.generationModels, plan.manifest.settings?.mode ?? plan.project.mode, plan.manifest.settings?.modelName ?? plan.project.modelName);
+      if (plan.generationModelsRevision !== conversation.generationModelsRevision) throw Error("聊天栏的模型选择已变化，请保留提示词和素材，重新保存方案后确认；未上传或生成");
+    }
+    if (plan.referenceReview) throw new Error("素材顺序或来源已变化，请先在生成方案中核对并确认提示词引用；未填入、上传或生成");
     if (plan.workbenchRestoredAt) throw new Error("工作台已恢复；原生成方案仍保留，请重新保存方案后再确认填入或生成");
     const project = this.project(conversationId); const target = this.target(project);
     if ((this.store.getConversation(conversationId).targetRevision ?? 0) !== (plan.targetRevision ?? 0)) throw new Error("生成目标已变化，请重新保存方案后确认；旧版确认不再有效");
@@ -105,29 +120,43 @@ export class AiGenerationPlanService {
     }
     return plan;
   }
+  /** Repeating explicitly reuses this saved proposal, not the current workbench
+   * contents (the previous executor may have filled it). Capture its version
+   * now and reject subsequent edits during native consent. No write until approved. */
+  snapshotForRepeat(conversationId: string, revision: number): AiGenerationPlan {
+    const project = this.project(conversationId), workbenchVersion = this.workbenchVersion(project);
+    const plan = this.assertCurrent(conversationId, revision, workbenchVersion);
+    return { ...plan, revision: revision + 1, project, workbenchVersion, appliedAt: null, updatedAt: new Date().toISOString() };
+  }
   context(conversationId: string, cloud = false): AiGenerationContext {
     const project = this.project(conversationId); const target = this.target(project); const plan = this.store.generationPlan(conversationId);
     if (cloud && plan) for (const source of plan.sources) this.workspace.generationSource(conversationId, source.path, true);
-    return { target, project, plan, planRevision: plan?.revision ?? 0, notes: [
+    const conversation = this.store.getConversation(conversationId);
+    return { target, project, plan, planRevision: plan?.revision ?? 0,
+      ...(conversation.generationModels ? { generationModels: conversation.generationModels, generationModelsRevision: conversation.generationModelsRevision } : {}), notes: [
       "仅保存本地可编辑生成方案；不上传、不授权、不生成，不收费。",
       "用户明确要求生成时，可用request_generation传已保存revision申请Pro原生费用确认；模型不能批准。确认后统一执行，到heart-generating结束，不轮询成片或下载。",
       "Pro管理AI创作对话与生成记录，官方MCP负责生成；不要求任务出现在官网同一对话。AI对话编号不是心影sessionId；目标只使用此对话已绑定的本地项目及官方执行上下文。",
       "target.name只是本地草稿名，不是官网项目名；官网目标以remoteProjectId和sessionId为准，不能按名称推测、更换或新建项目会话。",
-      "保留完整提示词和materials数组顺序；图片启用官网自动审核，含人物视频保留独立授权。",
-      "图片生成使用mode=image-generation及已适配图片模型；只用图片参考，明确选择图片分辨率。count为独立任务数，单条按模型默认出图，支持张数参数时固定一张；视频时长/声音/格式不传图片任务。官方审核设置不可等效时停止，不关闭审核。",
+      "保留完整提示词和materials数组顺序；Seedance视频中的参考图片启用官网自动人像审核，含人物视频保留独立授权。",
+      "图片生成使用mode=image-generation及已适配图片模型；图片模型直接接受图片参考并执行自身内容审核，不需提前注册Seedance视频角色库，也不要求视频autoPortraitAudit字段。只用图片参考，明确选择图片分辨率。count为独立任务数，单条按模型默认出图，支持张数参数时固定一张；视频时长/声音/格式不传图片任务。官方实际拒绝时停止，不换通道或绕过审核。",
       "图片背景使用settings.imageBackground：default保留模型默认、transparent要求真实透明通道、opaque要求不透明。仅Seedream 5.5国内/海外及GPT Image 2.5 Flare/Sunburst当前支持显式背景；提交会重查官方契约，不能仅在提示词里要求透明或静默改回默认。",
       ...(!target.sessionId ? ["尚未选择已有心影会话；填入工作台前必须先选择，不会自动新建。"] : []),
     ] };
   }
-  /** Human-only reader: resolve a saved entry, not a renderer-provided path.
+  /** Human-only reader: resolve a saved entry or workspace-constrained draft.
    * No model, cloud-analysis grant, upload, authorization or job operation. */
   async previewMaterial(conversationId: string, raw: AiGenerationMaterialPreviewInput, signal?: AbortSignal, assertOwner: () => void = () => undefined): Promise<AiGenerationMaterialPreview> {
     const input = aiGenerationMaterialPreviewSchema.parse(raw);
     const plan = this.store.generationPlan(conversationId);
     if (!plan || plan.revision !== input.revision) throw Error("生成方案已更新，请查看当前版本后再预览素材");
-    const material = plan.manifest.materials[input.materialIndex];
+    const material = input.draft ? { kind: "file" as const, path: input.draft.path } : plan.manifest.materials[input.materialIndex];
     if (!material || material.kind !== "file") throw Error("请选择已保存的本地素材；平台人像引用不会自动下载");
-    const source = plan.sources.find(item => item.path === material.path);
+    // A saved source retains its pinned identity even in an unsaved reorder.
+    // New picks are local draft reads under the existing workspace grant, not
+    // additions to the saved plan or permission to upload/generate anything.
+    const draftSource = input.draft ? this.workspace.generationSource(conversationId, material.path) : undefined;
+    const source = plan.sources.find(item => item.path === (draftSource?.path ?? material.path)) ?? draftSource;
     if (!source) throw Error("此版素材缺少来源记录，请重新保存方案后再预览");
     const conversation = this.store.getConversation(conversationId);
     const grant = JSON.stringify(conversation.workspace), targetRevision = conversation.targetRevision ?? 0;
@@ -142,11 +171,18 @@ export class AiGenerationPlanService {
       check(active);
       const kind = referenceMediaKindForPath(source.path);
       if (!kind) throw new Error("此素材格式不能用于生成，请替换为受支持的图片、视频或音频");
+      const label = input.draft?.label ?? plan.materialLabels[input.materialIndex];
+      if (input.draft && !label.startsWith(kind === "image" ? "@图" : kind === "video" ? "@视频" : "@音频")) throw Error("素材类型与预览编号不一致");
       const content = kind === "video" ? { image: await this.workspace.videoEndpoint(conversationId, source.path, "first", false, active) }
-        : kind === "audio" ? { media: await this.workspace.inspectMedia(conversationId, source.path, false, active) }
+        : kind === "audio" ? input.thumbnail ? {} : { media: await this.workspace.inspectMedia(conversationId, source.path, false, active) }
         : { image: await this.workspace.viewImage(conversationId, source.path, false, active) };
+      if (input.thumbnail && content.image) {
+        const resized = await sharp(Buffer.from(content.image.data, "base64"), { limitInputPixels: 4_000_000 }).resize({ width: 240, height: 240, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 75 }).toBuffer({ resolveWithObject: true });
+        content.image = { ...content.image, data: resized.data.toString("base64"), width: resized.info.width, height: resized.info.height };
+      }
       check(active);
-      return { planId: plan.id, revision: plan.revision, materialIndex: input.materialIndex, label: plan.materialLabels[input.materialIndex], path: source.path, kind, ...content };
+      const sourceVersion = this.workspace.fileInfo(conversationId, source.path).version;
+      return { planId: plan.id, revision: plan.revision, materialIndex: input.materialIndex, label, path: source.path, sourceVersion, kind, ...(input.draft ? { draft: true as const } : {}), ...content };
     }, signal);
   }
   save(conversationId: string, value: unknown, expectedRevision: number, cloud = false): AiGenerationPlan {
@@ -155,6 +191,8 @@ export class AiGenerationPlanService {
     const project = this.project(conversationId); const target = this.target(project);
     const existing = this.store.generationPlan(conversationId);
     if ((existing?.revision ?? 0) !== expectedRevision) throw new Error("生成方案已被修改，请重新加载后再保存，未覆盖新版本");
+    const conversation = this.store.getConversation(conversationId);
+    if (conversation.generationModels) assertAiGenerationModel(conversation.generationModels, input.settings?.mode ?? project.mode, input.settings?.modelName ?? project.modelName);
     // Resolve all files through the conversation grant BEFORE core validation
     // can hash them. Cloud analysis and platform upload are separate grants.
     const sources: AiGenerationPlan["sources"] = [];
@@ -181,9 +219,32 @@ export class AiGenerationPlanService {
     }));
     const now = new Date().toISOString();
     const plan: AiGenerationPlan = { id: existing?.id ?? randomUUID(), conversationId, revision: expectedRevision + 1, target, manifest, project,
-      workbenchVersion: this.workbenchVersion(project), targetRevision: this.store.getConversation(conversationId).targetRevision ?? 0, sources, materialLabels, authorizationCount: validation.authorizationCount,
+      workbenchVersion: this.workbenchVersion(project), targetRevision: this.store.getConversation(conversationId).targetRevision ?? 0,
+      ...(conversation.generationModels ? { generationModelsRevision: conversation.generationModelsRevision } : {}), sources, materialLabels, authorizationCount: validation.authorizationCount,
       createdAt: existing?.createdAt ?? now, updatedAt: now, appliedAt: null };
+    plan.referenceReview = pendingPlanReferenceReview(existing, manifest);
     this.store.saveGenerationPlan(plan, expectedRevision); return plan;
+  }
+  async saveAsync(conversationId: string, value: unknown, expectedRevision: number, cloud = false, beforeSave: () => void = () => undefined): Promise<AiGenerationPlan> {
+    const input = aiGenerationPlanInputSchema.parse(value);
+    const conversation = this.store.getConversation(conversationId), project = this.project(conversationId);
+    if (conversation.generationModels) assertAiGenerationModel(conversation.generationModels, input.settings?.mode ?? project.mode, input.settings?.modelName ?? project.modelName);
+    const guard = () => { beforeSave(); if (this.store.getConversation(conversationId).generationModelsRevision !== conversation.generationModelsRevision) throw Error("准备期间模型选择已变化，未保存或生成，请重新读取方案"); };
+    const sources = input.materials.flatMap(item => item.kind === "file" ? [this.workspace.generationSource(conversationId, item.path, cloud)] : []);
+    return this.core.prepareMedia(sources.map(item => item.path), 0, () => { guard(); return this.save(conversationId, input, expectedRevision, cloud); }, () => {
+      guard();
+      for (const source of sources) if (this.workspace.generationSource(conversationId, source.path, cloud).stamp !== source.stamp) throw new Error("准备期间素材或工作区权限已变化，未保存方案");
+    });
+  }
+  /** Human IPC only. The model's proposal tool cannot acknowledge this review. */
+  confirmReferences(conversationId: string, revision: number): AiGenerationPlan {
+    const current = this.store.generationPlan(conversationId);
+    if (!current || current.revision !== revision) throw new Error("生成方案已变化，请重新查看后核对引用");
+    this.project(conversationId);
+    if (!current.referenceReview) return current;
+    const { referenceReview: _review, ...rest } = current;
+    const next = { ...rest, revision: revision + 1, updatedAt: new Date().toISOString() };
+    this.store.saveGenerationPlan(next, revision); return next;
   }
   apply(conversationId: string, revision: number, confirm: true): AiGenerationPlanApplication {
     if (confirm !== true) throw new Error("请先确认填入工作台");
@@ -198,5 +259,10 @@ export class AiGenerationPlanService {
       this.store.saveGenerationPlan(applied, revision);
       return { plan: applied, project: prepared.project, count: plan.manifest.count, backupId, submitted: false as const };
     });
+  }
+  async applyAsync(conversationId: string, revision: number, confirm: true): Promise<AiGenerationPlanApplication> {
+    const plan = this.assertCurrent(conversationId, revision);
+    const files = [...plan.sources.map(item => item.path), ...this.core.listReferences(plan.project.id).map(item => item.filePath)];
+    return this.core.prepareMedia(files, 2, () => this.apply(conversationId, revision, confirm), () => { this.assertCurrent(conversationId, revision); });
   }
 }

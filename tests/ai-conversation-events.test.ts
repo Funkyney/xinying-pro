@@ -1,12 +1,47 @@
 import { describe, expect, it } from "vitest";
-import { AI_MODEL, type AiConversationDetail, type AiEvent } from "../src/shared/ai-contracts";
-import { AiPendingConversationEvents, aiEventConversation, applyAiConversationEvent, mergeAiConversationRead } from "../src/renderer/ai-conversation-events";
+import { AI_MODEL, type AiConversationDetail, type AiEvent, type AiGenerationSubmission } from "../src/shared/ai-contracts";
+import { AiPendingConversationEvents, aiEventConversation, applyAiConversationEvent, mergeAiConversationRead, mergeAiGenerationSubmission } from "../src/renderer/ai-conversation-events";
+import { planFixture } from "./ai-generation-plan-fixture";
+import { defaultQuickOptions } from "../src/shared/ai-quick-generation";
 
 const detail = (): AiConversationDetail => ({ conversation: { id: "chat", title: "原名", projectId: null, engineThreadId: null, workspace: null, draft: "", createdAt: "", updatedAt: "" },
   messages: [{ id: "reply", conversationId: "chat", role: "assistant", status: "streaming", text: "", createdAt: "" }], eventSequence: 0 });
 const delta = (offset: number, text: string, sequence: number): AiEvent => ({ type: "delta", conversationId: "chat", messageId: "reply", offset, text, sequence });
 
 describe("local conversation snapshot/event reconciliation", () => {
+  it("keeps the latest repeat batch when an older batch emits a later result observation or IPC reply", () => {
+    const submission: AiGenerationSubmission = { id: "second", conversationId: "chat", planId: "plan", planRevision: 2, requestId: "second",
+      target: planFixture().target, count: 1, status: "submitted", stage: "finished", authorizationJobIds: [], generationJobIds: [], jobs: [],
+      backupId: "backup", authorizedAt: "2026-12-06T10:00:00Z", updatedAt: "2026-12-06T10:00:01Z", successBoundary: "heart-generating", error: null };
+    const older = { ...submission, id: "first", planRevision: 1, updatedAt: "2026-12-06T11:00:00Z" };
+    const current = { ...detail(), generationSubmission: submission };
+    expect(applyAiConversationEvent(current, { type: "generation-submission", conversationId: "chat", submission: older, sequence: 20 }).generationSubmission).toEqual(submission);
+    expect(mergeAiConversationRead(current, { ...detail(), generationSubmission: older }, current).generationSubmission).toEqual(submission);
+    expect(mergeAiGenerationSubmission(submission, older)).toEqual(submission);
+    expect(mergeAiGenerationSubmission(older, submission)).toEqual(submission);
+    const stale = { ...submission, status: "running" as const, updatedAt: "2026-12-06T10:00:00Z" };
+    expect(mergeAiGenerationSubmission(submission, stale)).toEqual(submission);
+  });
+  it("advances a completed quick request journal without reverting to a stale snapshot", () => {
+    let state = detail();
+    state.messages[0] = { ...state.messages[0], role: "user", status: "completed", operation: "quick-generation", text: "原始提示词",
+      quickGeneration: { revision: 1, fingerprint: "same-request", options: defaultQuickOptions("text-image"), status: "preparing", message: "准备中" } };
+    const stale = structuredClone(state);
+    const quickGeneration = { ...state.messages[0].quickGeneration!, revision: 3, status: "submitted" as const, message: "已提交" };
+    state = applyAiConversationEvent(state, { type: "message", sequence: 1, message: { ...state.messages[0], quickGeneration } });
+    expect(state.messages[0].quickGeneration).toEqual(quickGeneration);
+    state = mergeAiConversationRead(state, stale, stale);
+    expect(state.messages[0].quickGeneration).toEqual(quickGeneration);
+    expect(state.messages[0].text).toBe("原始提示词");
+  });
+  it("accepts a saved plan delivery during streaming even when no new answer characters arrive", () => {
+    let state = detail(); state.messages[0].text = "已调整";
+    const planDelivery = { planId: "plan", revision: 2, prompt: "最终提示词" };
+    state = applyAiConversationEvent(state, { type: "message", sequence: 1, message: { ...state.messages[0], planDelivery } });
+    expect(state.messages[0].text).toBe("已调整"); expect(state.messages[0].planDelivery).toEqual(planDelivery);
+    state = applyAiConversationEvent(state, { type: "message", sequence: 2, message: { ...state.messages[0], text: "已", planDelivery: { ...planDelivery, revision: 1 } } });
+    expect(state.messages[0].text).toBe("已调整"); expect(state.messages[0].planDelivery?.revision).toBe(2);
+  });
   it("keeps global lifecycle status outside chat snapshots and bounded pending-event buffers", () => {
     const event: AiEvent = { type: "status", sequence: 1000, status: { configured: true, secureStorageAvailable: true, baseUrl: "https://fixture.invalid/v1", maskedKey: "••••ture", model: AI_MODEL, runtimeVersion: "fixture", runtimeAvailable: true, running: false, supportedEfforts: [], modelVerified: false, verificationNote: "synthetic" } };
     const current = detail(), pending = new AiPendingConversationEvents(1, 1);

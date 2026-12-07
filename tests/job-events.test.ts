@@ -13,6 +13,7 @@ import type { PlaywrightXinyingAdapter } from "../src/main/playwright-adapter";
 describe("committed job notifications and prompt dispatch", () => {
   let database: XinyingDatabase, service: XinyingService;
   const workers: JobWorker[] = [];
+  const browserSubmits: ReturnType<typeof vi.fn>[] = [];
   beforeEach(() => {
     vi.useFakeTimers();
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-job-events-test-"));
@@ -22,6 +23,7 @@ describe("committed job notifications and prompt dispatch", () => {
   });
   afterEach(async () => {
     for (const worker of workers.splice(0)) { worker.stop(); await worker.drain(); }
+    for (const submit of browserSubmits.splice(0)) expect(submit).not.toHaveBeenCalled();
     if (database.db.open) database.close();
     vi.useRealTimers(); vi.restoreAllMocks();
     // Keep isolated fixtures for diagnosis; never touch installed app data.
@@ -32,10 +34,21 @@ describe("committed job notifications and prompt dispatch", () => {
       platformWorkspaceId: "workspace-test", platformProjectId: "project-test",
       platformUrl: "https://blueaivideo.com/avpAgent?projectId=project-test&sessionId=session-test" });
   }
-  function workerFor(submit = vi.fn<(job: Job, reuse?: string) => Promise<any>>(async () => ({ status: "running" as const, platformTaskId: "chat:project-test:session-test:1", message: "合成回执" }))) {
-    const adapter = { submitGeneration: submit } as unknown as PlaywrightXinyingAdapter;
-    const worker = new JobWorker(service, adapter); workers.push(worker);
-    return { worker, submit };
+  function officialFor(submit: (job: Job) => Promise<any>) {
+    return { submitIfSupported: vi.fn(async (job: Job) => {
+      const outcome = await submit(job);
+      const matched = /^official:([1-9]\d*)$/.exec(outcome.platformTaskId ?? "");
+      if (outcome.status === "running" && matched) service.recordJobExecutionState(job.id, { executionEngine: "official-mcp",
+        officialReceipt: { taskId: Number(matched[1]), projectId: "project-test", contextSessionId: "session-test", conversationScope: "pro-local" } });
+      return outcome;
+    }), inspect: vi.fn() };
+  }
+  function workerFor(submit = vi.fn<(job: Job) => Promise<any>>(async job => ({ status: "running" as const,
+    platformTaskId: `official:${1000 + Number(job.parameters.takeNumber ?? 1)}`, message: "合成官方回执" }))) {
+    const browser = vi.fn(); browserSubmits.push(browser);
+    const adapter = { submitGeneration: browser } as unknown as PlaywrightXinyingAdapter;
+    const worker = new JobWorker(service, officialFor(submit)); workers.push(worker);
+    return { worker, submit, adapter };
   }
 
   it("coalesces changes after the outer commit and exposes only committed state", async () => {
@@ -131,7 +144,8 @@ describe("committed job notifications and prompt dispatch", () => {
     expect(submit).toHaveBeenCalledTimes(3);
     expect(batch.jobs.map(job => service.getJob(job.id).status)).toEqual(["running", "running", "running"]);
     expect(Date.now() - startedAt).toBeLessThan(2_000);
-    expect(submit.mock.calls[1][1]).toBe("chat:project-test:session-test:1");
+    expect(submit.mock.calls[1]).toEqual([expect.objectContaining({ id: batch.jobs[1].id, promptSnapshot: "固定机位" })]);
+    expect(batch.jobs.map(job => service.getJob(job.id).platformTaskId)).toEqual(["official:1001", "official:1002", "official:1003"]);
   });
 
   it("keeps a single submission lock during notification storms", async () => {
@@ -142,8 +156,8 @@ describe("committed job notifications and prompt dispatch", () => {
     const second = service.submitGeneration(p.id);
     for (let index = 0; index < 20; index++) service.updateJob(first.id, { progress: index });
     await flush(); expect(submit).toHaveBeenCalledOnce();
-    submit.mockResolvedValue({ status: "running", platformTaskId: "chat:p:s:2", message: "synthetic" });
-    finish({ status: "running", platformTaskId: "chat:p:s:1", message: "synthetic" });
+    submit.mockResolvedValue({ status: "running", platformTaskId: "official:1002", message: "synthetic" });
+    finish({ status: "running", platformTaskId: "official:1001", message: "synthetic" });
     await flush(); expect(submit).toHaveBeenCalledTimes(2); expect(service.getJob(second.id).status).toBe("running");
   });
 
@@ -163,21 +177,22 @@ describe("committed job notifications and prompt dispatch", () => {
     const batch = service.submitGenerationBatch(p.id, 2); await flush(); worker.stop();
     let drained = false; const drain = worker.drain().then(() => { drained = true; });
     await flush(); expect(drained).toBe(false);
-    finish({ status: "running", platformTaskId: "chat:p:s:1", message: "synthetic" });
+    finish({ status: "running", platformTaskId: "official:1001", message: "synthetic" });
     await drain; await flush(); expect(submit).toHaveBeenCalledOnce();
     expect(service.getJob(batch.jobs[1].id).status).toBe("queued");
   });
 
   it("wakes a queued submission after an explicit result query releases the shared lock", async () => {
     const p = project(), old = service.submitGeneration(p.id);
-    service.updateJob(old.id, { status: "running", platformTaskId: "chat:p:s:0", platformExecutionId: "old" });
+    service.recordJobExecutionState(old.id, { executionEngine: "official-mcp" });
+    service.updateJob(old.id, { status: "running", platformTaskId: "official:1000", platformExecutionId: "1000" });
     await flush(); let release!: (value: any) => void;
-    const submit = vi.fn(async () => ({ status: "running", platformTaskId: "chat:p:s:1", message: "synthetic" }));
-    const worker = new JobWorker(service, { submitGeneration: submit,
-      inspectGenerationJobs: () => new Promise(resolve => { release = resolve; }) } as unknown as PlaywrightXinyingAdapter);
+    const submit = vi.fn(async () => ({ status: "running", platformTaskId: "official:1001", message: "synthetic" }));
+    const browser = vi.fn(); browserSubmits.push(browser);
+    const worker = new JobWorker(service, { ...officialFor(submit), inspect: () => new Promise(resolve => { release = resolve; }) });
     workers.push(worker); worker.start(); const refreshing = worker.refreshGenerationJobs([old.id]);
     const next = service.submitGeneration(p.id); await flush(); expect(submit).not.toHaveBeenCalled();
-    release(new Map([["old", { status: "running", message: "synthetic" }]])); await refreshing; await flush();
+    release({ status: "running", platformTaskId: "official:1000", platformExecutionId: "1000", message: "synthetic" }); await refreshing; await flush();
     expect(submit).toHaveBeenCalledOnce(); expect(service.getJob(next.id).status).toBe("running");
   });
 
@@ -209,7 +224,7 @@ describe("committed job notifications and prompt dispatch", () => {
   });
 
   it("never submits later batch takes after an unknown paid receipt", async () => {
-    const submit = vi.fn(async (_job: Job) => ({ status: "needs-human" as const, platformTaskId: "pending-chat:p:s",
+    const submit = vi.fn(async (job: Job) => ({ status: "needs-human" as const, platformTaskId: `official-pending:${job.id}`,
       checkpoint: { reason: "payment" as const, message: "回执未知，禁止重提" } }));
     const { worker } = workerFor(submit as any), batch = service.submitGenerationBatch(project().id, 3); worker.start();
     await flush(); expect(submit).toHaveBeenCalledOnce();

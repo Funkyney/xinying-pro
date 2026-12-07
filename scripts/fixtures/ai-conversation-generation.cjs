@@ -264,7 +264,7 @@ app.whenReady().then(async () => {
     },
     inspect: async () => { receiptInspections++; throw Error("Must stop at generating; no result inspection"); },
   };
-  const worker = new JobWorker(core, {}, action => action(), undefined, null, fakeOfficial, job => ai.generationSubmissions.assertJobAllowed(job));
+  const worker = new JobWorker(core, fakeOfficial, job => ai.generationSubmissions.assertJobAllowed(job));
   ai.configureGenerationExecution(core, { ensureAppReady: async () => ({ ready: true }), timeoutMs: 1500,
     sleep: async () => { await worker.processQueue(); await new Promise(resolve => setTimeout(resolve, 5)); } });
   const window = new BrowserWindow({ show: false, width: 640, height: 400, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });

@@ -22,6 +22,10 @@ import { downloadOfficialRuntime, officialRuntimeArtifact, OfficialRuntimeInstal
 
 const bytes = Buffer.from("synthetic-official-runtime\n"), roots: string[] = [];
 function fixture() {
+  // Installation cases exercise synthetic byte/lock behavior, independently
+  // of the developer's real disk capacity. The reserve-specific case below
+  // overrides this to prove low disk still blocks all network/execution.
+  vi.spyOn(fs, "statfsSync").mockReturnValue({ bavail: 10n * 1024n * 1024n, bsize: 4096n } as fs.BigIntStatsFs);
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "xinying-official-install-test-")); roots.push(root);
   const installation = new OfficialRuntimeInstallation(root);
   return { root, installation, destination: path.join(root, "download.exe") };

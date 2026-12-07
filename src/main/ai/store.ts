@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { XinyingDatabase } from "../../core/database";
 import type { AiConversation, AiConversationDetail, AiConversationHistoryInput, AiConversationHistoryPage, AiConversationSummary, AiExecutionRecord, AiGenerationPlan, AiGenerationPlanBackup, AiGenerationSubmission, AiMessage } from "../../shared/ai-contracts";
 import { validateAiBaseUrl } from "./security";
-import { aiConversationHistoryInputSchema } from "./conversation-history";
+import { DEFAULT_AI_GENERATION_MODELS, validateAiGenerationModels, type AiGenerationModels } from "../../shared/ai-generation-models";
+import { aiConversationHistoryInputSchema, aiConversationRemovalInputSchema, aiConversationGroupChangeSchema, aiConversationOrganizationSchema } from "./conversation-history";
+import type { AiConversationGroup, AiConversationGroupChange, AiConversationOrganization } from "../../shared/ai-contracts";
 
 export interface AiSecretCodec { available(): boolean; encrypt(text: string): string; decrypt(text: string): string }
 interface StoredSettings { baseUrl: string; encryptedKey: string }
@@ -27,6 +29,22 @@ export class AiStore {
       CREATE INDEX IF NOT EXISTS ai_generation_submissions_project ON ai_generation_submissions(project_id, status);
       CREATE TABLE IF NOT EXISTS ai_generation_submission_jobs (submission_id TEXT NOT NULL, job_id TEXT NOT NULL, PRIMARY KEY(submission_id, job_id));
       CREATE INDEX IF NOT EXISTS ai_generation_submission_job ON ai_generation_submission_jobs(job_id);
+    `));
+    database.migrateSchema("ai-generation-repeat-intents", () => database.db.exec(`
+      CREATE TABLE IF NOT EXISTS ai_generation_repeat_intents (
+        previous_submission_id TEXT PRIMARY KEY, submission_id TEXT NOT NULL UNIQUE);
+    `));
+    // Tombstones keep generation receipts, file audits, attachments and engine
+    // histories intact. No remote deletion or filesystem cleanup is involved.
+    database.migrateSchema("ai-conversation-trash", () => database.db.exec(`
+      CREATE TABLE IF NOT EXISTS ai_conversation_trash (conversation_id TEXT PRIMARY KEY, deleted_at TEXT NOT NULL);
+    `));
+    // Separate from engine/draft JSON: a late stream or draft write cannot
+    // revert a user's organization choices. All changes remain local.
+    database.migrateSchema("ai-conversation-organization", () => database.db.exec(`
+      CREATE TABLE IF NOT EXISTS ai_conversation_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS ai_conversation_organization (conversation_id TEXT PRIMARY KEY, group_id TEXT, pinned INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'none', color TEXT NOT NULL DEFAULT 'none');
+      CREATE INDEX IF NOT EXISTS ai_conversation_group_members ON ai_conversation_organization(group_id);
     `));
     // Never leave an interrupted stream looking live after an application restart.
     database.db.prepare("UPDATE ai_messages SET data_json = json_set(data_json, '$.status', 'interrupted') WHERE json_extract(data_json, '$.status') = 'streaming'").run();
@@ -58,25 +76,90 @@ export class AiStore {
   }
   clearKey(): void { this.database.db.prepare("DELETE FROM settings WHERE key = ?").run(SETTINGS_KEY); }
   list(): AiConversation[] {
-    const rows = this.database.db.prepare("SELECT data_json FROM ai_conversations ORDER BY updated_at DESC, id DESC LIMIT 200").all() as Array<{ data_json: string }>;
+    const rows = this.database.db.prepare("SELECT data_json FROM ai_conversations WHERE NOT EXISTS (SELECT 1 FROM ai_conversation_trash WHERE conversation_id = ai_conversations.id) ORDER BY updated_at DESC, id DESC LIMIT 200").all() as Array<{ data_json: string }>;
     return rows.map(row => JSON.parse(row.data_json));
   }
   history(input: AiConversationHistoryInput = {}): AiConversationHistoryPage {
     const parsed = aiConversationHistoryInputSchema.parse(input), query = parsed.query?.trim() ?? "", cursor = parsed.cursor;
-    if (cursor && cursor.query !== query) throw Error("对话分页的搜索条件已变化，请重新搜索");
-    const conditions: string[] = [], parameters: string[] = [];
+    if (cursor && (cursor.query !== query || Boolean(cursor.deleted) !== Boolean(parsed.deleted) || cursor.groupId !== parsed.groupId)) throw Error("对话分页的搜索条件已变化，请重新搜索");
+    const conditions = [`${parsed.deleted ? "" : "NOT "}EXISTS (SELECT 1 FROM ai_conversation_trash WHERE conversation_id = ai_conversations.id)`], parameters: Array<string | number> = [];
     if (query) {
       // instr is literal, not LIKE: %, _, backslashes and SQL punctuation are not wildcards.
       conditions.push("instr(lower(json_extract(data_json, '$.title')), lower(?)) > 0"); parameters.push(query);
     }
-    if (cursor) {
-      conditions.push("(updated_at < ? OR (updated_at = ? AND id < ?))"); parameters.push(cursor.updatedAt, cursor.updatedAt, cursor.id);
+    if (parsed.groupId !== undefined) {
+      conditions.push(parsed.groupId === null ? "o.group_id IS NULL" : "o.group_id = ?");
+      if (parsed.groupId !== null) parameters.push(parsed.groupId);
     }
-    const rows = this.database.db.prepare(`SELECT id, json_extract(data_json, '$.title') AS title,
+    if (cursor) {
+      conditions.push("(COALESCE(o.pinned, 0) < ? OR (COALESCE(o.pinned, 0) = ? AND (updated_at < ? OR (updated_at = ? AND ai_conversations.id < ?))))");
+      parameters.push(cursor.pinned ? 1 : 0, cursor.pinned ? 1 : 0, cursor.updatedAt, cursor.updatedAt, cursor.id);
+    }
+    const rows = this.database.db.prepare(`SELECT ai_conversations.id, json_extract(data_json, '$.title') AS title,
       json_extract(data_json, '$.projectId') AS projectId, json_extract(data_json, '$.createdAt') AS createdAt, updated_at AS updatedAt
-      FROM ai_conversations ${conditions.length ? `WHERE ${conditions.join(" AND ")}` : ""} ORDER BY updated_at DESC, id DESC LIMIT 51`).all(...parameters) as AiConversationSummary[];
+      , o.conversation_id AS organized, o.group_id AS groupId, o.pinned, o.status, o.color
+      FROM ai_conversations LEFT JOIN ai_conversation_organization o ON o.conversation_id = ai_conversations.id
+      WHERE ${conditions.join(" AND ")} ORDER BY COALESCE(o.pinned, 0) DESC, updated_at DESC, ai_conversations.id DESC LIMIT 51`).all(...parameters) as Array<AiConversationSummary & { organized: string | null }>;
+    for (const row of rows) {
+      if (row.organized) row.pinned = Boolean(row.pinned);
+      else { delete row.groupId; delete row.pinned; delete row.status; delete row.color; }
+      delete (row as Partial<typeof row>).organized;
+    }
     const items = rows.slice(0, 50), last = items.at(-1);
-    return { items, nextCursor: rows.length > 50 && last ? { updatedAt: last.updatedAt, id: last.id, query } : null };
+    const groups = this.conversationGroups();
+    return { items, ...(groups.length ? { groups } : {}), nextCursor: rows.length > 50 && last ? { updatedAt: last.updatedAt, id: last.id, query, ...(last.pinned ? { pinned: true } : {}), ...(parsed.groupId !== undefined ? { groupId: parsed.groupId } : {}), ...(parsed.deleted ? { deleted: true as const } : {}) } : null };
+  }
+  conversationGroups(): AiConversationGroup[] {
+    return (this.database.db.prepare(`SELECT g.id, g.name, g.pinned, (SELECT count(*) FROM ai_conversation_organization o
+      JOIN ai_conversations c ON c.id = o.conversation_id WHERE o.group_id = g.id AND NOT EXISTS
+      (SELECT 1 FROM ai_conversation_trash t WHERE t.conversation_id = c.id)) AS count
+      FROM ai_conversation_groups g ORDER BY g.pinned DESC, g.created_at, g.id`).all() as AiConversationGroup[]).map(group => ({ ...group, pinned: Boolean(group.pinned) }));
+  }
+  changeConversationGroup(input: AiConversationGroupChange): void {
+    const value = aiConversationGroupChangeSchema.parse(input);
+    this.database.transaction(() => {
+      if (value.action === "create") {
+        if (this.conversationGroups().length >= 100) throw Error("最多创建100个本机分组");
+        this.database.db.prepare("INSERT INTO ai_conversation_groups (id, name, created_at) VALUES (?, ?, ?)").run(randomUUID(), value.name, new Date().toISOString());
+      } else {
+        if (!this.database.db.prepare("SELECT 1 FROM ai_conversation_groups WHERE id = ?").get(value.id)) throw Error("分组已不存在，请刷新");
+        if (value.action === "remove") {
+          this.database.db.prepare("UPDATE ai_conversation_organization SET group_id = NULL WHERE group_id = ?").run(value.id);
+          this.database.db.prepare("DELETE FROM ai_conversation_groups WHERE id = ?").run(value.id);
+        } else {
+          if (value.name !== undefined) this.database.db.prepare("UPDATE ai_conversation_groups SET name = ? WHERE id = ?").run(value.name, value.id);
+          if (value.pinned !== undefined) this.database.db.prepare("UPDATE ai_conversation_groups SET pinned = ? WHERE id = ?").run(Number(value.pinned), value.id);
+        }
+      }
+    });
+  }
+  organizeConversation(id: string, input: AiConversationOrganization): AiConversationSummary {
+    const value = aiConversationOrganizationSchema.parse(input), conversation = this.getConversation(id);
+    return this.database.transaction(() => {
+      if (value.groupId && !this.database.db.prepare("SELECT 1 FROM ai_conversation_groups WHERE id = ?").get(value.groupId)) throw Error("分组已不存在，请刷新");
+      this.database.db.prepare("INSERT OR IGNORE INTO ai_conversation_organization (conversation_id) VALUES (?)").run(id);
+      for (const [key, column] of [["groupId", "group_id"], ["pinned", "pinned"], ["status", "status"], ["color", "color"]] as const) {
+        if (value[key] !== undefined) this.database.db.prepare(`UPDATE ai_conversation_organization SET ${column} = ? WHERE conversation_id = ?`).run(key === "pinned" ? Number(value[key]) : value[key], id);
+      }
+      const metadata = this.database.db.prepare("SELECT group_id AS groupId, pinned, status, color FROM ai_conversation_organization WHERE conversation_id = ?").get(id) as AiConversationOrganization;
+      const { title, projectId, createdAt, updatedAt } = conversation;
+      return { id, title, projectId, createdAt, updatedAt, ...metadata, pinned: Boolean(metadata.pinned) };
+    });
+  }
+  setConversationsDeleted(ids: string[], deleted: boolean): string[] {
+    const input = aiConversationRemovalInputSchema.parse({ ids, confirm: true });
+    return this.database.transaction(() => {
+      // Validate the complete batch before writing; unknown IDs never cause a
+      // partial delete. Repeating the same confirmed action is idempotent.
+      const exists = this.database.db.prepare("SELECT 1 FROM ai_conversations WHERE id = ?");
+      for (const id of input.ids) if (!exists.get(id)) throw Error("部分 AI 对话不存在，请刷新列表后重试");
+      const write = this.database.db.prepare(deleted
+        ? "INSERT OR IGNORE INTO ai_conversation_trash (conversation_id, deleted_at) VALUES (?, ?)"
+        : "DELETE FROM ai_conversation_trash WHERE conversation_id = ?");
+      const now = new Date().toISOString();
+      for (const id of input.ids) deleted ? write.run(id, now) : write.run(id);
+      return input.ids;
+    });
   }
   create(projectId?: string): AiConversationDetail {
     const now = new Date().toISOString();
@@ -85,8 +168,11 @@ export class AiStore {
     return { conversation, messages: [] };
   }
   getConversation(id: string): AiConversation {
-    const row = this.database.db.prepare("SELECT data_json FROM ai_conversations WHERE id = ?").get(id) as { data_json: string } | undefined;
-    if (!row) throw new Error("AI 对话不存在");
+    const row = this.database.db.prepare("SELECT data_json FROM ai_conversations WHERE id = ? AND NOT EXISTS (SELECT 1 FROM ai_conversation_trash WHERE conversation_id = ai_conversations.id)").get(id) as { data_json: string } | undefined;
+    if (!row) {
+      if (this.database.db.prepare("SELECT 1 FROM ai_conversation_trash WHERE conversation_id = ?").get(id)) throw new Error("AI_CONVERSATION_REMOVED · AI 对话已删除，可从“最近删除”恢复");
+      throw new Error("AI 对话不存在");
+    }
     return JSON.parse(row.data_json);
   }
   get(id: string, beforeMessageId?: string): AiConversationDetail {
@@ -110,7 +196,7 @@ export class AiStore {
   assertReplyRetry(conversationId: string, messageId: string): void {
     const conversation = this.getConversation(conversationId);
     if (!conversation.engineThreadId) throw Error("原 AI 引擎历史不可用；请保留现有记录，通过新消息继续创作，不会猜测或重放原操作");
-    const rows = this.database.db.prepare("SELECT data_json FROM ai_messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 2").all(conversationId) as Array<{ data_json: string }>;
+    const rows = this.database.db.prepare("SELECT data_json FROM ai_messages WHERE conversation_id = ? AND COALESCE(json_extract(data_json, '$.operation'), '') != 'generation-delivery' ORDER BY rowid DESC LIMIT 2").all(conversationId) as Array<{ data_json: string }>;
     const [assistant, user] = rows.map(row => JSON.parse(row.data_json) as AiMessage);
     if (!assistant || assistant.operation === "context-compaction" || assistant.id !== messageId || assistant.conversationId !== conversationId || assistant.role !== "assistant" || !["failed", "interrupted"].includes(assistant.status)
       || !user || user.conversationId !== conversationId || user.role !== "user" || user.status !== "completed") throw Error("只能重试当前对话最后一条失败或已停止的回复；记录已变化，请先刷新，不会自动重复请求");
@@ -166,6 +252,17 @@ export class AiStore {
     const row = this.database.db.prepare("SELECT data_json FROM ai_generation_submissions WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1").get(conversationId) as { data_json: string } | undefined;
     return row ? JSON.parse(row.data_json) : null;
   }
+  repeatedSubmission(previousSubmissionId: string): AiGenerationSubmission | null {
+    const row = this.database.db.prepare(`SELECT s.data_json FROM ai_generation_repeat_intents r
+      JOIN ai_generation_submissions s ON s.id = r.submission_id WHERE r.previous_submission_id = ?`)
+      .get(previousSubmissionId) as { data_json: string } | undefined;
+    return row ? JSON.parse(row.data_json) : null;
+  }
+  submissionsForConversation(conversationId: string): AiGenerationSubmission[] {
+    this.getConversation(conversationId);
+    return (this.database.db.prepare("SELECT data_json FROM ai_generation_submissions WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 50")
+      .all(conversationId) as Array<{ data_json: string }>).map(row => JSON.parse(row.data_json));
+  }
   submission(id: string): { submission: AiGenerationSubmission; plan: AiGenerationPlan } {
     const row = this.database.db.prepare("SELECT data_json, plan_json FROM ai_generation_submissions WHERE id = ?").get(id) as { data_json: string; plan_json: string } | undefined;
     if (!row) throw new Error("生成提交记录不存在");
@@ -176,8 +273,12 @@ export class AiStore {
     return rows.map(row => JSON.parse(row.data_json));
   }
   createSubmission(submission: AiGenerationSubmission, plan: AiGenerationPlan): void {
-    this.database.db.prepare("INSERT INTO ai_generation_submissions (id, conversation_id, plan_id, plan_revision, project_id, status, data_json, plan_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(submission.id, submission.conversationId, submission.planId, submission.planRevision, submission.target.localProjectId, submission.status, JSON.stringify(submission), JSON.stringify(plan));
+    this.database.transaction(() => {
+      this.database.db.prepare("INSERT INTO ai_generation_submissions (id, conversation_id, plan_id, plan_revision, project_id, status, data_json, plan_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+        .run(submission.id, submission.conversationId, submission.planId, submission.planRevision, submission.target.localProjectId, submission.status, JSON.stringify(submission), JSON.stringify(plan));
+      if (submission.repeatedFromSubmissionId) this.database.db.prepare("INSERT INTO ai_generation_repeat_intents (previous_submission_id, submission_id) VALUES (?, ?)")
+        .run(submission.repeatedFromSubmissionId, submission.id);
+    });
   }
   saveSubmission(submission: AiGenerationSubmission): void {
     this.database.db.prepare("UPDATE ai_generation_submissions SET status = ?, data_json = ? WHERE id = ?").run(submission.status, JSON.stringify(submission), submission.id);
@@ -201,6 +302,21 @@ export class AiStore {
       draftVersion: Object.hasOwn(input, "draft") ? randomUUID() : current.draftVersion };
     this.saveConversation(value); return value;
   }
+  /** Activate the single-Agent policy without rewriting historical plans or receipts. */
+  ensureGenerationModels(id: string): AiConversation {
+    const current = this.getConversation(id);
+    if (current.generationModels) { validateAiGenerationModels(current.generationModels); return current; }
+    return this.update(id, { generationModels: { ...DEFAULT_AI_GENERATION_MODELS }, generationModelsRevision: 1 });
+  }
+  setGenerationModels(id: string, models: AiGenerationModels, expectedRevision: number): AiConversation {
+    const value = validateAiGenerationModels(models);
+    return this.database.transaction(() => {
+      const current = this.getConversation(id);
+      if ((current.generationModelsRevision ?? 0) !== expectedRevision) throw Error("模型选择已变化，请重新打开当前对话后再选择；未覆盖");
+      if (JSON.stringify(current.generationModels) === JSON.stringify(value)) return current;
+      return this.update(id, { generationModels: value, generationModelsRevision: expectedRevision + 1 });
+    });
+  }
   /** Consume only the exact persisted edit seen when send preparation began.
    * A newer edit can contain identical text and must survive even if its
    * renderer has already navigated away before the engine receipt arrives. */
@@ -223,5 +339,20 @@ export class AiStore {
     const row = this.database.db.prepare("SELECT data_json FROM ai_messages WHERE id = ? AND conversation_id = ?").get(messageId, conversationId) as { data_json: string } | undefined;
     if (!row) throw new Error("消息不存在或不属于此 AI 对话");
     return JSON.parse(row.data_json);
+  }
+  imageEditMessage(requestId: string, requireFree = false): AiMessage | null {
+    const row = this.database.db.prepare("SELECT data_json FROM ai_messages WHERE id = ?").get(requestId) as { data_json: string } | undefined;
+    if (!row) return null;
+    const message = JSON.parse(row.data_json) as AiMessage;
+    if (message.operation !== "generation-delivery" || !message.imageEdit) {
+      if (requireFree) throw Error("改图请求编号已被其他操作使用，未覆盖记录");
+      return null;
+    }
+    this.getConversation(message.conversationId);
+    return message;
+  }
+  imageEditMessages(conversationId: string): AiMessage[] {
+    this.getConversation(conversationId);
+    return (this.database.db.prepare("SELECT data_json FROM ai_messages WHERE conversation_id = ? AND json_type(data_json, '$.imageEdit') = 'object' ORDER BY rowid").all(conversationId) as Array<{ data_json: string }>).map(row => JSON.parse(row.data_json));
   }
 }

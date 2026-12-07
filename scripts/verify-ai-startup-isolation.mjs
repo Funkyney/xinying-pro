@@ -33,6 +33,7 @@ async function snapshot(directory) {
 }
 
 async function verify(mode) {
+  const preview = mode === "pure-mcp-preview";
   const fixtureRoot = path.join(temporary, mode), codexHome = path.join(fixtureRoot, "external-codex");
   const bundle = path.join(fixtureRoot, "bundled", "xinying-pro-generate");
   await fs.promises.mkdir(bundle, { recursive: true });
@@ -47,11 +48,17 @@ async function verify(mode) {
   }
   if (mode !== "absent") {
     await fs.promises.mkdir(path.join(codexHome, "sessions"), { recursive: true });
-    await fs.promises.mkdir(path.join(codexHome, "skills", "xinying-pro-generate.backup-legacy"));
+    await fs.promises.mkdir(path.join(codexHome, "skills", "xinying-pro-generate.backup-legacy"), { recursive: true });
     await fs.promises.writeFile(path.join(codexHome, "auth.json"), '{"fixture":"not-a-real-account"}\n');
     await fs.promises.writeFile(path.join(codexHome, "sessions", "fake.jsonl"), "synthetic conversation\n");
   }
   const before = await snapshot(codexHome);
+  const environment = preview ? { XINYING_DATA_DIR: path.join(fixtureRoot, "stable-do-not-use"), XINYING_CDP_PORT: "9333", VITE_DEV_SERVER_URL: "http://127.0.0.1:5173" } : {};
+  const appData = path.join(fixtureRoot, "app-data"), electronPaths = {}, switches = {};
+  if (preview) {
+    fs.mkdirSync(appData, { recursive: true });
+    fs.writeFileSync(path.join(fixtureRoot, "package.json"), JSON.stringify({ xinyingLocalPreview: "pure-mcp-local-v1" }));
+  }
   const calls = { constructors: 0, status: 0, install: 0, update: 0, registered: 0, workerStarts: 0, quitRegistrations: 0 };
   const pending = [], errors = [], windows = [];
   let manager, quitActions, activity; let rendererQuitCancels = 0;
@@ -61,8 +68,14 @@ async function verify(mode) {
     install(...args) { calls.install++; const result = super.install(...args); pending.push(result); return result; }
     updateManagedInstallation() { calls.update++; const result = super.updateManagedInstallation(); pending.push(result); return result; }
   }
-  const app = Object.assign(new EventEmitter(), { setName() {}, requestSingleInstanceLock: () => true, quit() { errors.push("unexpected quit"); },
-    commandLine: { appendSwitch() {} }, whenReady: () => Promise.resolve(), isPackaged: false, getAppPath: () => fixtureRoot, getVersion: () => version });
+  const app = Object.assign(new EventEmitter(), { setName() {}, requestSingleInstanceLock: () => {
+    if (preview) { assert.equal(electronPaths.userData, path.join(appData, "xinying-pro-pure-mcp-local-preview", "electron-profile")); assert.equal(electronPaths.sessionData, electronPaths.userData); }
+    return true;
+  }, quit() { errors.push("unexpected quit"); }, getPath(name) { assert.equal(name, "appData"); return appData; }, setPath(name, value) { electronPaths[name] = value; },
+    commandLine: { appendSwitch(name, value) { switches[name] = value; } }, whenReady: () => {
+      if (preview) { assert.equal(switches["remote-debugging-port"], "0"); fs.writeFileSync(path.join(electronPaths.userData, "DevToolsActivePort"), "23456\n/devtools/browser/synthetic-owned-browser\n"); }
+      return Promise.resolve();
+    }, isPackaged: preview, getAppPath: () => fixtureRoot, getVersion: () => preview ? "1.0.0" : version });
   class Window extends EventEmitter {
     static getAllWindows() { return windows; }
     constructor() { super(); windows.push(this); this.webContents = Object.assign(new EventEmitter(), {
@@ -82,14 +95,18 @@ async function verify(mode) {
   }
   const stubs = {
     electron: { app, BrowserWindow: Window, dialog: { showErrorBox: (...args) => errors.push(args) }, net: {}, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, safeStorage: {}, shell: {} },
-    "../core/paths": { createAppPaths: () => ({ dataDir: path.join(fixtureRoot, "pro-data"), databasePath: path.join(fixtureRoot, "pro-data", "fixture.sqlite"), outputsDir: path.join(fixtureRoot, "outputs") }) },
+    "../core/paths": { createAppPaths: () => {
+      if (preview) assert.equal(environment.XINYING_DATA_DIR, path.join(appData, "xinying-pro-pure-mcp-local-preview", "data"));
+      const dataDir = environment.XINYING_DATA_DIR ?? path.join(fixtureRoot, "pro-data");
+      return { dataDir, databasePath: path.join(dataDir, "fixture.sqlite"), outputsDir: path.join(fixtureRoot, "outputs") };
+    } },
     "../core/database": { XinyingDatabase: class {} }, "../core/service": { XinyingService: CoreService },
     "./selector-pack": { loadSelectorPack: () => ({}) }, "./platform-view": { PlatformViewManager: class {} },
     "./playwright-adapter": { PlaywrightXinyingAdapter: class {} },
     "./web-submission-recovery": { recordWebSubmissionCheckpoint() { throw Error("unexpected submission checkpoint at startup"); } },
     "./job-worker": { JobWorker: class { start() { calls.workerStarts++; } } }, "./typesafe-service": { TypeSafeService: TypeSafe },
     "./ipc-handlers": { registerIpcHandlers: (...args) => { calls.registered++; assert.equal(args[4], manager); } },
-    "./app-updater": { registerAppUpdater() {} }, "../shared/ipc": { IPC: {} },
+    "./app-updater": { registerAppUpdater(_window, _handoff, options) { assert.equal(options.localPreview, preview); } }, "../shared/ipc": { IPC: {} },
     "../shared/automation-port": { reserveAutomationPort: () => 0 },
     "./codex-extension": { CodexExtensionManager: FixtureExtensionManager }, "./output-pipe": { guardClosedOutputPipe() {} },
     "./local-video-response": { localVideoResponse() { throw Error("unexpected media access"); } },
@@ -107,11 +124,12 @@ async function verify(mode) {
     "./app-window-visibility": { revealAppWindow() { throw Error("unexpected existing-window activation at startup"); } },
     "./managed-backup-ipc": { ManagedBackupExitError: class extends Error {}, registerManagedBackupIpc() {} },
     "./ai/generation-target": { projectGenerationTarget: () => { throw Error("unexpected target selection"); } },
+    "../shared/local-preview-profile": require(path.join(root, "dist-electron/shared/local-preview-profile.js")),
   };
   const exports = {};
   vm.runInNewContext(await fs.promises.readFile(entry, "utf8"), {
     exports, module: { exports }, __filename: entry, __dirname: path.dirname(entry),
-    process: { stdout: {}, stderr: {}, execPath: process.execPath, argv: [], env: {}, resourcesPath: path.join(fixtureRoot, "resources") },
+    process: { stdout: {}, stderr: {}, execPath: process.execPath, argv: [], env: environment, resourcesPath: path.join(fixtureRoot, "resources"), exit() { throw Error("unexpected startup exit"); } },
     require: name => {
       if (name === "node:path" || name === "node:url") return require(name);
       if (Object.hasOwn(stubs, name)) return stubs[name];
@@ -139,6 +157,15 @@ async function verify(mode) {
   activity.frozen = false;
   const startupCalls = { ...calls };
   const status = await manager.status();
+  if (preview) {
+    assert.equal(status.state, "disabled"); assert.equal(status.skillPath, "");
+    assert.equal(await manager.updateManagedInstallation(), null); await assert.rejects(manager.install(true), /不安装外部/);
+    assert.deepEqual(await snapshot(codexHome), before);
+    assert.equal(environment.XINYING_DISABLE_AUTO_UPDATE, "1"); assert.equal(environment.XINYING_CDP_PORT, undefined); assert.equal(environment.VITE_DEV_SERVER_URL, undefined);
+    assert.equal(fs.existsSync(path.join(fixtureRoot, "stable-do-not-use")), false);
+    return { mode, startupCalls, embeddedPreviewProfileBeforeLockAndDatabase: true, dynamicPortAndNoInheritedDevServer: true,
+      previewUpdaterPolicyWired: true, externalExtensionDisabled: true, externalEntriesUnchanged: before.length, electronAndPortReceiptAreSynthetic: true };
+  }
   assert.equal(status.state, mode === "managed-old" ? "update-available" : mode === "absent" ? "not-installed" : "conflict");
   assert.deepEqual(await snapshot(codexHome), before, "read-only status changed external files");
   if (mode === "unmanaged") {
@@ -159,7 +186,7 @@ async function verify(mode) {
 
 try {
   const outcomes = [];
-  for (const mode of ["absent", "managed-old", "unmanaged"]) outcomes.push(await verify(mode));
+  for (const mode of ["absent", "managed-old", "unmanaged", "pure-mcp-preview"]) outcomes.push(await verify(mode));
   const report = { verifiedAt: new Date().toISOString(), outcomes,
     buildHashes: Object.fromEntries(["main", "codex-extension", "ipc-handlers"].map(name => [name, createHash("sha256").update(fs.readFileSync(path.join(path.dirname(entry), `${name}.js`))).digest("hex")])),
     verifierSha256: createHash("sha256").update(fs.readFileSync(fileURLToPath(import.meta.url))).digest("hex"),

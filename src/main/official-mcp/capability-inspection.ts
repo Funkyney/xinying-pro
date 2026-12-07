@@ -2,6 +2,7 @@ import { AppError } from "../../core/errors";
 import type { OfficialMcpCapabilityContract } from "../../shared/contracts";
 import { projectOfficialRequestProperties, surveyOfficialMediaDeclarations } from "./request-contract";
 import type { JsonObject } from "./transport";
+import { surveyOfficialNavigationDeclarations } from "./navigation-declarations";
 
 const record = (value: unknown): value is JsonObject => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const identifier = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,95}$/.test(value);
@@ -40,15 +41,17 @@ export function officialCapabilityCodes(payload: unknown): string[] {
 /** Public request field NAMES only. No defaults, examples, arbitrary upstream
  * text, values, paths or raw schema cross IPC. A name is discovery evidence,
  * not an alias mapping, model-support conclusion or an execution grant. */
-export function inspectOfficialCapabilityContract(document: JsonObject, apiCode: string): Pick<OfficialMcpCapabilityContract, "apiCode" | "operation" | "requestProjection" | "mediaDeclarations"> {
+export function inspectOfficialCapabilityContract(document: JsonObject, apiCode: string): Pick<OfficialMcpCapabilityContract, "apiCode" | "operation" | "requestProjection" | "mediaDeclarations" | "navigationDeclarations"> {
   if (!identifier(apiCode) || document.api_code !== apiCode || !record(document.request_schema)) throw invalid();
   const projection = projectOfficialRequestProperties(document.request_schema);
   const operation = document.operation === "create" || document.operation === "query" ? document.operation : "other";
   const mediaDeclarations = { request: surveyOfficialMediaDeclarations(document.request_schema, "request"),
     response: surveyOfficialMediaDeclarations(document.response_schema, "response") };
-  if (projection.status === "unresolved") return { apiCode, operation, requestProjection: projection, mediaDeclarations };
+  const navigationDeclarations = { request: surveyOfficialNavigationDeclarations(document.request_schema),
+    response: surveyOfficialNavigationDeclarations(document.response_schema) };
+  if (projection.status === "unresolved") return { apiCode, operation, requestProjection: projection, mediaDeclarations, navigationDeclarations };
   const names = Object.keys(projection.properties);
   if (names.length > 512) throw invalid();
   const fields = names.filter(name => identifier(name) && !/^(?:constructor|prototype|__proto__)$|password|credential|secret|token|cookie|authorization|context_ref/i.test(name));
-  return { apiCode, operation, requestProjection: { status: "resolved", fields: fields.sort(), omittedFieldCount: names.length - fields.length }, mediaDeclarations };
+  return { apiCode, operation, requestProjection: { status: "resolved", fields: fields.sort(), omittedFieldCount: names.length - fields.length }, mediaDeclarations, navigationDeclarations };
 }

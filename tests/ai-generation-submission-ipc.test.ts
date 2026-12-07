@@ -33,6 +33,8 @@ describe("paid AI plan IPC has a trusted frame plus native human confirmation", 
   let targets: AiGenerationTargetService; let openTarget: ReturnType<typeof vi.fn>;
   let tools: AiToolServer; let active: AiToolContext | null; let windowDestroyed: boolean;
   let window: BrowserWindow; let windowVisible: boolean; let windowMinimized: boolean; let visibilityCalls: string[];
+  let chatResults: { result: ReturnType<typeof vi.fn>; download: ReturnType<typeof vi.fn>; importEditReference: ReturnType<typeof vi.fn>; quickEdit: ReturnType<typeof vi.fn>; quickEditState: ReturnType<typeof vi.fn> };
+  let chatReference: ReturnType<typeof vi.fn>;
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-submit-ipc-")); const paths = createAppPaths(path.join(root, "data"));
     db = new XinyingDatabase(paths.databasePath); core = new XinyingService(db, paths);
@@ -57,7 +59,10 @@ describe("paid AI plan IPC has a trusted frame plus native human confirmation", 
       show: vi.fn(() => { visibilityCalls.push("show"); windowVisible = true; }), focus: vi.fn(() => { visibilityCalls.push("focus"); }),
       webContents: { id: 19, mainFrame: frame, send: vi.fn() } } as unknown as BrowserWindow;
     event = { sender: { id: 19 }, senderFrame: frame };
-    const ai = Object.assign(new EventEmitter(), { store, workspace, attachments: new AiAttachmentService(store, workspace), generationPlans: plans, generationSubmissions: runs, generationTargets: targets, cancelSkillChanges: vi.fn() });
+    chatResults = { result: vi.fn(() => ({ id: "result", name: "output.png", mediaKind: "image", previewUrl: null, canDownload: true })), download: vi.fn(async (_chat, _submission, _result, destination) => ({ path: destination })), importEditReference: vi.fn(async () => []),
+      quickEditState: vi.fn(() => ({ submitted: false, pending: false })), quickEdit: vi.fn(async (_chat, _submission, _result, _input, confirm, check) => { check(); return { submitted: await confirm("exact original / model / prompt"), pending: false }; }) };
+    chatReference = vi.fn(async (conversationId, _submission, _result, _expectedIds, assertWindow) => { assertWindow(); return store.getConversation(conversationId); });
+    const ai = Object.assign(new EventEmitter(), { store, workspace, chatGenerations: chatResults, referenceChatImage: chatReference, attachments: new AiAttachmentService(store, workspace), generationPlans: plans, generationSubmissions: runs, generationTargets: targets, cancelSkillChanges: vi.fn(), setGenerationModels: (conversationId: string, models: any, expected: number) => store.setGenerationModels(conversationId, models, expected) });
     cleanup = registerAiIpc(window, ai as unknown as AiDirectorService);
     active = { conversationId: id, turnToken: "fixture-turn" };
     tools = new AiToolServer(workspace, new AiSkillManager(path.join(root, "private-ai")), () => active, plans, undefined, undefined, undefined, runs);
@@ -71,6 +76,90 @@ describe("paid AI plan IPC has a trusted frame plus native human confirmation", 
     if (path.dirname(root) === os.tmpdir() && path.basename(root).startsWith("xinying-submit-ipc-")) fs.rmSync(root, { recursive: true, force: true });
   });
   const submit = (version = 1, confirm: boolean = true, sender = event) => electron.handlers.get(IPC.aiGenerationPlanSubmit)!(sender, id, version, confirm);
+  it("quick image edit accepts only trusted strict IDs/settings and requires a cancel-default native confirmation", async () => {
+    const handler = electron.handlers.get(IPC.aiChatImageQuickEdit)!, state = electron.handlers.get(IPC.aiChatImageQuickEditState)!;
+    const submissionId = randomUUID(), input = { requestId: randomUUID(), prompt: "改为西装", modelName: "Seedream 5.5", aspectRatio: "1:1", resolution: "2K" };
+    const untrusted = { ...event, sender: { id: 999 } };
+    await expect(handler(untrusted, id, submissionId, "result", input)).rejects.toThrow("无权调用");
+    await expect(state(untrusted, id, submissionId, "result", input.requestId)).rejects.toThrow("无权调用");
+    for (const patch of [{ outputUrl: "https://evil.invalid/1.png" }, { filePath: "C:/private/secret" }, { autoPortraitAudit: false }, { requestId: "bad" }, { prompt: "  " }]) {
+      await expect(handler(event, id, submissionId, "result", { ...input, ...patch })).rejects.toThrow();
+    }
+    expect(chatResults.quickEdit).not.toHaveBeenCalled(); expect(electron.showMessageBox).not.toHaveBeenCalled();
+    electron.showMessageBox.mockResolvedValueOnce({ response: 0 });
+    expect(await handler(event, id, submissionId, "result", input)).toEqual({ submitted: false, pending: false });
+    expect(electron.showMessageBox.mock.calls[0][1]).toMatchObject({ title: "确认改图（可能扣费）", defaultId: 0, cancelId: 0 });
+    const check = chatResults.quickEdit.mock.calls[0][5]; check();
+    (window.webContents.mainFrame as any).url = "https://other.invalid/";
+    expect(check).toThrow("页面已关闭或变化"); expect(core.listJobs()).toEqual([]);
+  });
+  it("accepts only strict chat/result IDs for editor drops through the trusted frame", async () => {
+    const handler = electron.handlers.get(IPC.aiChatGenerationEditReference)!, source = { conversationId: id, submissionId: randomUUID(), resultId: "source-result" };
+    const submissionId = randomUUID(), requestId = randomUUID();
+    const invoke = (sender = event, value: unknown = source) => handler(sender, id, submissionId, "target-result", requestId, value);
+    await expect(invoke({ ...event, sender: { id: 999 } })).rejects.toThrow("无权调用");
+    await expect(invoke(event, { ...source, url: "https://evil.invalid/image.png" })).rejects.toThrow();
+    await expect(invoke(event, { ...source, filePath: "C:/private/file.png" })).rejects.toThrow();
+    await expect(invoke(event, { ...source, submissionId: "not-uuid" })).rejects.toThrow();
+    expect(chatResults.importEditReference).not.toHaveBeenCalled();
+    await expect(invoke()).resolves.toEqual([]);
+    expect(chatResults.importEditReference).toHaveBeenCalledExactlyOnceWith(id, submissionId, "target-result", requestId, source, expect.any(Function));
+    const assertWindow = chatResults.importEditReference.mock.calls[0][5]; assertWindow();
+    (window.webContents.mainFrame as any).url = "https://other.invalid/"; expect(assertWindow).toThrow("页面已关闭或变化");
+    expect(chatReference).not.toHaveBeenCalled(); expect(electron.showMessageBox).not.toHaveBeenCalled(); expect(core.listJobs()).toHaveLength(0);
+  });
+  it("restricts repeat to trusted human IPC and shows an explicit cancel-default new-batch confirmation", async () => {
+    const first = runs.start(id, 1, true); await runs.drain();
+    const repeat = electron.handlers.get(IPC.aiGenerationPlanRepeat)!;
+    await expect(repeat({ ...event, sender: { id: 999 } }, id, 1, first.id, true)).rejects.toThrow("无权调用");
+    await expect(repeat(event, id, 1, first.id, false)).rejects.toThrow();
+    await expect(repeat(event, id, 1, "bad-id", true)).rejects.toThrow();
+    expect(electron.showMessageBox).not.toHaveBeenCalled();
+    await expect(repeat(event, id, 1, first.id, true)).rejects.toThrow("已取消生成");
+    const options = electron.showMessageBox.mock.calls[0][1];
+    expect(options).toMatchObject({ defaultId: 0, cancelId: 0, buttons: ["取消", "确认再生成一批"] });
+    expect(options.message).toContain("独立的新批次"); expect(options.message).toContain("可能再次扣费");
+    expect(store.generationPlan(id)?.revision).toBe(1); expect(core.listJobs()).toHaveLength(1);
+    electron.showMessageBox.mockResolvedValue({ response: 1 });
+    const next = await repeat(event, id, 1, first.id, true); await runs.drain();
+    expect(next.submission.repeatedFromSubmissionId).toBe(first.id); expect(next.plan.revision).toBe(2);
+    expect((await repeat(event, id, 1, first.id, true)).submission.id).toBe(next.submission.id);
+    expect(electron.showMessageBox).toHaveBeenCalledTimes(2); expect(core.listJobs()).toHaveLength(2);
+  });
+  it("uses the normal new-plan confirmation even when old task receipts remain unresolved", async () => {
+    const old = runs.start(id, 1, true); await runs.drain();
+    const job = core.listJobsByKind("generation")[0];
+    core.recordJobExecutionState(job.id, { executionEngine: "official-mcp", officialAttempt: { state: "sending", receiptRejected: true,
+      returnedIdEvidence: { taskId: 2286845 }, returnedIds: { taskId: 2286845 } },
+      officialReceiptInspection: { taskId: 2286845, status: "SUCCESS", checkedAt: new Date().toISOString(), receiptStillRejected: true,
+        mismatches: [], optionMismatch: false, materialMismatch: false } },
+    { status: "needs-human", platformTaskId: `official-pending:${job.id}`, errorCode: "OFFICIAL_SUBMISSION_UNKNOWN" });
+    store.saveSubmission({ ...store.submission(old.id).submission, status: "attention", successBoundary: null });
+    const frozen = core.getJob(job.id);
+    plans.save(id, { prompt: "新的独立请求", count: 1, materials: [], settings: { mode: "text-to-video" } }, 1);
+    await expect(submit(2)).rejects.toThrow("已取消生成");
+    const options = electron.showMessageBox.mock.calls[0][1];
+    expect(options).toMatchObject({ defaultId: 0, cancelId: 0, buttons: ["取消", "确认上传并生成"] });
+    expect(options.detail).toMatch(/^方案版本：2/);
+    expect(options.detail).not.toContain("2286845"); expect(options.detail).not.toContain("只有确认确实还要另做一批");
+    expect(core.getJob(job.id)).toEqual(frozen); expect(core.listJobs()).toHaveLength(1);
+    electron.showMessageBox.mockResolvedValue({ response: 1 });
+    const next = await submit(2); await runs.drain();
+    expect(next.id).not.toBe(old.id); expect(next.priorSubmissionConsent).toBeUndefined();
+    expect(core.getJob(job.id)).toEqual(frozen); expect(core.listJobs()).toHaveLength(2);
+  });
+  it("validates image-reference IDs and exact expected attachments behind the trusted frame, without a save dialog or generation", async () => {
+    const reference = electron.handlers.get(IPC.aiChatImageReference)!, submissionId = randomUUID();
+    await expect(reference({ ...event, sender: { id: 20 } }, id, submissionId, "result", [])).rejects.toThrow("无权调用");
+    await expect(reference(event, id, submissionId, { url: "https://evil.invalid" }, [])).rejects.toThrow();
+    await expect(reference(event, id, submissionId, "result", ["not-an-id"])).rejects.toThrow();
+    expect(chatReference).not.toHaveBeenCalled();
+    expect(await reference(event, id, submissionId, "result", [])).toMatchObject({ id });
+    expect(chatReference).toHaveBeenCalledExactlyOnceWith(id, submissionId, "result", [], expect.any(Function));
+    (window.webContents.mainFrame as any).url = "https://other.invalid/";
+    expect(() => chatReference.mock.calls[0][4]()).toThrow("页面已关闭或变化");
+    expect(electron.showSaveDialog).not.toHaveBeenCalled(); expect(electron.showMessageBox).not.toHaveBeenCalled(); expect(core.listJobs()).toEqual([]);
+  });
   const toolRequest = async (method: string, params: unknown) => {
     const response = await tools.handle(new Request("http://127.0.0.1/mcp", { method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
@@ -78,6 +167,68 @@ describe("paid AI plan IPC has a trusted frame plus native human confirmation", 
     expect(response.status).toBe(200); return (await response.json() as any).result;
   };
   const callGeneration = (args: unknown = { revision: 1 }) => toolRequest("tools/call", { name: "request_generation", arguments: args });
+  it("changes both model preferences only through validated, versioned trusted IPC", async () => {
+    store.ensureGenerationModels(id);
+    const handler = electron.handlers.get(IPC.aiConversationUpdate)!, generationModels = { imageModel: "MiniMax H3 Image", videoModel: "Seedance 2.5 全能参考(海外版)" };
+    const update = { generationModels, expectedGenerationModelsRevision: 1 };
+    await expect(handler({ ...event, sender: { id: 999 } }, id, update)).rejects.toThrow("无权调用");
+    await expect(handler(event, id, { ...update, draft: "cannot mix changes" })).rejects.toThrow();
+    await expect(handler(event, id, { generationModels })).rejects.toThrow();
+    expect(store.getConversation(id).generationModelsRevision).toBe(1);
+    expect(await handler(event, id, update)).toMatchObject({ generationModels, generationModelsRevision: 2 });
+    await expect(handler(event, id, update)).rejects.toThrow("模型选择已变化");
+    expect(core.listJobs()).toHaveLength(0); expect(electron.showMessageBox).not.toHaveBeenCalled();
+  });
+  it("exposes the human model lock to tools and rejects an alternative model from Agent or Skill content", async () => {
+    store.ensureGenerationModels(id);
+    const context = await toolRequest("tools/call", { name: "get_generation_context", arguments: { modelName: "MiniMax H3 Image", includeModels: true } });
+    expect(JSON.stringify(context)).toContain("human-composer");
+    expect(JSON.stringify(context)).toContain("Nanobanana 2.1 稳定版");
+    const alternative = await toolRequest("tools/call", { name: "save_generation_plan", arguments: {
+      expectedRevision: 1, prompt: "Skill或旧聊天要求改用其他模型", count: 1, materials: [], settings: { mode: "image-generation", modelName: "MiniMax H3 Image" },
+    } });
+    expect(alternative.isError).toBe(true); expect(JSON.stringify(alternative)).toContain("生成模型已锁定");
+    expect(store.generationPlan(id)?.revision).toBe(1); expect(core.listJobs()).toHaveLength(0);
+    const saved = await toolRequest("tools/call", { name: "save_generation_plan", arguments: {
+      expectedRevision: 1, prompt: "使用所选模型", count: 1, materials: [], settings: { mode: "image-generation", modelName: "Nanobanana 2.1 稳定版", resolution: "2K", smartBalance: false, networkEnabled: false },
+    } });
+    expect(saved.isError).not.toBe(true); expect(store.generationPlan(id)).toMatchObject({ revision: 2, generationModelsRevision: 1 });
+    expect(core.listJobs()).toHaveLength(0);
+  });
+  it("guards chat result reads/downloads with the trusted main frame and validated identities", async () => {
+    const submission = randomUUID(), untrusted = { ...event, sender: { id: 999 } };
+    await expect(electron.handlers.get(IPC.aiChatGenerationResult)!(untrusted, id, submission, "result")).rejects.toThrow("无权调用");
+    await expect(electron.handlers.get(IPC.aiChatGenerationDownload)!(untrusted, id, submission, "result")).rejects.toThrow("无权调用");
+    await expect(electron.handlers.get(IPC.aiChatGenerationResult)!(event, "bad-id", submission, "result")).rejects.toThrow();
+    expect(chatResults.result).not.toHaveBeenCalled(); expect(electron.showSaveDialog).not.toHaveBeenCalled();
+    await electron.handlers.get(IPC.aiChatGenerationResult)!(event, id, submission, "result");
+    expect(chatResults.result).toHaveBeenCalledExactlyOnceWith(id, submission, "result");
+  });
+  it("downloads a selected chat result through a native save dialog only, and does not treat cancel as success", async () => {
+    const submission = randomUUID(), handler = electron.handlers.get(IPC.aiChatGenerationDownload)!;
+    expect(await handler(event, id, submission, "result")).toBeNull(); expect(chatResults.download).not.toHaveBeenCalled();
+    electron.showSaveDialog.mockResolvedValue({ canceled: false, filePath: path.join(root, "original.png") });
+    expect(await handler(event, id, submission, "result")).toEqual({ path: path.join(root, "original.png") });
+    expect(chatResults.download).toHaveBeenCalledExactlyOnceWith(id, submission, "result", path.join(root, "original.png"));
+    expect(core.listJobs()).toEqual([]); expect(ensureAppReady).not.toHaveBeenCalled();
+  });
+  it("blocks unverified originals, duplicate dialogs and late saves after disposal", async () => {
+    const submission = randomUUID(), handler = electron.handlers.get(IPC.aiChatGenerationDownload)!;
+    chatResults.result.mockReturnValueOnce({ canDownload: false });
+    await expect(handler(event, id, submission, "result")).rejects.toThrow("原件尚未");
+    expect(electron.showSaveDialog).not.toHaveBeenCalled();
+    let release!: (value: unknown) => void;
+    electron.showSaveDialog.mockImplementation(() => new Promise(done => { release = done; }));
+    const first = handler(event, id, submission, "result");
+    await expect(handler(event, id, submission, "result")).rejects.toThrow("正在下载");
+    cleanup(); release({ canceled: false, filePath: path.join(root, "late.png") });
+    expect(await first).toBeNull(); expect(chatResults.download).not.toHaveBeenCalled();
+  });
+  it("does not continue a download if the original trusted page navigated while the save dialog was open", async () => {
+    electron.showSaveDialog.mockImplementation(async () => { (window.webContents.mainFrame as any).url = "https://other.invalid/"; return { canceled: false, filePath: path.join(root, "late.png") }; });
+    await expect(electron.handlers.get(IPC.aiChatGenerationDownload)!(event, id, randomUUID(), "result")).rejects.toThrow("页面已关闭或变化");
+    expect(chatResults.download).not.toHaveBeenCalled();
+  });
   it.each(["hidden", "minimized", "visible"] as const)("reveals the existing %s owner before initial paid confirmation without approving it", async state => {
     windowVisible = state === "visible"; windowMinimized = state === "minimized";
     const before = core.getProject(projectId), plan = store.generationPlan(id);
@@ -110,7 +261,8 @@ describe("paid AI plan IPC has a trusted frame plus native human confirmation", 
     await expect(submit()).rejects.toThrow();
     const options = electron.showMessageBox.mock.calls[0][1];
     expect(options.message).toContain("按本地草稿「目标项目」生成 1 条");
-    expect(options.message).toContain("同一项目创建本批专用执行会话");
+    expect(options.message).toContain("只通过官方 MCP 提交，不会改走网页或自动新建网页会话");
+    expect(options.message).not.toContain("需网页兼容时");
     expect(options.message).toContain("不切换原官方绑定");
     expect(options.detail).toContain("本地草稿：目标项目\n心影项目 ID：remote\n心影会话：session");
     expect(options).toMatchObject({ defaultId: 0, cancelId: 0 });
@@ -438,6 +590,22 @@ describe("paid AI plan IPC has a trusted frame plus native human confirmation", 
     expect(core.getJob(waiting.id)).toMatchObject({ status: "running", platformTaskId: `official:fixture-${waiting.id}` });
     expect(core.listJobsByKind("generation").map(job => job.id)).toEqual(jobs.map(job => job.id));
     expect(electron.showMessageBox).toHaveBeenCalledOnce(); expect(ensureAppReady).toHaveBeenCalledOnce();
+  });
+  it.each([false, true])("uses one native confirmation for scoped uploads when general upload permission is %s", async cloudAnalysis => {
+    const media = path.join(root, "reference.png"); fs.writeFileSync(media, "fixture-image");
+    const permissions = workspace.grant(id, { root, mode: "full-access", cloudAnalysis, platformUpload: false });
+    plans.save(id, { prompt: "@图1 产品", count: 1, materials: [{ kind: "file", path: media }], settings: { mode: "reference-to-video" } }, 1);
+    electron.showMessageBox.mockImplementation(async (_owner, options) => {
+      expect(options).toMatchObject({ defaultId: 0, cancelId: 0, buttons: ["取消", "确认上传并生成"] });
+      expect(options.detail).toContain("上传授权仅覆盖以上当前方案、当前版本和所列素材");
+      expect(options.detail).toContain("reference.png");
+      expect(core.listJobs()).toHaveLength(0); expect(store.latestSubmission(id)).toBeNull();
+      return { response: 1 };
+    });
+    const submitted = await submit(2); await runs.drain();
+    expect(runs.latest(id)).toMatchObject({ id: submitted.id, status: "submitted", uploadConsent: { scope: "confirmed-plan" } });
+    expect(store.getConversation(id).workspace).toEqual(permissions);
+    expect(core.listJobsByKind("generation")).toHaveLength(1); expect(electron.showMessageBox).toHaveBeenCalledOnce();
   });
   it("rechecks upload grants revoked while the native confirmation is open", async () => {
     const media = path.join(root, "reference.png"); fs.writeFileSync(media, "fixture-image");

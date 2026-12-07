@@ -17,7 +17,8 @@ describe("one declared model/mode selection for official execution and inspectio
     const task = job(); task.parameters.mode = "text-to-video";
     const before = structuredClone({ task, catalog });
     const result = planOfficialJob(task, context, catalog, properties);
-    expect(result).toMatchObject({ supported: true, body: { model_variant: text.model_variant, prompt: task.promptSnapshot, text: task.promptSnapshot } });
+    expect(result).toMatchObject({ supported: true, body: { model_variant: text.model_variant, prompt: task.promptSnapshot } });
+    if (result.supported) { expect(result.body).not.toHaveProperty("text"); expect(result.body).not.toHaveProperty("input"); }
     expect(inspectOfficialModelContract({ id: "local", modelName: model.model_name, mode: "text-to-video" }, catalog).modelVariant).toBe(text.model_variant);
     expect({ task, catalog }).toEqual(before);
   });

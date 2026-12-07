@@ -213,7 +213,7 @@ export async function resolveDirectorMaterialRouting(
   const fileMaterials = manifest.materials
     .map((material, index) => ({ material, index }))
     .filter((entry): entry is { material: DirectorFileMaterialInput; index: number } => entry.material.kind === "file");
-  const nativeImageAudit = service.directorUsesNativeImageAudit(manifest);
+  const nativeImageAudit = service.directorUsesDirectImageReferences(manifest);
   const officialImages = nativeImageAudit
     ? fileMaterials.filter(({ material }) => referenceMediaKindForPath(material.path) === "image") : [];
   const officialPaths = new Set(officialImages.map(({ material }) => path.resolve(material.path).toLowerCase()));
@@ -238,8 +238,9 @@ export async function resolveDirectorMaterialRouting(
   for (const { material, index } of fileMaterials) {
     const cached = cacheByPath.get(path.resolve(material.path).toLowerCase());
     if (!cached || cached.mediaKind === "audio") continue;
-    // The official switch handles image analysis/review. Do not run Jev or
-    // convert image references into separate portrait-library jobs first.
+    // Native image generation uses its own image-reference safety rules;
+    // Seedance video may instead use the official image-audit switch. Neither
+    // route needs Jev or a separate portrait-library job for these images.
     if (nativeImageAudit && cached.mediaKind === "image") continue;
 
     let containsPerson = material.containsPerson;

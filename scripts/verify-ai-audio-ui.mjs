@@ -114,7 +114,7 @@ app.whenReady().then(async()=>{
  };
  const window=new BrowserWindow({width:1440,height:1000,show:false,webPreferences:{preload:path.join(root,'dist-electron/main/preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
  const stamp=new Date().toISOString(),idle={phase:'idle',label:'',detail:'',pendingCount:0,current:null,total:null,startedAt:null};
- registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{sessionState:async()=>({status:'logged-in',accountLabel:'fixture',checkedAt:stamp})},{},{kick:()=>{throw Error('NO HEART GENERATION');}},{});
+ registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{},{kick:()=>{throw Error('NO HEART GENERATION');}},{});
  const release=registerAiIpc(window,ai);ipcMain.handle(IPC.updateState,()=>({status:'unsupported',currentVersion:'fixture',message:'isolated'}));
  const hashes=()=>fs.readdirSync(content).map(file=>[file,crypto.createHash('sha256').update(fs.readFileSync(path.join(content,file))).digest('hex')]);
  const provenance=()=>{

@@ -20,7 +20,11 @@ export interface AiStatus {
   model: typeof AI_MODEL;
   runtimeVersion: string;
   runtimeAvailable: boolean;
+  /** Engine process presence, not whether an AI operation is active. */
   running: boolean;
+  /** Point-in-time local AI activity. Requery before a lifecycle action; this
+   * is not a generation receipt, a quit permission or a replacement for drain. */
+  operationInProgress: boolean;
   supportedEfforts: string[];
   modelVerified: boolean;
   verificationNote: string;
@@ -31,6 +35,9 @@ export interface AiWorkspaceGrant {
   mode: AiPermissionMode;
   cloudAnalysis: boolean;
   platformUpload: boolean;
+  /** Explicit unified consent from the composer, including auxiliary audio
+   * analysis. Legacy full-access grants do not imply this additional consent. */
+  automaticAnalysis?: boolean;
 }
 export interface AiConversation {
   id: string;
@@ -39,6 +46,9 @@ export interface AiConversation {
   /** Pinned per AI conversation. Never follows another page's session switch. */
   generationTarget?: AiGenerationTarget | null;
   targetRevision?: number;
+  /** Only trusted human UI may change these; never loaded from chat/Skill text. */
+  generationModels?: import("./ai-generation-models").AiGenerationModels;
+  generationModelsRevision?: number;
   engineThreadId: string | null;
   workspace: AiWorkspaceGrant | null;
   /** undefined = automatic Seedance20; null = explicitly no Skill. */
@@ -52,19 +62,31 @@ export interface AiConversation {
   updatedAt: string;
 }
 /** Sidebar metadata only: never loads drafts, paths, grants or private engine IDs. */
-export type AiConversationSummary = Pick<AiConversation, "id" | "title" | "projectId" | "createdAt" | "updatedAt">;
-export interface AiConversationHistoryCursor { updatedAt: string; id: string; query: string }
-export interface AiConversationHistoryInput { query?: string; cursor?: AiConversationHistoryCursor }
-export interface AiConversationHistoryPage { items: AiConversationSummary[]; nextCursor: AiConversationHistoryCursor | null }
+export interface AiConversationOrganization { groupId?: string | null; pinned?: boolean; status?: "none" | "working" | "done"; color?: "none" | "blue" | "green" | "amber" | "purple" | "red" }
+export interface AiConversationGroup { id: string; name: string; pinned: boolean; count: number }
+export type AiConversationGroupChange = { action: "create"; name: string } | { action: "update"; id: string; name?: string; pinned?: boolean } | { action: "remove"; id: string; confirm: true };
+export type AiConversationSummary = Pick<AiConversation, "id" | "title" | "projectId" | "createdAt" | "updatedAt"> & AiConversationOrganization;
+export interface AiConversationHistoryCursor { updatedAt: string; id: string; query: string; deleted?: true; pinned?: boolean; groupId?: string | null }
+export interface AiConversationHistoryInput { query?: string; cursor?: AiConversationHistoryCursor; deleted?: boolean; groupId?: string | null }
+export interface AiConversationHistoryPage { items: AiConversationSummary[]; nextCursor: AiConversationHistoryCursor | null; groups?: AiConversationGroup[] }
+export interface AiConversationRemovalInput { ids: string[]; confirm: true }
 export interface AiMessage {
   id: string;
   conversationId: string;
   role: "user" | "assistant";
   text: string;
+  /** Exact local plan saved by this reply, not a paid submission receipt. */
+  planDelivery?: { planId: string; revision: number; prompt: string };
   /** Explicit answer-only retry; never an authorization to replay agent actions. */
   replyRetryOf?: string;
   /** Host-only maintenance entry, never an instruction to replay user work. */
-  operation?: "context-compaction";
+  operation?: "context-compaction" | "generation-delivery" | "quick-generation";
+  /** App-owned quick mode journal, not model approval or a retry instruction. */
+  quickGeneration?: import("./ai-quick-generation").AiQuickGenerationRecord;
+  /** Host-projected original tasks/results, never parsed from model text. */
+  generationDelivery?: AiChatGenerationDelivery;
+  /** Exact original-image quick edit. Written only by the trusted host. */
+  imageEdit?: import("./ai-image-edit").AiImageEditJournal;
   attachments?: AiAttachment[];
   status: "streaming" | "completed" | "failed" | "interrupted";
   createdAt: string;
@@ -76,8 +98,44 @@ export interface AiAttachment {
   kind: "image" | "video" | "audio" | "document" | "text" | "directory";
   size: number;
   sourceVersion: string;
+  /** Host-verified generated original. Used only to deduplicate draft imports. */
+  generatedResult?: { submissionId: string; resultId: string };
   /** Owned by a saved message; never a renderer-supplied filesystem path. */
   archive?: { messageId: string; sha256: string; createdAt: string };
+}
+export interface AiChatGenerationDelivery {
+  submissionId: string; revision: number; mediaKind: "image" | "video";
+  status: "submitting" | "generating" | "completed" | "attention";
+  jobs: Array<{ id: string; status: string; label: string; error?: string; errorCode?: string; officialTaskId?: number; canRefresh?: boolean;
+    inspection?: import("./official-receipt-inspection").OfficialReceiptInspection }>;
+  results: Array<{ id: string; name: string; mediaKind: "image" | "video"; createdAt?: string }>;
+}
+export interface AiChatGenerationResult {
+  id: string; name: string; mediaKind: "image" | "video";
+  previewUrl: string | null; canDownload: boolean;
+  posterUrl?: string | null;
+  /** Host-validated exact image original, loaded only on explicit detail view. */
+  originalImageUrl?: string | null;
+  canReedit?: boolean;
+  reeditIssue?: string;
+}
+export interface AiChatGenerationEditSource {
+  result: import("./contracts").PlatformResult;
+  initial: import("./contracts").ResultReuseInput;
+}
+/** Host-owned generated media from this AI conversation, across all history pages. */
+export interface AiConversationMediaCursor { messageId: string; resultId: string }
+export interface AiConversationMediaInput { kind?: "all" | "image" | "video"; query?: string; cursor?: AiConversationMediaCursor }
+export interface AiConversationMediaEntry {
+  messageId: string; submissionId: string; resultId: string; name: string; mediaKind: "image" | "video"; createdAt: string;
+  previewUrl: string | null; posterUrl?: string | null; canDownload: boolean; canReedit: boolean; issue?: string;
+}
+export interface AiConversationMediaPage {
+  conversationId: string; items: AiConversationMediaEntry[]; nextCursor: AiConversationMediaCursor | null; total: number;
+}
+export interface AiConversationMessagesInput { messageId: string; direction: "around" | "before" | "after" }
+export interface AiConversationMessagesPage {
+  conversationId: string; messages: AiMessage[]; executions?: AiExecutionRecord[]; olderCursor: string | null; newerCursor: string | null;
 }
 /** Exact draft snapshot and permutation; never accepts paths or new metadata. */
 export interface AiAttachmentOrder { expectedIds: string[]; attachmentIds: string[] }
@@ -98,7 +156,7 @@ export interface AiAttachmentArchivePreview {
   source: "archive"; sha256: string; createdAt: string;
   image?: AiImagePreview; file?: AiFileText; media?: AiMediaInfo;
 }
-export interface AiSendInput { conversationId: string; text: string; attachmentIds?: string[]; effort?: string; skillName?: string | null }
+export interface AiSendInput { conversationId: string; text: string; attachmentIds?: string[]; effort?: string; skillName?: string | null; expectedGenerationModelsRevision?: number }
 export interface AiConversationDetail {
   conversation: AiConversation; messages: AiMessage[]; executions?: AiExecutionRecord[]; olderCursor?: string | null;
   generationPlan?: AiGenerationPlan | null; generationSubmission?: AiGenerationSubmission | null;
@@ -157,8 +215,11 @@ export interface AiGenerationPlan {
   target: AiGenerationTarget; manifest: DirectorManifest; project: Project;
   workbenchVersion: string;
   targetRevision?: number;
+  generationModelsRevision?: number;
   sources: Array<{ path: string; stamp: string }>;
   materialLabels: string[]; authorizationCount: number;
+  /** Original associations retained across saves until remapped or explicitly reviewed. */
+  referenceReview?: { prompt: string; materials: DirectorManifest["materials"]; materialLabels: string[] };
   createdAt: string; updatedAt: string; appliedAt: string | null;
   /** A local undo invalidates prior workbench approval, not the proposal text. */
   workbenchRestoredAt?: string;
@@ -166,11 +227,20 @@ export interface AiGenerationPlan {
 export interface AiGenerationContext {
   target: AiGenerationTarget; project: Project; plan: AiGenerationPlan | null;
   planRevision: number; notes: string[];
+  generationModels?: import("./ai-generation-models").AiGenerationModels;
+  generationModelsRevision?: number;
 }
-/** Local, on-demand inspection of one saved plan entry. Never an upload or audit receipt. */
-export interface AiGenerationMaterialPreviewInput { requestId: string; revision: number; materialIndex: number }
+/** Local inspection of a saved plan entry or an explicitly selected editor draft. Never an upload/audit receipt. */
+export interface AiGenerationMaterialPreviewInput {
+  requestId: string; revision: number; materialIndex: number;
+  /** Human editor only: local draft inspection, still constrained by the workspace grant. */
+  draft?: { path: string; label: string };
+  thumbnail?: true;
+}
 export interface AiGenerationMaterialPreview {
   planId: string; revision: number; materialIndex: number; label: string; path: string;
+  sourceVersion?: string;
+  draft?: true;
   kind: "image" | "video" | "audio";
   image?: AiImagePreview;
   media?: AiMediaInfo;
@@ -202,12 +272,19 @@ export interface AiWorkbenchRestoration {
   submitted: false;
 }
 export interface AiGenerationSubmission {
+  /** Human-only new batch intent. Replaying this predecessor returns this batch. */
+  repeatedFromSubmissionId?: string;
+  /** Legacy audit record only; no longer a prerequisite for a new batch. */
+  priorSubmissionConsent?: { scope: "new-batch"; fingerprint: string; taskIds: number[] };
   id: string; conversationId: string; planId: string; planRevision: number; requestId: string;
+  /** App-owned native approval for this immutable plan and workspace only.
+   * Does not enable general platform uploads or survive permission changes. */
+  uploadConsent?: { scope: "confirmed-plan"; fingerprint: string };
   target: AiGenerationTarget; count: number;
   status: "running" | "submitted" | "attention" | "failed";
   stage: "preparing" | "authorizing" | "submitting" | "finished";
   authorizationJobIds: string[]; generationJobIds: string[];
-  jobs: Array<{ id: string; status: string; platformTaskId: string | null; engine: string; routeReason: string | null; error: string | null; receiptConfirmed?: boolean; canQueryOfficial?: boolean; canRecoverOfficial?: boolean;
+  jobs: Array<{ id: string; status: string; platformTaskId: string | null; engine: string; routeReason: string | null; error: string | null; receiptConfirmed?: boolean; canQueryOfficial?: boolean; canRecoverOfficial?: boolean; canInspectOfficial?: boolean;
     /** Current deterministic executor step, absent in legacy saved submissions. */
     progressLabel?: string;
     receiptTarget?: import("./generation-receipt-target").GenerationReceiptTargetCheck }>;
@@ -359,7 +436,7 @@ export interface AiScriptRun extends AiScriptConfirmation {
   message: string; createdAt: string; updatedAt: string; startedAt: string | null; finishedAt: string | null;
 }
 export interface AiDocumentText {
-  format: "pdf" | "docx" | "xlsx";
+  format: "pdf" | "docx" | "xlsx" | "pptx" | "zip";
   text: string;
   truncated: boolean;
   warnings: string[];
@@ -369,6 +446,8 @@ export interface AiDocumentText {
 export type AiDocumentSelection =
   | { kind: "pdf"; startPage: number; pageCount: number }
   | { kind: "xlsx"; startSheet: number; sheetCount: number }
+  | { kind: "pptx"; startSlide: number; slideCount: number }
+  | { kind: "zip"; startEntry: number; entryCount: number }
   | { kind: "docx" };
 export interface AiDocumentWindowOptions {
   selection: AiDocumentSelection; offset: number; maxCharacters: number;
@@ -425,6 +504,8 @@ export interface AiImagePreview {
   originalHeight: number;
   warnings: string[];
 }
+export type AiMediaPlaybackInput = { source: "workspace"; path: string; sourceVersion: string } | { source: "archive"; messageId: string; attachmentId: string };
+export interface AiMediaPlayback { token: string; url: string; type: string }
 export interface AiMediaInfo {
   path: string;
   kind: "image" | "video" | "audio";
@@ -501,8 +582,15 @@ export interface AiApi {
   conversations(): Promise<AiConversation[]>;
   conversationHistory(input?: AiConversationHistoryInput): Promise<AiConversationHistoryPage>;
   createConversation(projectId?: string): Promise<AiConversationDetail>;
+  removeConversations(input: AiConversationRemovalInput): Promise<string[]>;
+  restoreConversations(input: AiConversationRemovalInput): Promise<string[]>;
+  changeConversationGroup(input: AiConversationGroupChange): Promise<void>;
+  organizeConversation(id: string, input: AiConversationOrganization): Promise<AiConversationSummary>;
   conversation(id: string, beforeMessageId?: string): Promise<AiConversationDetail>;
-  updateConversation(id: string, input: { title?: string; draft?: string; skillName?: string | null }): Promise<AiConversation>;
+  conversationMedia(id: string, input?: AiConversationMediaInput): Promise<AiConversationMediaPage>;
+  conversationMessages(id: string, input: AiConversationMessagesInput): Promise<AiConversationMessagesPage>;
+  referenceChatMedia(conversationId: string, submissionId: string, resultId: string, expectedIds: string[]): Promise<AiConversation | null>;
+  updateConversation(id: string, input: { title?: string; draft?: string; skillName?: string | null; generationModels?: import("./ai-generation-models").AiGenerationModels; expectedGenerationModelsRevision?: number }): Promise<AiConversation>;
   creativeContext(conversationId: string): Promise<import("./ai-creative-context").AiCreativeContext>;
   changeCreativeContext(conversationId: string, input: import("./ai-creative-context").AiCreativeContextChange): Promise<import("./ai-creative-context").AiCreativeContext>;
   generationTarget(conversationId: string): Promise<AiGenerationTargetState>;
@@ -523,6 +611,7 @@ export interface AiApi {
   exportAttachmentArchive(conversationId: string, messageId: string, attachmentId: string): Promise<{ path: string } | null>;
   droppedFilePath(file: File): string;
   send(input: AiSendInput): Promise<void>;
+  quickGenerate(input: import("./ai-quick-generation").AiQuickGenerationInput): Promise<import("./ai-quick-generation").AiQuickGenerationResult>;
   retryReply(conversationId: string, messageId: string): Promise<void>;
   compactContext(conversationId: string, confirm: true): Promise<void>;
   interrupt(conversationId: string): Promise<void>;
@@ -541,6 +630,7 @@ export interface AiApi {
   removeSkill(name: string): Promise<AiSkill[]>;
   pickWorkspace(conversationId: string): Promise<AiWorkspaceGrant | null>;
   configureWorkspace(conversationId: string, grant: AiWorkspaceGrant): Promise<AiWorkspaceGrant>;
+  setFullAccess(conversationId: string, enabled: boolean): Promise<AiWorkspaceGrant | null>;
   revokeWorkspace(conversationId: string): Promise<void>;
   listFiles(conversationId: string, path?: string, cursor?: string): Promise<AiDirectoryPage>;
   searchFiles(conversationId: string, query: string): Promise<{ files: AiFileEntry[]; truncated: boolean }>;
@@ -561,6 +651,8 @@ export interface AiApi {
   restoreTextBackup(conversationId: string, backupId: string, expectedVersion: string): Promise<AiTextChangeResult>;
   viewImage(conversationId: string, path: string): Promise<AiImagePreview>;
   inspectMedia(conversationId: string, path: string): Promise<AiMediaInfo>;
+  openMediaPlayback(conversationId: string, source: AiMediaPlaybackInput): Promise<AiMediaPlayback>;
+  closeMediaPlayback(conversationId: string, token: string): Promise<void>;
   videoFrame(conversationId: string, path: string, seconds: number): Promise<AiImagePreview>;
   videoStoryboard(conversationId: string, path: string, options: AiVideoStoryboardOptions): Promise<AiVideoStoryboard>;
   fileAudit(conversationId: string): Promise<AiFileAccess[]>;
@@ -568,12 +660,23 @@ export interface AiApi {
   previewGenerationMaterial(conversationId: string, input: AiGenerationMaterialPreviewInput): Promise<AiGenerationMaterialPreview>;
   cancelGenerationMaterialPreview(conversationId: string, requestId: string): Promise<void>;
   saveGenerationPlan(conversationId: string, input: AiGenerationPlanInput, expectedRevision: number): Promise<AiGenerationPlan>;
+  confirmGenerationPlanReferences(conversationId: string, expectedRevision: number): Promise<AiGenerationPlan>;
   applyGenerationPlan(conversationId: string, revision: number, confirm: true): Promise<AiGenerationPlanApplication>;
   workbenchBackups(conversationId: string, cursor?: string): Promise<AiWorkbenchBackupPage>;
   previewWorkbenchBackup(conversationId: string, backupId: string): Promise<AiWorkbenchBackupPreview>;
   restoreWorkbenchBackup(conversationId: string, backupId: string, token: string, confirm: true): Promise<AiWorkbenchRestoration>;
   submitGenerationPlan(conversationId: string, revision: number, confirm: true): Promise<AiGenerationSubmission>;
+  repeatGenerationPlan(conversationId: string, revision: number, previousSubmissionId: string, confirm: true): Promise<{ plan: AiGenerationPlan; submission: AiGenerationSubmission }>;
   generationSubmission(conversationId: string): Promise<AiGenerationSubmission | null>;
+  chatGenerationResult(conversationId: string, submissionId: string, resultId: string): Promise<AiChatGenerationResult>;
+  editChatGenerationResult(conversationId: string, submissionId: string, resultId: string): Promise<AiChatGenerationEditSource>;
+  reuseChatGenerationResult(conversationId: string, submissionId: string, resultId: string, input: import("./contracts").ResultReuseInput): Promise<import("./contracts").GenerationBatch>;
+  reuseChatGenerationState(conversationId: string, submissionId: string, resultId: string, requestId: string): Promise<{ batch: import("./contracts").GenerationBatch | null; pending: boolean }>;
+  referenceChatImageForEdit(conversationId: string, submissionId: string, resultId: string, requestId: string, reference: import("./ai-chat-references").AiChatImageReference): Promise<ReferenceAsset[]>;
+  quickEditChatImage(conversationId: string, submissionId: string, resultId: string, input: import("./ai-image-edit").AiImageEditInput): Promise<import("./ai-image-edit").AiImageEditState>;
+  quickEditChatImageState(conversationId: string, submissionId: string, resultId: string, requestId: string): Promise<import("./ai-image-edit").AiImageEditState>;
+  referenceChatImage(conversationId: string, submissionId: string, resultId: string, expectedAttachmentIds: string[]): Promise<AiConversation | null>;
+  downloadChatGenerationResult(conversationId: string, submissionId: string, resultId: string): Promise<{ path: string } | null>;
   generationReceiptCandidates(conversationId: string, submissionId: string, jobId: string, cursor?: number): Promise<import("./generation-reconciliation").OfficialSubmissionCandidatePage>;
   reconcileGenerationReceipt(conversationId: string, submissionId: string, jobId: string, selectionId: string): Promise<AiGenerationSubmission>;
   continueGenerationSubmission(conversationId: string, submissionId: string, confirm: true): Promise<AiGenerationSubmission>;

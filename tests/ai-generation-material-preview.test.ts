@@ -9,6 +9,7 @@ import { createAppPaths } from "../src/core/paths";
 import { AiStore } from "../src/main/ai/store";
 import { AiWorkspaceService } from "../src/main/ai/workspace";
 import { AiGenerationPlanService } from "../src/main/ai/generation-plan";
+import sharp from "sharp";
 import type { AiGenerationPlan, AiGenerationPlanInput } from "../src/shared/ai-contracts";
 import type { AiMediaReader } from "../src/main/ai/media";
 
@@ -41,6 +42,38 @@ describe("saved generation material local preview", () => {
     expect(media.image).toHaveBeenCalledOnce(); expect(media.probe).not.toHaveBeenCalled(); expect(media.endpoint).not.toHaveBeenCalled();
     expect(core.getProject(projectId)).toEqual(before); expect(core.listReferences(projectId)).toEqual([]); expect(core.listJobs()).toEqual([]);
     expect(store.getConversation(id).workspace).toEqual(grant); expect(store.generationPlan(id)).toEqual(plan);
+  });
+  it("previews a reordered draft by exact path and label without saving or using the old index", async () => {
+    const before = store.generationPlan(id);
+    const result = await plans.previewMaterial(id, { requestId: randomUUID(), revision: 1, materialIndex: 0, draft: { path: plan.sources[1].path, label: "@视频1" } });
+    expect(result).toMatchObject({ path: plan.sources[1].path, materialIndex: 0, label: "@视频1", kind: "video", draft: true });
+    expect(media.endpoint).toHaveBeenCalledOnce(); expect(media.image).not.toHaveBeenCalled();
+    expect(store.generationPlan(id)).toEqual(before); expect(core.listJobs()).toEqual([]);
+  });
+  it("can inspect a newly selected draft file under the existing grant, not a saved replacement", async () => {
+    const selected = path.join(content, "替换.png"); fs.writeFileSync(selected, "synthetic selected file");
+    const result = await plans.previewMaterial(id, { requestId: randomUUID(), revision: 1, materialIndex: 0, draft: { path: selected, label: "@图1" } });
+    expect(result).toMatchObject({ path: selected, draft: true }); expect(store.generationPlan(id)).toEqual(plan);
+    expect(core.listReferences(projectId)).toEqual([]); expect(core.listJobs()).toEqual([]);
+  });
+  it("rejects out-of-workspace draft reads, mismatched media labels and changed saved sources", async () => {
+    const read = (file: string, label = "@图1") => plans.previewMaterial(id, { requestId: randomUUID(), revision: 1, materialIndex: 0, draft: { path: file, label } });
+    await expect(read(path.join(root, "outside.png"))).rejects.toThrow();
+    await expect(read(plan.sources[1].path)).rejects.toThrow("类型与预览编号不一致");
+    fs.appendFileSync(plan.sources[0].path, "changed"); await expect(read(plan.sources[0].path)).rejects.toThrow("源素材已变化");
+    expect(media.image).not.toHaveBeenCalled(); expect(media.endpoint).not.toHaveBeenCalled();
+  });
+  it("returns bounded actual thumbnail pixels without altering the original or calling a model", async () => {
+    const jpeg = await sharp({ create: { width: 720, height: 1280, channels: 3, background: "#396f8c" } }).jpeg().toBuffer();
+    vi.mocked(media.image).mockResolvedValueOnce({ ...decoded, data: jpeg.toString("base64"), width: 720, height: 1280 });
+    const result = await plans.previewMaterial(id, { requestId: randomUUID(), revision: 1, materialIndex: 0, thumbnail: true, draft: { path: plan.sources[0].path, label: "@图1" } });
+    expect(result.image?.height).toBe(240); expect(result.image?.width).toBe(135);
+    const metadata = await sharp(Buffer.from(result.image!.data, "base64")).metadata(); expect(metadata.height).toBe(240);
+    expect(store.generationPlan(id)).toEqual(plan); expect(core.listJobs()).toEqual([]);
+  });
+  it("does not decode or transcribe audio to show its thumbnail", async () => {
+    const result = await plans.previewMaterial(id, { requestId: randomUUID(), revision: 1, materialIndex: 2, thumbnail: true, draft: { path: plan.sources[2].path, label: "@音频1" } });
+    expect(result.kind).toBe("audio"); expect(result.media).toBeUndefined(); expect(media.probe).not.toHaveBeenCalled(); expect(media.image).not.toHaveBeenCalled();
   });
   it("previews a video's first decoded frame, not all frames, a cloud call or a portrait audit", async () => {
     const result = await preview(1);

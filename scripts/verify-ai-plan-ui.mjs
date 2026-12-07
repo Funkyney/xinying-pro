@@ -69,11 +69,11 @@ app.whenReady().then(async()=>{
  let cacheDialogs=0,cacheRecycles=0,approveCache=false;
  shell.trashItem=async file=>{if(file===fixtureCache){cacheRecycles++;fs.renameSync(file,path.join(fixtureRecycle,'python-runtime-cache'));return;}if(path.dirname(file)!==content)throw Error('Trash must stay in fixture');fs.renameSync(file,path.join(fixtureRecycle,path.basename(file)));};
  const fakeOfficial={submitIfSupported:async job=>{fakeDispatches++;core.recordJobExecutionState(job.id,{executionEngine:'official-mcp'});return {status:'running',platformTaskId:'official:isolated-'+job.id,message:'Fixture receipt only; no network'};},inspect:async()=>{throw Error('Result polling must not occur');}};
- const fakeWorker=new JobWorker(core,{},action=>action(),undefined,null,fakeOfficial,job=>ai.generationSubmissions.assertJobAllowed(job));
+ const fakeWorker=new JobWorker(core,fakeOfficial,job=>ai.generationSubmissions.assertJobAllowed(job));
  ai.configureGenerationExecution(core,{ensureAppReady:async()=>({ready:true}),timeoutMs:10000,sleep:async()=>{await fakeWorker.processQueue();}});
  const window=new BrowserWindow({width:1440,height:1000,show:false,webPreferences:{preload:path.join(root,'dist-electron/main/preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  dialog.showMessageBox=async(_window,options)=>{if(['选择心影会话','新建心影会话'].includes(options.title)){if(options.defaultId!==0||options.cancelId!==0)throw Error('Target must default to cancel');targetDialogs++;return {response:approveTarget?1:0,checkboxChecked:false};}if(options.title==='确认本地文件整理'){if(options.defaultId!==0||options.cancelId!==0)throw Error('Must default to cancel');fileDialogs++;return {response:approveFiles?1:0,checkboxChecked:false};}if(['确认修改本地文件','确认恢复文件副本'].includes(options.title)){textDialogs++;return {response:approveText?1:0,checkboxChecked:false};}if(options.title==='确认心影生成（可能扣费）'){generationDialogs++;return {response:approveGeneration?1:0,checkboxChecked:false};}if(options.title!=='填入生成工作台')throw Error('Unexpected native dialog');dialogs++;return {response:1,checkboxChecked:false};};
- registerIpcHandlers(window,core,platform,adapter,extension, {kick:()=>{submissions++;throw Error('NO SUBMISSION PERMITTED IN FIXTURE');}},{});
+ registerIpcHandlers(window,core,platform,extension, {kick:()=>{submissions++;throw Error('NO SUBMISSION PERMITTED IN FIXTURE');}},{});
  registerAiIpc(window,ai);
  const originalMessageBox=dialog.showMessageBox;
  dialog.showMessageBox=async(target,options)=>{if(options.title!=='重置 Python 私有缓存')return originalMessageBox(target,options);if(options.defaultId!==0||options.cancelId!==0)throw Error('Cache confirmation must default to cancel');cacheDialogs++;return {response:approveCache?1:0};};
@@ -364,7 +364,7 @@ try {
   await app.evaluate(() => globalThis.fixture.allowFakeGeneration());
   await page.getByRole("button", { name: "确认生成", exact: true }).click();
   await page.getByText("已提交心影", { exact: true }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "本版已确认", exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "再生成一批", exact: true }).isDisabled(), false);
   const submitted = await app.evaluate(() => {
     const {ai,id,core,stats,generationStats}=globalThis.fixture;
     return {submission:ai.generationSubmissions.latest(id),stats:stats(),generationStats:generationStats(),jobs:core.listJobsByKind('generation').map(job=>({id:job.id,prompt:job.promptSnapshot,names:job.references.map(item=>item.name)}))};

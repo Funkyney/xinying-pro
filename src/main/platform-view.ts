@@ -7,6 +7,8 @@ import { classifyPlatformNavigation } from "./platform-navigation";
 import { AsyncOperationQueue } from "./async-operation-queue";
 import { backgroundAutomationBounds } from "./platform-layout";
 import { webGenerationUrl } from "./web-generation-url";
+import { websiteHistoryRequestScript, type WebsiteHistoryQuery } from "./website-history-bridge";
+import { AppError } from "../core/errors";
 
 const ALLOWED_HOSTS = [
   "blueaivideo.com",
@@ -36,7 +38,8 @@ function isSafeExternalUrl(rawUrl: string): boolean {
 }
 
 export class PlatformViewManager {
-  readonly view: WebContentsView;
+  private optionalView: WebContentsView | null = null;
+  private destroyed = false;
   private visible = false;
   private automationDepth = 0;
   private readonly automationQueue = new AsyncOperationQueue();
@@ -68,8 +71,15 @@ export class PlatformViewManager {
     private readonly selectors: SelectorPack,
     private readonly onLoginCompleted?: () => void,
     private readonly onAutomationStateChanged?: (state: PlatformAutomationState) => void,
-  ) {
-    this.view = new WebContentsView({
+  ) {}
+
+  /** The website is an optional, user-opened tool, not a hidden prerequisite
+   * for the official MCP client. Do not start its session, renderer or network
+   * merely because the app opened or changed a native page. */
+  get view(): WebContentsView {
+    if (this.destroyed) throw new Error("心影原网页已关闭");
+    if (this.optionalView) return this.optionalView;
+    const view = new WebContentsView({
       webPreferences: {
         partition: "persist:xinying-platform",
         contextIsolation: true,
@@ -78,11 +88,12 @@ export class PlatformViewManager {
         webSecurity: true,
       },
     });
-    window.contentView.addChildView(this.view);
-    this.view.setVisible(false);
+    this.optionalView = view;
+    this.window.contentView.addChildView(view);
+    view.setVisible(false);
     this.configureSecurity();
-    this.observeLoginNavigation(this.view.webContents);
-    void this.view.webContents.loadURL(selectors.baseUrl);
+    this.observeLoginNavigation(view.webContents);
+    return view;
   }
 
   private configureSecurity(): void {
@@ -204,6 +215,12 @@ export class PlatformViewManager {
   }
 
   show(): void {
+    const contents = this.view.webContents;
+    if (!contents.getURL() || contents.getURL() === "about:blank") {
+      // A manual visibility action still opens the original site. Handle a
+      // failed navigation locally; it must not become an unhandled rejection.
+      void contents.loadURL(this.selectors.baseUrl).catch(() => undefined);
+    }
     this.visible = true;
     this.syncVisibility();
   }
@@ -268,9 +285,11 @@ export class PlatformViewManager {
         startedAt: new Date().toISOString(),
       });
       this.automationDepth += 1;
-      this.syncVisibility();
-      await new Promise((resolve) => setTimeout(resolve, 100));
       try {
+        const view = this.view;
+        this.syncVisibility();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (!view.webContents.getURL() || view.webContents.getURL() === "about:blank") await view.webContents.loadURL(this.selectors.baseUrl);
         return await operation();
       } finally {
         this.automationDepth = Math.max(0, this.automationDepth - 1);
@@ -292,11 +311,11 @@ export class PlatformViewManager {
     // Review polling is opportunistic. Never make a user-requested platform
     // operation wait behind a newly scheduled background check, and do not
     // take over the page while the user is viewing the original site.
-    if (this.visible || this.automationState.phase !== "idle" || this.pendingAutomationCount > 0) return undefined;
+    if (!this.optionalView || this.visible || this.automationState.phase !== "idle" || this.pendingAutomationCount > 0) return undefined;
     return this.automationQueue.run(async () => {
       // A foreground operation may have been queued while this callback was
       // waiting for the shared page. Yield to it instead of starting the poll.
-      if (this.visible || this.automationState.phase !== "idle" || this.pendingAutomationCount > 0) return undefined;
+      if (!this.optionalView || this.visible || this.automationState.phase !== "idle" || this.pendingAutomationCount > 0) return undefined;
       this.automationDepth += 1;
       this.syncVisibility();
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -310,6 +329,7 @@ export class PlatformViewManager {
   }
 
   private syncVisibility(): void {
+    if (!this.optionalView) return;
     if (this.visible) {
       this.view.setBounds(this.bounds);
       this.view.setVisible(true);
@@ -353,11 +373,38 @@ export class PlatformViewManager {
   }
 
   async reload(): Promise<void> {
-    this.view.webContents.reload();
+    if (!this.optionalView) await this.openPlatform();
+    else this.optionalView.webContents.reload();
   }
 
   currentUrl(): string {
-    return this.view.webContents.getURL();
+    return this.optionalView?.webContents.getURL() ?? "";
+  }
+
+  /** Explicit history browsing only. Independent of the automation viewport,
+   * MCP transport, submission queue and target. Never navigate an existing page. */
+  async readWebsiteHistory(query: WebsiteHistoryQuery): Promise<unknown> {
+    const script = websiteHistoryRequestScript(query);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const failed = () => new AppError("WEBSITE_HISTORY_READ_FAILED", "官网历史查询失败或超时，请稍后刷新；未切换会话或提交生成。");
+    let result: { ok?: boolean; code?: string; data?: unknown };
+    try {
+      result = await Promise.race([
+        (async () => {
+          const contents = this.view.webContents;
+          if (!contents.getURL() || contents.getURL() === "about:blank") await contents.loadURL(this.selectors.baseUrl);
+          return contents.executeJavaScript(script);
+        })(),
+        new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(failed()), 20_000); }),
+      ]);
+    } catch { throw failed(); }
+    finally { if (timer) clearTimeout(timer); }
+    if (result?.ok !== true) {
+      const login = result?.code === "WEBSITE_HISTORY_LOGIN_REQUIRED";
+      throw new AppError(login ? "WEBSITE_HISTORY_LOGIN_REQUIRED" : "WEBSITE_HISTORY_READ_FAILED", login
+        ? "请先登录官网历史通道（与 MCP 授权独立）；不会影响 MCP 生成。" : "官网历史查询失败，请稍后刷新；未切换会话或提交生成。");
+    }
+    return result.data;
   }
 
   captureNextDownload(outputDirectory: string, prefix: string, timeoutMs = 120_000): Promise<string> {
@@ -387,6 +434,8 @@ export class PlatformViewManager {
       this.pendingDownload.reject(new Error("心影页面已关闭，下载已取消"));
       this.pendingDownload = null;
     }
-    if (!this.view.webContents.isDestroyed()) this.view.webContents.close();
+    if (this.optionalView && !this.optionalView.webContents.isDestroyed()) this.optionalView.webContents.close();
+    this.optionalView = null;
+    this.destroyed = true;
   }
 }

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { Script } from "node:vm";
 import { _electron as electron } from "playwright-core";
 import sharp from "sharp";
 
@@ -27,8 +28,8 @@ protocol.registerSchemesAsPrivileged([{scheme:'xinying-media',privileges:{standa
 app.whenReady().then(async()=>{
  session.defaultSession.webRequest.onBeforeRequest((details,callback)=>callback({cancel:/^https?:/.test(details.url)}));
  const buffers={
-  'https://media.example/original-portrait.png':await sharp({create:{width:720,height:1280,channels:4,background:{r:24,g:57,b:76,alpha:.35}}}).png().toBuffer(),
-  'https://media.example/original-landscape.png':await sharp({create:{width:1280,height:720,channels:4,background:{r:186,g:152,b:94,alpha:.6}}}).png().toBuffer()
+  'https://test.bluemediacdn.com/original-portrait.png':await sharp({create:{width:720,height:1280,channels:4,background:{r:24,g:57,b:76,alpha:.35}}}).png().toBuffer(),
+  'https://test.bluemediacdn.com/original-landscape.png':await sharp({create:{width:1280,height:720,channels:4,background:{r:186,g:152,b:94,alpha:.6}}}).png().toBuffer()
  };
  const referenceFiles={};
  for(const [index,name] of ['ref-a','ref-b','ref-c','ref-d'].entries()){
@@ -36,7 +37,7 @@ app.whenReady().then(async()=>{
  }
  let referencePick=[],uploads=[];
  let downloads=0;
- globalThis.fetch=async input=>{const value=buffers[String(input)];if(!value)throw Error('NO EXTERNAL NETWORK IN FIXTURE');downloads++;return new Response(value,{headers:{'Content-Type':'image/png'}});};
+ globalThis.fetch=async input=>{const value=buffers[String(input).split('?')[0]];if(!value)throw Error('NO EXTERNAL NETWORK IN FIXTURE');downloads++;return new Response(value,{headers:{'Content-Type':'image/png'}});};
  const paths=createAppPaths(path.join(temporary,'pro-data')),db=new XinyingDatabase(paths.databasePath),core=new XinyingService(db,paths);
  const stamp=new Date().toISOString(),url='https://blueaivideo.com/avpAgent?projectId=remote-project&sessionId=image-session';
  core.syncPlatformCatalog({workspaces:[{id:'space',name:'隔离空间',kind:'personal',description:'',available:true,isCurrent:true,sortOrder:0,lastSeenAt:stamp}],projects:[{id:'catalog',workspaceId:'space',name:'官方生图验收',shortId:'fixture',remoteId:'remote-project',homeUrl:url,available:true,isCurrent:true,sortOrder:0,lastSeenAt:stamp}],currentWorkspaceId:'space',currentProjectId:'catalog',customerOptions:[],creationTypeOptions:[],syncedAt:stamp});
@@ -44,6 +45,8 @@ app.whenReady().then(async()=>{
   modelName:'GPT Image 2.5 Flare',mode:'image-generation',aspectRatio:'16:9',resolution:'2K',networkEnabled:false,autoPortraitAudit:true,smartBalance:false,duration:5,videoFormat:'mov',imageBackground:'opaque'});
  const store=new AiStore(db,{available:()=>false,encrypt:x=>x,decrypt:x=>x}),ai=new AiDirectorService(store,new AiRuntime(path.join(temporary,'private-ai')),undefined,core);
  const id=store.create(project.id).conversation.id;
+ const choices=store.ensureGenerationModels(id);
+ store.setGenerationModels(id,{...choices.generationModels,imageModel:'GPT Image 2.5 Flare'},choices.generationModelsRevision);
  const prompt='  产品摄影，保留金属纹理与完整中文原文。\\n不改写提示词，不上传、不调用模型。';
  ai.generationPlans.save(id,{prompt,count:3,materials:[],settings:{mode:'image-generation',imageBackground:'transparent'}},0);
  const context={context_ref:'fixture-context',project_id:'remote-project',avp_session_id:'image-session',mode:'capability'};
@@ -56,14 +59,22 @@ app.whenReady().then(async()=>{
  const transport={reset(){},async callTool(name,args={}){
   if(name==='get_current_context')return {active_context:context};
   if(name==='create_runtime_lease')return {lease_id:'fixture-only'};
+  if(name==='blue_query_api_docs'&&args.api_code==='material_detail')return {data:{
+   api_code:'material_detail',operation:'query',
+   request_schema:{type:'object',required:['material_id'],properties:{material_id:{type:'integer',minimum:1}},additionalProperties:false},
+   response_schema:{type:'object',required:['data'],properties:{data:{
+    type:'object',required:['material_id','material_type'],properties:{material_id:{type:'integer',minimum:1},material_type:{type:'string',enum:['image']}}
+   }}}
+  }};
+  if(name==='blue_exec_api'&&args.api_code==='material_detail')return {data:{material_id:args.body.material_id,material_type:'image'}};
   if(name==='blue_query_api_docs')return {data:{api_code:args.api_code,operation:args.api_code==='t2v_session_task_create'?'create':'query',request_schema:{properties:args.api_code==='model_list'?{select_tag_list:{}}:args.api_code==='task_detail'?{project_id:{},task_ids:{}}:fields}}};
   if(name==='blue_exec_api'&&args.api_code==='model_list'){if(JSON.stringify(args.body)!==JSON.stringify({select_tag_list:['图像生成']}))throw Error('Wrong image category');return {data:{models:[model]}};}
   if(name==='blue_exec_api'&&args.api_code==='t2v_session_task_create'){creates++;bodies.push(structuredClone(args.body));return {data:{id:800+creates,data:{base_task_id:900+creates,project_id:'remote-project'}}};}
-  if(name==='blue_exec_api'&&args.api_code==='task_detail'){queries++;return {data:[{task_id:args.body.task_ids[0],event_id:args.body.task_ids[0]-100,status:'SUCCESS',artifacts:Object.keys(buffers).map(url=>({state:'ready',media_type:'image',url}))}]};}
+  if(name==='blue_exec_api'&&args.api_code==='task_detail'){queries++;return {data:[{task_id:args.body.task_ids[0],event_id:args.body.task_ids[0]-100,status:'SUCCESS',artifacts:Object.keys(buffers).map(url=>({state:'ready',media_type:'image',url:url+'?task='+args.body.task_ids[0]}))}]};}
   throw Error('Unexpected fixture API '+name+' '+args.api_code);
  }};
  const official=new OfficialMcpService(core,{store:{available:()=>true,read:()=>({clientId:'fixture-client'})},connecting:false},{available:async()=>true,upload:async file=>{const id=600+uploads.length;uploads.push({id,file,hash:require('node:crypto').createHash('sha256').update(fs.readFileSync(file)).digest('hex')});return id;},install:()=>{throw Error('NO INSTALL');}},transport,job=>ai.generationSubmissions.assertJobAllowed(job));
- const worker=new JobWorker(core,{submitGeneration:()=>{throw Error('NO VIDEO BROWSER');}},action=>action(),undefined,null,official,job=>ai.generationSubmissions.assertJobAllowed(job));
+ const worker=new JobWorker(core,official,job=>ai.generationSubmissions.assertJobAllowed(job));
  ai.configureGenerationExecution(core,{ensureAppReady:async()=>({ready:true}),timeoutMs:10000,sleep:async()=>{await worker.processQueue();}});
  const window=new BrowserWindow({width:1440,height:1000,show:false,webPreferences:{preload:path.join(root,'dist-electron/main/preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  dialog.showMessageBox=async(_window,options)=>{
@@ -73,9 +84,11 @@ app.whenReady().then(async()=>{
   dialogs++;return {response:allow?1:0};
  };
  const exports=path.join(temporary,'exports');fs.mkdirSync(exports);
- dialog.showOpenDialog=async(_window,options)=>{if(options.title.includes('参考图')){const selected=referencePick;referencePick=[];return {canceled:!selected.length,filePaths:selected.map(name=>referenceFiles[name])};}if(!options.title.includes('保存文件夹'))throw Error('Unexpected folder dialog');return {canceled:false,filePaths:[exports]};};
+ dialog.showOpenDialog=async(_window,options)=>{if(options.title.includes('参考图')||['添加重新编辑参考素材','替换参考素材（保留当前位置）'].includes(options.title)){const selected=referencePick;referencePick=[];return {canceled:!selected.length,filePaths:selected.map(name=>referenceFiles[name])};}if(!options.title.includes('保存文件夹'))throw Error('Unexpected folder dialog');return {canceled:false,filePaths:[exports]};};
  const idle={phase:'idle',label:'',detail:'',pendingCount:0,current:null,total:null,startedAt:null};
- registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{sessionState:async()=>({status:'logged-in',accountLabel:'隔离验收',checkedAt:stamp}),listPlatformConversations:async()=>[]},{},worker,{});
+ registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{},worker,{});
+ // Read the real catalog projection against this fixture-only transport.
+ ipcMain.removeHandler(IPC.generationCapabilities);ipcMain.handle(IPC.generationCapabilities,(_event,mode)=>official.generationCapabilities(mode));
  registerAiIpc(window,ai);ipcMain.handle(IPC.updateState,()=>({status:'unsupported',currentVersion:'fixture',message:'隔离验收'}));
  protocol.handle('xinying-media',request=>{const file=new URL(request.url).searchParams.get('path');if(!file||!path.resolve(file).startsWith(path.resolve(temporary)+path.sep))return new Response(null,{status:403});return new Response(fs.readFileSync(file),{headers:{'Content-Type':'image/png'}});});
  globalThis.fixture={ai,allow:(value=true)=>{allow=value;},process:()=>worker.processQueue(),refresh:async()=>{await worker.refreshGenerationJobs();},stats:()=>({creates,queries,dialogs,downloads,bodies,prompt,project:core.getProject(project.id),submission:ai.generationSubmissions.latest(id),jobs:core.listJobsByKind('generation'),results:core.listResults(project.id),exports:fs.readdirSync(exports).map(name=>path.join(exports,name)),expected:Object.entries(buffers).map(([url,data])=>({url,sha:require('node:crypto').createHash('sha256').update(data).digest('hex')}))}),shutdown:async()=>{await ai.shutdown();db.close();}};
@@ -84,6 +97,10 @@ app.whenReady().then(async()=>{
  // result array. Sample on the normal event loop, never re-enter that query.
  const sampleStats=globalThis.fixture.stats;
  globalThis.fixture.stats=()=>new Promise((resolve,reject)=>setImmediate(()=>{try{resolve(sampleStats());}catch(error){reject(error);}}));
+ for(const name of ['background','refresh','process']){
+  const action=globalThis.fixture[name];
+  globalThis.fixture[name]=()=>new Promise((resolve,reject)=>setImmediate(()=>{Promise.resolve().then(()=>action()).then(resolve,reject);}));
+ }
  globalThis.fixture.pickReferences=names=>{referencePick=names;};
  globalThis.fixture.uploads=()=>uploads;
  await window.loadFile(path.join(root,'dist/index.html'));
@@ -92,14 +109,16 @@ app.on('window-all-closed',()=>app.quit());
 `);
 let app, page;
 try {
-  app = await electron.launch({ args: [entry], cwd: root, env: { ...process.env, XINYING_DISABLE_AUTO_UPDATE: "1" } });
+  new Script(fs.readFileSync(entry, "utf8"), { filename: entry });
+  app = await electron.launch({ args: [entry], cwd: root, timeout: 30_000, env: { ...process.env, XINYING_DISABLE_AUTO_UPDATE: "1" } });
   page = await app.firstWindow(); page.setDefaultTimeout(15_000);
   const errors = []; page.on("pageerror", error => errors.push(error.message));
   await page.getByRole("button", { name: "更多", exact: true }).click();
   await page.getByRole("button", { name: "AI 导演", exact: true }).click();
   await page.getByRole("textbox", { name: "生成方案提示词", exact: true }).waitFor();
   const plan = page.getByRole("region", { name: "可编辑生成方案" });
-  assert.equal(await plan.getByLabel("图片模型", { exact: true }).inputValue(), "GPT Image 2.5 Flare");
+  assert.equal(await page.getByLabel("生图模型", { exact: true }).inputValue(), "GPT Image 2.5 Flare");
+  assert.ok((await plan.locator('.studio-model-picker').innerText()).includes('GPT Image 2.5 Flare'));
   assert.equal(await plan.getByLabel("图片背景", { exact: true }).inputValue(), "transparent");
   assert.equal(await plan.getByText("生成声音", { exact: true }).count(), 0);
   const screenshots = []; fs.mkdirSync(path.join(root, "test-results"), { recursive: true });
@@ -149,6 +168,7 @@ try {
   assert.ok(state.results.every(result => result.mediaKind === "image"));
   await page.getByRole("button", { name: "结果库", exact: true }).click();
   await page.locator(".result-card").first().waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.result-card').length === 6);
   assert.equal(await page.locator(".result-card").count(), 6);
   await page.getByRole("button", { name: "全选当前分类", exact: true }).click();
   await page.getByRole("button", { name: "批量下载原片", exact: true }).click();
@@ -183,7 +203,7 @@ try {
   const editor = viewer.getByRole("group", { name: "重新编辑参数" });
   assert.equal(await editor.getByLabel("图片模型", { exact: true }).inputValue(), "GPT Image 2.5 Flare");
   assert.equal(await editor.getByLabel("图片背景", { exact: true }).inputValue(), "transparent");
-  assert.equal(await editor.getByLabel("自动图片人像审核", { exact: true }).isChecked(), true);
+  assert.equal(await editor.getByLabel("自动图片人像审核", { exact: true }).count(), 0);
   assert.equal(await editor.getByText("生成声音", { exact: true }).count(), 0);
   assert.equal(await editor.getByText("时长（秒）", { exact: true }).count(), 0);
   assert.equal(await editor.getByText("视频格式", { exact: true }).count(), 0);
@@ -192,7 +212,7 @@ try {
   await editor.getByLabel("独立任务数", { exact: true }).fill("2");
   // Switching image models must not silently toggle audit or network settings.
   await editor.getByLabel("图片模型", { exact: true }).selectOption("Seedream 5.5");
-  assert.equal(await editor.getByLabel("自动图片人像审核", { exact: true }).isChecked(), true);
+  assert.equal(await editor.getByLabel("自动图片人像审核", { exact: true }).count(), 0);
   await editor.getByLabel("图片模型", { exact: true }).selectOption("GPT Image 2 稳定版");
   assert.equal(await editor.getByLabel("图片背景", { exact: true }).inputValue(), "transparent");
   // isDisabled follows the surrounding label to its select; inspect the actual
@@ -231,7 +251,10 @@ try {
   await page.mouse.move(secondHandle.x+secondHandle.width/2,secondHandle.y+secondHandle.height/2,{steps:12});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));await page.mouse.up();
   await page.waitForFunction(()=>document.querySelector('.image-edit-reference-name small')?.textContent==='ref-a.png');
+  // dnd-kit intentionally suppresses the immediate post-drag click for 50 ms.
+  await page.waitForTimeout(80);
   await viewer.getByRole('button',{name:'上移参考图 2',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.image-edit-reference-name small')?.textContent==='ref-d.png');
   await viewer.getByRole('button',{name:'移除参考图 3',exact:true}).click();
   assert.deepEqual(await referenceList.locator('li small').allTextContents(),['ref-d.png','ref-a.png']);
   const persistedEdit=await page.evaluate(()=>Object.entries(localStorage).find(([key])=>key.startsWith('xinying:result-image-edit:v1:')));
@@ -264,6 +287,7 @@ try {
       await page.screenshot({ path: output, animations: "disabled" }); screenshots.push(output);
     }
   }
+  await viewer.getByLabel('确认素材引用',{exact:true}).check();
   await app.evaluate(() => globalThis.fixture.allow(false));
   await viewer.getByRole("button", { name: "提交生成 2 条", exact: true }).click();
   await viewer.getByRole("alert").filter({ hasText: "已取消图片重新编辑" }).waitFor();

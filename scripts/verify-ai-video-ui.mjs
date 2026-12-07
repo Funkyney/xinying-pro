@@ -43,7 +43,7 @@ app.whenReady().then(async()=>{
  dialog.showMessageBox=async()=>{throw Error('NO GENERATION OR SCRIPT CONFIRMATION');};
  const window=new BrowserWindow({width:1440,height:1000,show:false,webPreferences:{preload:path.join(root,'dist-electron/main/preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  const stamp=new Date().toISOString(),idle={phase:'idle',label:'',detail:'',pendingCount:0,current:null,total:null,startedAt:null};
- registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{sessionState:async()=>({status:'logged-in',accountLabel:'fixture',checkedAt:stamp})},{},{kick:()=>{throw Error('NO PLATFORM GENERATION');}},{});
+ registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{},{kick:()=>{throw Error('NO PLATFORM GENERATION');}},{});
  const release=registerAiIpc(window,ai);ipcMain.handle(IPC.updateState,()=>({status:'unsupported',currentVersion:'fixture',message:'isolated'}));
  const hashes=()=>fs.readdirSync(content).filter(file=>file.endsWith('.mp4')).map(file=>[file,crypto.createHash('sha256').update(fs.readFileSync(path.join(content,file))).digest('hex')]);
  let storyboards=0;const storyboard=ai.workspace.videoStoryboard.bind(ai.workspace);ai.workspace.videoStoryboard=(...args)=>{storyboards++;return storyboard(...args);};

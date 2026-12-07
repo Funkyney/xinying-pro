@@ -46,7 +46,7 @@ app.whenReady().then(async () => {
       return { code: 0, data: { project_id: "fixture-project", avp_session_id: "fixture-session", grouped_records, has_more: false } };
     },
   });
-  const worker = new JobWorker(core, adapter, async action => { foreground++; return action(); }, async action => { background++; return action(); }, null, null,
+  const worker = new JobWorker(core, null,
     job => ai.generationSubmissions.assertJobAllowed(job));
   ai.configureGenerationExecution(core, { ensureAppReady: async () => ({ ready: true }), timeoutMs: 10000, sleep: async () => worker.processQueue() });
   const window = new BrowserWindow({ width: 1440, height: 1000, show: false, webPreferences: { preload: path.join(repo, "dist-electron/main/preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true } });
@@ -54,7 +54,7 @@ app.whenReady().then(async () => {
     assert.equal(options.title, "确认心影生成（可能扣费）"); assert.equal(options.defaultId, 0); assert.equal(options.cancelId, 0); return { response: 1 };
   };
   const idle = { phase: "idle", label: "", detail: "", pendingCount: 0, current: null, total: null, startedAt: null };
-  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, adapter, {}, worker, {});
+  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, {}, worker, {});
   registerAiIpc(window, ai); ipcMain.handle(IPC.updateState, () => ({ status: "unsupported", currentVersion: "fixture", message: "隔离验收" }));
   const stats = () => ({ dispatches, queries, foreground, background, network, submission: ai.generationSubmissions.latest(id),
     old: core.getJob(old.id), project: core.getProject(project.id), results: core.listResults(project.id), allJobs: core.listJobsByKind("generation") });

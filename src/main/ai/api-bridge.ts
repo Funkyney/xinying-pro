@@ -9,6 +9,7 @@ import { AI_TOOL_NAMES, type AiToolServer } from "./tool-server";
 import { listenOnBrowserSafeLoopback } from "../loopback-listener";
 import { watchAiAbort } from "./cancellation";
 import { summarizeAiRequestPayload } from "./request-payload";
+import { aiRejectedInferenceRetryDelay, waitAiInferenceRetry } from "./inference-retry";
 
 type AiBridgeTools = Pick<AiToolServer, "handle"> & Partial<Pick<AiToolServer, "modelPolicy">>;
 interface AiBridgeToolPolicy { readonly names: ReadonlySet<string>; readonly signal?: AbortSignal; assertCurrent(): void }
@@ -149,10 +150,31 @@ export class AiApiBridge {
       // Do not retain an extra parsed copy of large image/history payloads while
       // waiting for the network. Only numerical summaries reach the observer.
       payloadInput = undefined;
-      upstream = await this.request(`${this.baseUrl}/${route}`, {
-        method: req.method, body, redirect: "manual", signal: controller.signal,
-        headers: { Authorization: `Bearer ${this.apiKey}`, "content-type": "application/json", accept: req.headers.accept ?? "application/json" },
-      });
+      for (let retries = 0; ; retries++) {
+        policy?.assertCurrent(); controller.signal.throwIfAborted();
+        upstream = await this.request(`${this.baseUrl}/${route}`, {
+          method: req.method, body, redirect: "manual", signal: controller.signal,
+          headers: { Authorization: `Bearer ${this.apiKey}`, "content-type": "application/json", accept: req.headers.accept ?? "application/json" },
+        });
+        policy?.assertCurrent(); controller.signal.throwIfAborted();
+        // Only an explicit gateway rejection, before forwarding any headers or
+        // output. A fetch exception, invalid reply or partial stream is never
+        // replayed. This loop never handles the MCP/paid business routes.
+        const delay = route === "responses" ? aiRejectedInferenceRetryDelay(upstream, retries) : null;
+        if (delay === null) break;
+        await upstream.body?.cancel().catch(() => undefined);
+        if (began !== undefined) observe(() => observer?.finish({ status: "failed", elapsedMs: performance.now() - began!, usage: null }));
+        began = undefined; observer = undefined;
+        await waitAiInferenceRetry(delay, controller.signal);
+        policy?.assertCurrent(); controller.signal.throwIfAborted();
+        // Recheck the original turn before creating another numerical observer;
+        // no stale request may attach its retry to a newer conversation.
+        try { observer = this.observe?.(); } catch { /* Diagnostics only. */ }
+        began = performance.now(); observe(() => observer?.start());
+        if (observer?.payload) {
+          observe(() => observer?.payload?.(summarizeAiRequestPayload(JSON.parse(body!), body!)));
+        }
+      }
       policy?.assertCurrent(); controller.signal.throwIfAborted();
       if (!upstream.ok) {
         outcome = "failed";

@@ -5,7 +5,7 @@ Module._load = function (request, parent, isMain) {
   if (Module._resolveFilename(request, parent, isMain) === path.join(repo, "dist-electron/main/main.js")) throw Error("Production main forbidden");
   return originalLoad.call(this, request, parent, isMain);
 };
-let network = 0, rejectedProcesses = 0, generationAttempts = 0, previewCalls = 0, pendingPreviews = 0;
+let network = 0, rejectedProcesses = 0, generationAttempts = 0, previewCalls = 0, thumbnailCalls = 0, pendingPreviews = 0;
 const mediaProcesses = [], exits = [], active = new Set(), hash = file => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 globalThis.fetch = async () => { network++; throw Error("External network forbidden"); };
 for (const name of ["node:http", "node:https"]) { const api = require(name); api.request = api.get = () => { network++; throw Error("External network forbidden"); }; }
@@ -54,20 +54,24 @@ app.whenReady().then(async () => {
     return originalImage(...args);
   };
   const originalPreview = ai.generationPlans.previewMaterial.bind(ai.generationPlans); ai.generationPlans.previewMaterial = async (...args) => {
-    previewCalls++; pendingPreviews++; try { return await originalPreview(...args); } finally { pendingPreviews--; }
+    if (args[1].thumbnail) thumbnailCalls++; else previewCalls++;
+    pendingPreviews++; try { return await originalPreview(...args); } finally { pendingPreviews--; }
   };
-  dialog.showMessageBox = dialog.showOpenDialog = async () => { generationAttempts++; throw Error("No permission, mutation or paid dialogs expected"); };
+  let picks = null;
+  dialog.showMessageBox = async () => { generationAttempts++; throw Error("No permission, mutation or paid dialogs expected"); };
+  dialog.showOpenDialog = async () => { assert.ok(picks, "Unexpected native picker"); const files = picks; picks = null; return { canceled: !files.length, filePaths: files }; };
   const window = new BrowserWindow({ width: 1200, height: 900, show: false, webPreferences: { preload: path.join(repo, "dist-electron/main/preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   const idle = { phase: "idle", label: "", detail: "", pendingCount: 0, current: null, total: null, startedAt: null };
-  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, { sessionState: async () => ({ status: "logged-in", accountLabel: "synthetic", checkedAt: stamp }) }, {}, { kick() { generationAttempts++; throw Error("No generation"); } }, {});
+  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, {}, { kick() { generationAttempts++; throw Error("No generation"); } }, {});
   const dispose = registerAiIpc(window, ai); ipcMain.handle(IPC.updateState, () => ({ status: "unsupported", currentVersion: "fixture", message: "isolated" }));
   ipcMain.handle(IPC.managedBackupState, () => ({ phase: "idle", message: "" }));
   globalThis.fixture = {
     initial: () => ({ id, plan: store.generationPlan(id), workbench: core.getProject(project.id) }),
+    pick: names => { assert.ok(names.every(name => name === path.basename(name) && fs.statSync(path.join(content, name)).isFile())); picks = names.map(name => path.join(content, name)); },
     holdImage: () => { assert.equal(heldImage, undefined); holdImage = true; },
     releaseImage: () => { assert.ok(heldImage); const finish = heldImage; heldImage = undefined; finish(); },
     push: () => { const next = ai.generationPlans.save(id, { ...input, prompt: "新方案：旧预览回执不能覆盖此版本。" }, store.generationPlan(id).revision); ai.emit("event", { type: "generation-plan", conversationId: id, plan: next }); return next; },
-    stats: () => new Promise((resolve, reject) => setImmediate(() => { try { resolve({ previewCalls, pendingPreviews, heldImage: Boolean(heldImage), network, rejectedProcesses, generationAttempts,
+    stats: () => new Promise((resolve, reject) => setImmediate(() => { try { resolve({ previewCalls, thumbnailCalls, pendingPreviews, heldImage: Boolean(heldImage), network, rejectedProcesses, generationAttempts,
       mediaProcesses, activeProcesses: active.size, jobs: core.listJobs().length, workbench: core.getProject(project.id), references: core.listReferences(project.id).length,
       plan: store.generationPlan(id), grant: store.getConversation(id).workspace, runtime: { electron: process.versions.electron, node: process.versions.node } }); } catch (error) { reject(error); } })),
     shutdown: async () => {

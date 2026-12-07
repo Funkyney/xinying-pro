@@ -17,7 +17,7 @@ describe("workbench handoff IPC contract", () => {
   beforeEach(() => {
     fixture.handlers.clear(); studioHandoffs.mockReset().mockReturnValue({ head: 0, items: [] }); updateProject.mockReset();
     registerIpcHandlers({ webContents: { id: 97, mainFrame: frame, on: vi.fn() } } as any,
-      { studioHandoffs, updateProject } as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+      { studioHandoffs, updateProject } as any, {} as any, {} as any, {} as any, {} as any);
   });
   it("allows only the trusted main frame to read the local transition log", () => {
     const read = fixture.handlers.get(IPC.projectsStudioHandoffs)!;

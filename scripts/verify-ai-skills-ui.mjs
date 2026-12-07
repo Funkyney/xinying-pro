@@ -48,7 +48,7 @@ app.whenReady().then(async()=>{
  dialog.showOpenDialog=async(_window,options)=>{if(options.title!=='选择包含 SKILL.md 的完整技能文件夹')throw Error('Unexpected fixture picker');pickers++;return {canceled:false,filePaths:[mode==='invalid'?invalid:update]};};
  const window=new BrowserWindow({width:1440,height:1000,show:false,webPreferences:{preload:path.join(repo,'dist-electron/main/preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
  const idle={phase:'idle',label:'',detail:'',pendingCount:0,current:null,total:null,startedAt:null};
- registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:fn=>fn()},{sessionState:async()=>({status:'logged-in',accountLabel:'fixture',checkedAt:new Date().toISOString()})},{},{kick:()=>{throw Error('NO GENERATION');}},{});
+ registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:fn=>fn()},{},{kick:()=>{throw Error('NO GENERATION');}},{});
  const release=registerAiIpc(window,ai);ipcMain.handle(IPC.updateState,()=>({status:'unsupported',currentVersion:'fixture',message:'isolated'}));
  let archivedLocation=archived;
  globalThis.fixture={setMode:value=>{if(!['invalid','update'].includes(value))throw Error('Invalid picker mode');mode=value;},corrupt,

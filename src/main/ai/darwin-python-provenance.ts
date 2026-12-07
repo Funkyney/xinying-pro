@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { Parser } from "tar";
+import { entries as tarEntries } from "tar";
+import { readTarEntry, validateGzipIntegrity } from "./read-tar-entry";
 import sources from "../../shared/python-runtime-darwin-sources.json";
 import { DARWIN_PYTHON_RECIPE as recipe, darwinPythonSource, inspectDarwinPythonTar, type DarwinPythonTarget } from "./darwin-python-archive";
 
@@ -69,26 +70,16 @@ export interface DarwinPythonBuild {
 }
 export async function readPinnedDarwinBuild(file: string, target: DarwinPythonTarget): Promise<DarwinPythonBuild> {
   const source = darwinPythonSource(target).fullBuild, archive = ordinaryBytes(file, source);
+  await validateGzipIntegrity(archive, 1024 * 1024 * 1024 + 100_000 * 2048 + 1024);
   const selected = new Map<string, Buffer>(); let expanded = 0, entries = 0;
-  await new Promise<void>((resolve, reject) => {
-    const parser = new Parser({ strict: true, maxMetaEntrySize: 4096, maxDecompressionRatio: 1000, onReadEntry(entry) {
-      try {
+  for await (const entry of tarEntries(archive, { strict: true, maxMetaEntrySize: 4096, maxDecompressionRatio: 1000 })) {
         expanded += entry.size; entries++;
         if (!Number.isSafeInteger(expanded) || expanded > 1024 * 1024 * 1024 || entries > 100_000) throw Error("Full build inspection limit exceeded");
-        if (!(entry.path === "python/PYTHON.json" || /^python\/licenses\/LICENSE\.[a-zA-Z0-9-]+\.txt$/.test(entry.path))) { entry.resume(); return; }
+        if (!(entry.path === "python/PYTHON.json" || /^python\/licenses\/LICENSE\.[a-zA-Z0-9-]+\.txt$/.test(entry.path))) continue;
         if (entry.type !== "File" || entry.header.path !== entry.path || selected.has(entry.path) || entry.size > 4 * 1024 * 1024) throw Error("Invalid full build metadata entry");
         selected.set(entry.path, Buffer.alloc(0));
-        const chunks: Buffer[] = []; let size = 0;
-        entry.on("data", (chunk: Buffer) => { size += chunk.length; if (size > entry.size) parser.abort(Error("Build metadata size exceeded")); else chunks.push(chunk); });
-        entry.on("end", () => {
-          if (size !== entry.size) { parser.abort(Error("Truncated build metadata")); return; }
-          selected.set(entry.path, Buffer.concat(chunks));
-        });
-        entry.resume();
-      } catch (error) { parser.abort(error instanceof Error ? error : Error(String(error))); }
-    } });
-    parser.once("error", reject); parser.once("end", resolve); parser.end(archive);
-  });
+        selected.set(entry.path, await readTarEntry(entry));
+  }
   const metadataBytes = selected.get("python/PYTHON.json");
   if (!metadataBytes || hash(metadataBytes) !== source.metadataSha256) throw Error("Pinned PYTHON.json digest mismatch");
   const metadata = JSON.parse(metadataBytes.toString("utf8"));

@@ -43,7 +43,7 @@ app.whenReady().then(async () => {
   };
   const window = new BrowserWindow({ width: 1440, height: 1000, show: false, webPreferences: { preload: path.join(repo, "dist-electron/main/preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   const idle = { phase: "idle", label: "", detail: "", pendingCount: 0, current: null, total: null, startedAt: null };
-  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, { sessionState: async () => ({ status: "logged-in", accountLabel: "fixture", checkedAt: new Date().toISOString() }) }, {}, { kick() { generationAttempts++; throw Error("No generation"); } }, {});
+  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, {}, { kick() { generationAttempts++; throw Error("No generation"); } }, {});
   const dispose = registerAiIpc(window, ai); ipcMain.handle(IPC.updateState, () => ({ status: "unsupported", currentVersion: "fixture", message: "isolated" })); ipcMain.handle(IPC.managedBackupState, () => ({ phase: "idle", message: "" }));
   const check = () => {
     assert.deepEqual(core.getProject(project.id), projectBefore); assert.deepEqual(store.getConversation(id), conversationBefore); assert.equal(hash(path.join(source, "SKILL.md")), sourceHash);

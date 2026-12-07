@@ -12,7 +12,7 @@ export { resolveAiMediaBinary } from "./media-binaries";
 
 export const AI_IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"]);
 export const AI_AV_EXTENSIONS = new Set([".mp4", ".mov", ".m4v", ".webm", ".mkv", ".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg"]);
-export const AI_IMAGE_MAX_BYTES = 32 * 1024 * 1024;
+export const AI_IMAGE_MAX_BYTES = 64 * 1024 * 1024;
 export const AI_MEDIA_MAX_BYTES = 512 * 1024 * 1024;
 export type DecodedAiImage = Omit<AiImagePreview, "path">;
 export interface AiMediaReader {
@@ -41,7 +41,7 @@ export class AiMediaProcessor implements AiMediaReader {
   }
   async image(bytes: Uint8Array, signal?: AbortSignal): Promise<DecodedAiImage> {
     throwIfAiAborted(signal);
-    if (!bytes.byteLength || bytes.byteLength > AI_IMAGE_MAX_BYTES || !rasterSignature(bytes)) throw new Error("请使用不超过32MB的真实PNG/JPEG/WebP/GIF/AVIF图片；不执行SVG或网页内容");
+    if (!bytes.byteLength || bytes.byteLength > AI_IMAGE_MAX_BYTES || !rasterSignature(bytes)) throw new Error("请使用不超过64MB的真实PNG/JPEG/WebP/GIF/AVIF图片；不执行SVG或网页内容");
     if (this.imagesRunning >= 2) throw new Error("已有图片正在分析，请稍后再试");
     this.imagesRunning++;
     let worker: Worker | undefined; let timer: NodeJS.Timeout | undefined;

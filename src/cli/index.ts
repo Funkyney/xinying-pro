@@ -3,6 +3,8 @@ import path from "node:path";
 import { Command, CommanderError } from "commander";
 import type {
   CliEnvelope,
+  DirectorRunPreparation,
+  GenerationBatch,
   PlatformCatalogSnapshot,
   PlatformResult,
   PlatformProjectCreateInput,
@@ -12,6 +14,7 @@ import type {
   PortraitGender,
   PortraitMetadataInput,
   ProjectInput,
+  ProjectMode,
   ReferenceRole,
 } from "../shared/contracts";
 import { loadDirectorManifest } from "../core/director-manifest";
@@ -31,6 +34,14 @@ import {
   compactReference,
 } from "./compact";
 import { runDirectorManifest } from "./director-run";
+import { requireGenerationRequestId } from "../core/generation-batch-requests";
+import { directorBatchApproval, directorManifestDigest } from "../core/director-batch";
+import { manualSnapshotDigest } from "../core/generation-snapshot";
+import { configurePackagedPreviewClient, localPreviewEndpoint } from "../shared/local-preview-profile";
+import { configureProductionClient } from "../shared/production-profile";
+
+const localPreview = configurePackagedPreviewClient(path.resolve(__dirname, "../.."), process.env);
+if (!localPreview) configureProductionClient(path.resolve(__dirname, "../.."), process.env);
 
 let currentCommand = "xinying";
 let database: XinyingDatabase | null = null;
@@ -85,22 +96,25 @@ function compactResult(result: PlatformResult) {
   };
 }
 
-type AppOperation = "app-ready" | "platform-sync" | "platform-conversations" | "platform-open" | "platform-create" | "portrait-sync" | "portrait-delete" | "results-sync";
+type AppOperation = "app-ready" | "generation-options" | "platform-sync" | "platform-conversations" | "platform-open" | "platform-create" | "portrait-sync" | "portrait-delete" | "results-sync";
 
 async function invokeRunningApp(operation: AppOperation, args: unknown[] = []): Promise<unknown> {
   const { chromium } = await import("playwright-core");
-  const ports = automationPortCandidates(createAppPaths().dataDir, process.env.XINYING_CDP_PORT);
+  const previewEndpoint = localPreview ? localPreviewEndpoint(localPreview) : null;
+  const endpoints = localPreview ? (previewEndpoint ? [previewEndpoint] : []) : automationPortCandidates(createAppPaths().dataDir, process.env.XINYING_CDP_PORT).map(port => `http://127.0.0.1:${port}`);
   let remote: Browser | null = null;
   let connectionError: unknown;
-  for (const port of ports) {
+  for (const endpoint of endpoints) {
     try {
-      remote = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 3_500 });
+      // Read/invoke the local bridge without overriding the user's focus,
+      // media or download state (including a hidden optional WebContentsView).
+      remote = await chromium.connectOverCDP(endpoint, { timeout: 3_500, noDefaults: true });
       break;
     } catch (error) {
       connectionError = error;
     }
   }
-  if (!remote) throw new AppError("APP_NOT_RUNNING", "请先启动心影Pro APP，再执行需要操作心影网页的命令", connectionError);
+  if (!remote) throw new AppError("APP_NOT_RUNNING", "请先启动心影Pro APP，再执行需要官方 MCP 或上传组件的命令", connectionError);
   try {
     const renderer = remote.contexts().flatMap((context) => context.pages())
       .find((page) => page.url().startsWith("file:") || page.url().includes("127.0.0.1:5173"));
@@ -108,6 +122,7 @@ async function invokeRunningApp(operation: AppOperation, args: unknown[] = []): 
     return await renderer.evaluate(async ({ operation: requested, args: values }) => {
       switch (requested) {
         case "app-ready": return { ready: Boolean(window.xinying?.jobs && window.xinying?.portraits) };
+        case "generation-options": return window.xinying.generationCapabilities(values[0] as ProjectMode | undefined);
         case "platform-sync": return window.xinying.platformProjects.sync();
         case "platform-conversations": return window.xinying.platformProjects.conversations(String(values[0]));
         case "platform-open": return window.xinying.platformProjects.open(String(values[0]), values[1] ? String(values[1]) : undefined);
@@ -140,6 +155,16 @@ program
       cursor = cursor.parent;
     }
     currentCommand = parts.join(" ");
+  });
+
+program.command("generation-options")
+  .description("只读读取官方模型目录及当前 MCP 选项映射；不改草稿、不上传、不生成")
+  .option("--mode <mode>", "text-to-video / image-to-video / reference-to-video / first-last-frame / image-generation", "reference-to-video")
+  .action(async (options) => {
+    if (!["text-to-video", "image-to-video", "reference-to-video", "first-last-frame", "image-generation"].includes(options.mode)) {
+      throw new AppError("OFFICIAL_MODEL_MODE", "生成模式无效，未查询其他模型");
+    }
+    output(await invokeRunningApp("generation-options", [options.mode]));
   });
 
 const project = program.command("project").description("管理本地项目");
@@ -433,23 +458,33 @@ job.command("list")
   }
   output(options.full ? jobs : jobs.slice(0, limit).map(compactJob));
   });
-job.command("preview").argument("<project-id>").action((projectId: string) => output(runtime().service.previewSubmission(projectId)));
+job.command("preview").argument("<project-id>").action((projectId: string) => output(runtime().service.previewManualSubmission(projectId)));
 job.command("submit")
   .argument("<project-id>")
   .option("--count <number>", "一次排队生成的条数（1-20）", "1")
+  .option("--request-id <uuid>", "本批次固定 UUID；重试必须复用")
+  .option("--snapshot-digest <sha256>", "job preview 返回的方案校验")
   .option("--confirm", "确认提交生成任务")
   .action((projectId: string, options) => {
     requireConfirm(options.confirm, "提交生成任务");
     const count = Number(options.count);
     const { service } = runtime();
-    const submitted = count === 1 ? service.submitGeneration(projectId) : service.submitGenerationBatch(projectId, count);
-    output("batchId" in submitted ? compactBatch(submitted) : compactJob(submitted));
+    const submitted = service.submitManualGeneration(projectId, count, { requestId: options.requestId, snapshotDigest: options.snapshotDigest }, "automation");
+    output(count === 1 ? compactJob(submitted.jobs[0]) : compactBatch(submitted));
+  });
+job.command("submission").argument("<project-id>").requiredOption("--request-id <uuid>").requiredOption("--snapshot-digest <sha256>")
+  .option("--count <number>", "原批次条数", "1").description("只读核对原手动批次，不上传或生成")
+  .action((projectId: string, options) => {
+    const state = runtime().service.manualSubmissionState(projectId, Number(options.count), { requestId: options.requestId, snapshotDigest: options.snapshotDigest });
+    output(state.state === "queued" ? { state: state.state, batch: compactBatch(state.batch) } : state);
   });
 job.command("status").argument("<id>").option("--full", "返回提示词、参数与参考素材快照").action((id: string, options) => {
   const selected = runtime().service.getJob(id);
   output(options.full ? selected : compactJob(selected));
 });
 job.command("events").argument("<id>").action((id: string) => output(runtime().service.listJobEvents(id)));
+job.command("diagnostics").argument("<id>").description("读取脱敏任务诊断和客户端分段耗时，不查询平台、不重投")
+  .action((id: string) => output(runtime().service.jobDiagnostics(id)));
 job.command("resume").argument("<id>").option("--confirm").action((id: string, options) => {
   requireConfirm(options.confirm, "恢复任务");
   output(runtime().service.resumeJob(id));
@@ -553,14 +588,40 @@ director.command("resolve")
   });
 director.command("submit")
   .requiredOption("--manifest <path>", "导演任务 JSON 清单")
+  .requiredOption("--request-id <id>", "本次用户生成的固定编号；中断重试必须沿用")
   .option("--count <number>", "覆盖清单中的生成条数（1-20）")
   .option("--full", "返回完整清单、任务参数与素材快照")
   .option("--confirm", "确认按指定数量创建可能扣费的心影生成任务")
   .action((options) => {
     requireConfirm(options.confirm, "按导演任务清单提交可能扣费的心影生成任务");
+    const requestId = requireGenerationRequestId(options.requestId);
     const manifest = loadDirectorManifest(options.manifest);
     const { service } = runtime();
-    const preparation = service.prepareDirectorRun(manifest);
+    const count = options.count === undefined ? manifest.count : Number(options.count);
+    const previous = service.generationBatchForRequest(requestId);
+    if (previous) {
+      directorBatchApproval(previous, manifest, count);
+      output({ preparation: null, recovered: true, batch: options.full ? previous : compactBatch(previous) });
+      return;
+    }
+    service.bindDirectorGenerationRequest(requestId, manifest, count);
+    const alreadyQueued = Symbol("director-submit-original-batch");
+    let recovered: GenerationBatch | null = null, preparation: DirectorRunPreparation;
+    try {
+      preparation = service.prepareDirectorRun(manifest, { beforePreparation: () => {
+        const original = service.generationBatchForRequest(requestId);
+        if (original) {
+          directorBatchApproval(original, manifest, count);
+          recovered = original; throw alreadyQueued;
+        }
+      } });
+    } catch (error) {
+      if (error === alreadyQueued && recovered) {
+        output({ preparation: null, recovered: true, batch: options.full ? recovered : compactBatch(recovered) });
+        return;
+      }
+      throw error;
+    }
     const unresolved = preparation.materials.filter((material) =>
       material.referenceId && material.authorizationState !== "not-needed");
     if (unresolved.length) {
@@ -570,8 +631,11 @@ director.command("submit")
         unresolved,
       );
     }
-    const count = options.count === undefined ? manifest.count : Number(options.count);
-    const batch = service.submitGenerationBatch(manifest.projectId, count, undefined, manifest.execution);
+    const batch = service.submitGenerationBatch(manifest.projectId, count, requestId, manifest.execution, {
+      inputDigest: directorManifestDigest(manifest, count), snapshotDigest: manualSnapshotDigest(preparation.preview),
+      summary: { materialRouting: null, authorization: { required: 0, reused: 0, jobs: [] },
+        mapping: { materialCount: preparation.materialCount, orderedLabels: preparation.preview.orderedLabels } },
+    });
     output(options.full
       ? { preparation, batch }
       : { preparation: compactDirectorState(preparation), batch: compactBatch(batch) });
@@ -579,12 +643,14 @@ director.command("submit")
 
 director.command("run")
   .requiredOption("--manifest <path>", "导演任务 JSON 清单")
+  .requiredOption("--request-id <id>", "本次用户生成的固定编号；中断重试必须沿用")
   .option("--count <number>", "覆盖清单中的生成条数（1-20）")
   .option("--timeout-minutes <number>", "等待授权及全部提交进入生成中的最长分钟数", "45")
   .option("--confirm", "确认授权人物素材并提交可能扣费的生成任务")
   .description("一条命令完成准备、人物授权、原位替换、批量提交，并在全部显示生成中后返回")
   .action(async (options) => {
     requireConfirm(options.confirm, "自动授权人物素材并提交可能扣费的心影生成任务");
+    const requestId = requireGenerationRequestId(options.requestId);
     const timeoutMinutes = Number(options.timeoutMinutes);
     if (!Number.isFinite(timeoutMinutes) || timeoutMinutes <= 0) {
       throw new AppError("INVALID_TIMEOUT", "--timeout-minutes 必须是大于 0 的数字");
@@ -594,6 +660,7 @@ director.command("run")
     const { service } = runtime();
     output(await runDirectorManifest(service, manifest, {
       count,
+      requestId,
       timeoutMs: timeoutMinutes * 60_000,
       ensureAppReady: () => invokeRunningApp("app-ready"),
       syncPortraits: (projectId) => invokeRunningApp("portrait-sync", [projectId]),
@@ -621,7 +688,7 @@ program.command("doctor").description("检查本地数据和 APP 队列状态").
     projects: count("projects"),
     jobs: count("jobs"),
     queuedJobs: count("jobs", " WHERE status = 'queued'"),
-    note: "databaseHealth 应为 ok；CLI 负责写入共享 SQLite 队列，需要启动心影Pro APP 才会执行网页任务。",
+    note: "databaseHealth 应为 ok；CLI 将方案写入共享 SQLite 队列，启动心影Pro APP 后由官方 MCP 与上传组件执行，不操作官网页面。",
   });
 });
 

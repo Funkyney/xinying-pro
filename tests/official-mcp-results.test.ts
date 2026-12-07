@@ -8,7 +8,7 @@ import { createAppPaths } from "../src/core/paths";
 import { OfficialMcpService } from "../src/main/official-mcp/service";
 import { parseOfficialTaskResult } from "../src/main/official-mcp/results";
 import { JobWorker } from "../src/main/job-worker";
-import { context, job, model, properties } from "./official-mcp-fixture";
+import { context, job, model, properties, normalizedOfficialGenerationInput } from "./official-mcp-fixture";
 import { invalidOfficialTargets, legacyOfficialTarget } from "./official-target-fixture";
 
 // Minimal task_detail projection freshly checked read-only on 2026-11-28.
@@ -33,6 +33,25 @@ describe("normalized official generation artifacts", () => {
   it.each(["FAIL", "FAILED", "CANCELED", "CANCELLED"])("preserves terminal %s without making a replacement", status => {
     expect(parseOfficialTaskResult(job(), receipt, detail({ status }), running)).toMatchObject({ outcome: { status: "failed" } });
   });
+  it("displays the documented normalized automatic portrait-review failure instead of an ambiguous generic red error", () => {
+    const parsed = parseOfficialTaskResult(job(), receipt, detail({ status: "FAIL", artifacts: [],
+      error: { code: "unknown", message: "自动图片人像审核失败，请前往角色库查看具体原因" } }), running);
+    expect(parsed.outcome).toMatchObject({ status: "failed", code: "PLATFORM_TASK_FAILED", message: expect.stringContaining("自动图片人像审核失败") });
+    expect(parsed.outcome.message).toContain("未重新生成");
+  });
+  it("recognizes the exact legacy portrait failure without echoing arbitrary raw vendor text", () => {
+    expect(parseOfficialTaskResult(job(), receipt, detail({ status: "FAIL", err_msg: "自动图片人像审核失败，请前往角色库查看具体原因" }), running).outcome.message).toContain("自动图片人像审核失败");
+    expect(parseOfficialTaskResult(job(), receipt, detail({ status: "FAIL", err_msg: "raw internal database payload" }), running).outcome.message).not.toContain("raw internal");
+  });
+  it.each(["Bearer secret-value", "https://private.example/signed?token=abc", "C:\\Users\\private\\input.png", "<script>bad</script>", "raw\nheaders", "api_key=abc", "/home/private/file", "x".repeat(513)])("does not expose sensitive, raw or oversized normalized failure text %#", message => {
+    const parsed = parseOfficialTaskResult(job(), receipt, detail({ status: "FAIL", error: { code: "unknown", message } }), running);
+    expect(parsed.outcome.message).not.toContain(message);
+    expect(parsed.outcome.message).toContain("未返回可安全展示");
+  });
+  it("does not confuse a known cancellation with generation failure or expose errors before task identity validation", () => {
+    expect(parseOfficialTaskResult(job(), receipt, detail({ status: "CANCELLED" }), running).outcome.message).toContain("已取消");
+    expect(() => parseOfficialTaskResult(job(), receipt, detail({ task_id: 999, status: "FAIL", error: { code: "unknown", message: "other task" } }), running)).toThrow("原任务");
+  });
   it("does not invent a usable result when every artifact failed", () => {
     expect(parseOfficialTaskResult(job(), receipt, detail({ artifacts: [artifact({ state: "failed", url: null })] }), running)).toMatchObject({ outcome: { status: "failed" } });
   });
@@ -55,6 +74,28 @@ describe("normalized official generation artifacts", () => {
     expect(parseOfficialTaskResult(task, receipt, detail({ artifacts: [artifact({ media_type: "image", url: "https://media.example/original.png" })] }), running)).toMatchObject({ outputs: [{ mediaKind: "image" }] });
     expect(() => parseOfficialTaskResult(task, receipt, detail(), running)).toThrow();
   });
+  it("preserves dimensions separately for every image artifact without copying input or preview sizes", () => {
+    const task = job(); task.parameters.mode = "image-generation";
+    const parsed = parseOfficialTaskResult(task, receipt, detail({ artifacts: [
+      artifact({ media_type: "image", url: "https://media.example/1.png", width: 2048, height: 1152 }),
+      artifact({ media_type: "image", url: "https://media.example/2.png", width: 1024, height: 1536 }),
+      artifact({ media_type: "image", url: "https://media.example/3.png", width: "4096", height: 4096 }),
+    ] }), running);
+    expect(parsed.outputs).toEqual([{ url: "https://media.example/1.png", mediaKind: "image", width: 2048, height: 1152 }, { url: "https://media.example/2.png", mediaKind: "image", width: 1024, height: 1536 }, { url: "https://media.example/3.png", mediaKind: "image" }]);
+  });
+  it.each([[2160, 3840], [3840, 2160], [2880, 2880]])("accepts verified 4K draft-upgrade dimensions %s × %s", (width, height) => {
+    const task = job(); task.parameters.draftUpgrade = { resolution: "4k" };
+    expect(parseOfficialTaskResult(task, receipt, detail({ artifacts: [artifact({ width, height })] }), running).outcome.status).toBe("completed");
+  });
+  it.each([[undefined, undefined], [1920, 1080], [480, 854], [2160.5, 3840], [0, 3840]])("does not label unverifiable or preview dimensions %s × %s as upgraded 4K", (width, height) => {
+    const task = job(); task.parameters.draftUpgrade = { resolution: "4k" };
+    expect(() => parseOfficialTaskResult(task, receipt, detail({ artifacts: [artifact({ width, height })] }), running)).toThrow("尺寸可核实");
+  });
+  it("validates 1080p delivery independently of the 4K tier", () => {
+    const task = job(); task.parameters.draftUpgrade = { resolution: "1080p" };
+    expect(parseOfficialTaskResult(task, receipt, detail({ artifacts: [artifact({ width: 1080, height: 1920 })] }), running).outcome.status).toBe("completed");
+    expect(() => parseOfficialTaskResult(task, receipt, detail({ artifacts: [artifact({ width: 720, height: 1280 })] }), running)).toThrow("尺寸可核实");
+  });
 });
 
 describe("accepted result queries pinned to their original context", () => {
@@ -76,14 +117,15 @@ describe("accepted result queries pinned to their original context", () => {
       if (name === "blue_exec_api" && args.api_code === "model_list") return { data: { models: [model] } };
       if (name === "blue_exec_api" && args.api_code === "t2v_session_task_create") {
         expect(core.getJob(task.id).parameters.officialAttempt).toMatchObject({ contextRef: context.context_ref, state: "sending" });
-        creates++; return { data: { id: 100 + creates, data: { base_task_id: 200 + creates, project_id: context.project_id, avp_session_id: context.avp_session_id } } };
+        creates++; return { data: { id: 100 + creates, data: { base_task_id: 200 + creates, project_id: context.project_id, avp_session_id: context.avp_session_id,
+          task_data: { input_params: normalizedOfficialGenerationInput(args.body) } } } };
       }
       if (name === "blue_exec_api" && args.api_code === "task_detail") { queries++; onQuery?.(); return reply; }
       throw Error(`Unexpected fixture tool ${name}:${args.api_code}`);
     });
     const official = new OfficialMcpService(core, oauth as any, runtime as any, { callTool, reset: vi.fn() });
     const web = { submitGeneration: vi.fn(), inspectGenerationJobs: vi.fn() };
-    const worker = new JobWorker(core, web as any, undefined, undefined, null, official);
+    const worker = new JobWorker(core, official);
     const project = core.createProject({ name: "原任务项目", prompt: "  原始提示词\n", modelName: model.model_name, mode: "text-to-video", duration: 5, resolution: "720p", smartBalance: true, networkEnabled: false,
       platformWorkspaceId: "fixture-space", platformProjectId: "fixture-catalog", platformUrl: `https://blueaivideo.com/avpAgent?projectId=${context.project_id}&sessionId=${context.avp_session_id}` });
     const task = core.submitGeneration(project.id);
@@ -105,6 +147,15 @@ describe("accepted result queries pinned to their original context", () => {
     expect(task.parameters.officialAttempt).toMatchObject({ contextRef: context.context_ref, projectId: context.project_id, sessionId: context.avp_session_id, state: "accepted" });
     expect(h.counts()).toEqual({ creates: 1, queries: 0 });
   });
+  it("persists a specific official failure into the task and events, without retrying an accepted generation", async () => {
+    const h = harness(); await accepted(h);
+    h.reply(detail({ status: "FAIL", artifacts: [], error: { code: "unknown", message: "自动图片人像审核失败，请前往角色库查看具体原因" } }));
+    await (h.worker as any).monitorRunning();
+    expect(core.getJob(h.task.id)).toMatchObject({ status: "failed", errorCode: "PLATFORM_TASK_FAILED", retryCount: 0,
+      errorMessage: expect.stringContaining("自动图片人像审核失败"), parameters: { officialReceipt: { taskId: 201 } } });
+    expect(core.listJobEvents(h.task.id).at(-1)).toMatchObject({ code: "PLATFORM_TASK_FAILED", message: expect.stringContaining("自动图片人像审核失败") });
+    await (h.worker as any).processQueue(); expect(h.counts()).toEqual({ creates: 1, queries: 1 });
+  });
   it("collects an old project's video after selection changes without rebinding the selected context or draft", async () => {
     const h = harness(); await accepted(h); select(other);
     const draft = core.updateProject(h.project.id, { prompt: "后来正在编辑的新草稿", platformUrl: h.project.platformUrl.replace(context.avp_session_id, "later-workbench-session") });
@@ -121,18 +172,19 @@ describe("accepted result queries pinned to their original context", () => {
   });
   it("also works after service restart and keeps each original video independently exportable", async () => {
     const h = harness(); await accepted(h); select(other);
-    h.reply(detail({ artifacts: [artifact(), artifact({ url: "https://media.example/original-two.mov" })] }));
+    h.reply(detail({ artifacts: [artifact({ url: "https://test.bluemediacdn.com/original.mp4" }), artifact({ url: "https://test.bluemediacdn.com/original-two.mov" })] }));
     const official = new OfficialMcpService(core, { store: { available: () => true, read: () => ({ clientId: "fixture-client" }) }, connecting: false } as any, h.runtime as any, { callTool: h.callTool, reset: vi.fn() });
-    const worker = new JobWorker(core, h.web as any, undefined, undefined, null, official);
+    const worker = new JobWorker(core, official);
     await worker.refreshGenerationJobs([h.task.id]);
     const results = core.listResults(h.project.id); expect(results).toHaveLength(2); expect(results.every(result => result.mediaKind === "video")).toBe(true);
-    const fetch = vi.fn(async (url: unknown) => new Response(String(url).endsWith("two.mov") ? "SECOND ORIGINAL VIDEO" : "FIRST ORIGINAL VIDEO")); vi.stubGlobal("fetch", fetch);
+    const firstBytes = Buffer.from("\x00\x00\x00\x18ftypisomFIRST ORIGINAL VIDEO"), secondBytes = Buffer.from("\x00\x00\x00\x18ftypqt  SECOND ORIGINAL VIDEO");
+    const fetch = vi.fn(async (url: unknown) => new Response(String(url).endsWith("two.mov") ? secondBytes : firstBytes)); vi.stubGlobal("fetch", fetch);
     const second = results.find(result => result.outputUrl?.endsWith("two.mov"))!, first = results.find(result => result.id === `job:${h.task.id}`)!;
     expect(second.name.endsWith(".mov")).toBe(true);
     await core.exportResult(second.id, path.join(temporary, "second.mov"));
     await core.exportResult(first.id, path.join(temporary, "first.mp4"));
-    expect(fs.readFileSync(path.join(temporary, "second.mov"), "utf8")).toBe("SECOND ORIGINAL VIDEO");
-    expect(fs.readFileSync(path.join(temporary, "first.mp4"), "utf8")).toBe("FIRST ORIGINAL VIDEO");
+    expect(fs.readFileSync(path.join(temporary, "second.mov"))).toEqual(secondBytes);
+    expect(fs.readFileSync(path.join(temporary, "first.mp4"))).toEqual(firstBytes);
     expect(h.counts()).toEqual({ creates: 1, queries: 1 }); expect(selected()).toEqual(other);
   });
   it.each([null, other, { ...context, context_ref: "rotated-unknown-reference" }, { ...context, mode: "runner" }])("does not substitute a missing or changed original remote context %#", async remote => {

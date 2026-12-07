@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { planOfficialJob } from "../src/main/official-mcp/plan";
+import { officialImageUploadIssue } from "../src/main/official-mcp/material-contract";
 import { context, job, model, properties, reference } from "./official-mcp-fixture";
 
 function example(kind: "video" | "image") {
@@ -18,6 +19,17 @@ function example(kind: "video" | "image") {
   const rule = directory.function_list[0].inputConfig.imageValidation;
   return { directory, task, slot, rule, plan: () => planOfficialJob(task, context, [directory], fields) };
 }
+
+describe("image picker preflight is directory evidence, not file authorization", () => {
+  it("explains unverifiable uploads without rejecting text-only selection or guessing a size", () => {
+    const h = example("image");
+    expect(officialImageUploadIssue([h.directory], h.directory.model_name)).toBeUndefined();
+    h.rule.maxSize = null;
+    expect(officialImageUploadIssue([h.directory], h.directory.model_name)).toContain("上传限制");
+    expect(officialImageUploadIssue([], h.directory.model_name)).toContain("唯一确认");
+    expect(officialImageUploadIssue([h.directory, structuredClone(h.directory)], h.directory.model_name)).toContain("唯一确认");
+  });
+});
 
 describe.each(["video", "image"] as const)("official %s material contract before upload", kind => {
   it.each([false, true])("rejects duplicate image slots independently of declaration order: reversed=%s", reversed => {

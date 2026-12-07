@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), Module = require("node:module");
 const { app, BrowserWindow, dialog, ipcMain, session } = require("electron");
-const [repo, temporary] = process.argv.slice(2), content = path.join(temporary, "content"), originalLoad = Module._load;
+const [repo, temporary, variant] = process.argv.slice(2), content = path.join(temporary, "content"), originalLoad = Module._load;
+assert.ok(variant === undefined || variant === "--aliases");
 Module._load = function (request, parent, isMain) {
   if (Module._resolveFilename(request, parent, isMain) === path.join(repo, "dist-electron/main/main.js")) throw Error("Production main forbidden");
   return originalLoad.call(this, request, parent, isMain);
@@ -24,15 +25,23 @@ app.whenReady().then(async () => {
   const store = new AiStore(db, { available: () => false, encrypt() { throw Error("No keys"); }, decrypt() { throw Error("No keys"); } });
   const runtime = new AiRuntime(path.join(paths.dataDir, "ai-director")); runtime.launch = () => { rejectedProcesses++; throw Error("Model engine forbidden"); };
   const ai = new AiDirectorService(store, runtime, undefined, core, null), id = store.create(project.id).conversation.id;
+  // This fixture verifies reference associations, not decoder execution. The
+  // production tray now requests video thumbnails automatically; keep this
+  // subprocess-free test explicit rather than weakening its process guard.
+  ai.workspace.videoEndpoint = async (conversationId, file, _endpoint, cloud, signal) => {
+    assert.equal(file, path.join(content, "动作.mp4"));
+    return ai.workspace.viewImage(conversationId, path.join(content, "产品.png"), cloud, signal);
+  };
   store.update(id, { title: "导演方案 · 引用编号核对" }); ai.workspace.grant(id, { root: content, mode: "read-only", cloudAnalysis: false, platformUpload: false });
   const input = { prompt: "\ufeff  @图1 产品外观\r\n\t@图2 场景构图；@图1保持造型。  \r\n@视频1 动作参考，@音频1 节奏。\r\n", count: 3, settings: { imageBackground: "default" },
     materials: ["产品.png", "场景.png", "动作.mp4", "声音.wav"].map(name => ({ kind: "file", path: path.join(content, name), containsPerson: false })) };
+  if (variant === "--aliases") input.prompt = input.prompt.replaceAll("@图1", "@图片1").replaceAll("@图2", "@Image2");
   ai.generationPlans.save(id, input, 0);
   const originalSave = ai.generationPlans.save.bind(ai.generationPlans); ai.generationPlans.save = (...args) => { saves++; return originalSave(...args); };
   dialog.showMessageBox = dialog.showOpenDialog = async () => { generationAttempts++; throw Error("No permission, mutation or paid dialogs expected"); };
   const window = new BrowserWindow({ width: 1200, height: 900, show: false, webPreferences: { preload: path.join(repo, "dist-electron/main/preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   const idle = { phase: "idle", label: "", detail: "", pendingCount: 0, current: null, total: null, startedAt: null };
-  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, { sessionState: async () => ({ status: "logged-in", accountLabel: "synthetic", checkedAt: stamp }) }, {}, { kick() { generationAttempts++; throw Error("No generation"); } }, {});
+  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, {}, { kick() { generationAttempts++; throw Error("No generation"); } }, {});
   const dispose = registerAiIpc(window, ai); ipcMain.handle(IPC.updateState, () => ({ status: "unsupported", currentVersion: "fixture", message: "isolated" }));
   ipcMain.handle(IPC.managedBackupState, () => ({ phase: "idle", message: "" }));
   globalThis.fixture = {

@@ -2,6 +2,7 @@ import type { ConversationHistoryEntry, ConversationHistoryMaterial, Conversatio
 import { modelProfile } from "./model-profiles";
 import { generationOptions } from "./generation-options";
 import { platformPlaybackVideoUrl } from "./platform-results";
+import { generationTargetIdentity } from "./generation-receipt-target";
 
 function object(value: unknown): Record<string, any> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, any> : {};
@@ -48,11 +49,36 @@ export function historyMaterialsMatch(current: ConversationHistoryMaterial[], sa
 }
 
 export function historySourceMatches(source: ConversationHistorySource, platformUrl: string): boolean {
-  try {
-    const target = new URL(platformUrl);
-    return target.hostname === "blueaivideo.com" && target.searchParams.get("projectId") === source.remoteProjectId
-      && target.searchParams.get("sessionId") === source.sessionId && /^\d+$/.test(source.eventId);
-  } catch { return false; }
+  if (source.needsTargetSelection) return false;
+  const target = generationTargetIdentity(platformUrl);
+  const destination = source.reuseTarget ?? { remoteProjectId: source.remoteProjectId, sessionId: source.sessionId };
+  return Boolean(target && target.projectId === source.remoteProjectId && target.projectId === destination.remoteProjectId && target.sessionId === destination.sessionId
+    && (!source.reuseTarget || /^[a-f0-9]{64}$/.test(source.bindingId ?? ""))
+    && (/^\d+$/.test(source.eventId) || source.eventId === "" && (source.localJobId
+      || Number.isSafeInteger(source.resultMaterialId) && source.resultMaterialId! > 0 && source.reuseTarget)
+      && /^[a-f0-9]{64}$/.test(source.bindingId ?? "")));
+}
+
+export function historySourceKey(source: ConversationHistorySource): string { return source.resultMaterialId ? `material:${source.resultMaterialId}` : source.localJobId ? `local:${source.localJobId}` : source.eventId; }
+export function historySourceLabel(source: ConversationHistorySource): string { return source.resultMaterialId ? `官网生成素材 ${source.resultMaterialId}` : source.localJobId ? `Pro 本地记录 ${source.localJobId.slice(0, 8)}` : `记录 ${source.eventId}`; }
+
+/** Prefer sealed local evidence over a duplicate remote row. Never merge by
+ * prompt/title, or across a project's original conversation boundary. */
+export function mergeConversationHistoryEntries(...groups: ConversationHistoryEntry[][]): ConversationHistoryEntry[] {
+  const seen = new Set<string>();
+  const entries = groups.flat().filter(entry => {
+    const { source } = entry;
+    const identity = (kind: string, id: string | number) => JSON.stringify([source.remoteProjectId, source.sessionId, kind, id]);
+    const keys = [
+      ...(source.localJobId ? [identity("local", source.localJobId)] : []),
+      ...(source.eventId ? [identity("event", source.eventId)] : []),
+      ...(Number.isSafeInteger(entry.officialTaskId) && entry.officialTaskId! > 0 ? [identity("task", entry.officialTaskId!)] : []),
+    ];
+    const duplicate = keys.some(key => seen.has(key));
+    keys.forEach(key => seen.add(key));
+    return !duplicate;
+  });
+  return entries.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
 }
 
 export function parseConversationHistory(payload: unknown, remoteProjectId: string, sessionId: string): ConversationHistoryPage {

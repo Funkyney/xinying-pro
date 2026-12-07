@@ -1,49 +1,106 @@
 import { useEffect, useRef, useState } from "react";
-import { PencilLine, RefreshCw } from "lucide-react";
+import { Info, PencilLine, RefreshCw } from "lucide-react";
 import type { ConversationHistoryEntry, ConversationHistoryPage, ConversationHistorySource } from "../../shared/contracts";
-import { historyMaterialPreviewUrls } from "../../shared/conversation-history";
+import { historyMaterialPreviewUrls, historySourceKey, historySourceLabel, mergeConversationHistoryEntries } from "../../shared/conversation-history";
+import { userFacingError } from "../interaction";
 import { HistoryPreview } from "./HistoryPreview";
 import { HistoryResultCover, HistoryResultViewer } from "./HistoryResultPreview";
 import { StudioDisclosure, useStudioDisclosure } from "./StudioDisclosure";
+import { DraftUpgradeButton } from "./DraftUpgradeButton";
+import { historyDraftSource } from "../../shared/draft-upgrade";
 export { HistoryPreview } from "./HistoryPreview";
 
-export function ConversationHistory({ projectId, sessionId, selectedEventId, disabled, onEdit }: {
+export function ConversationHistory({ projectId, sessionId, selectedEventId, disabled, readOnly, onEdit, channel = "official", catalogProjectId }: {
   projectId: string; sessionId: string; selectedEventId?: string; disabled?: boolean;
-  onEdit: (entry: ConversationHistoryEntry) => void;
+  channel?: "official" | "website" | "auto";
+  catalogProjectId?: string;
+  readOnly?: boolean;
+  onEdit: (entry: ConversationHistoryEntry, channel?: "official" | "website", acceptDefaults?: true) => void;
 }) {
-  const [expanded, setExpanded] = useStudioDisclosure("history");
+  const [storedExpanded, setStoredExpanded] = useStudioDisclosure("history");
+  const [websiteExpanded, setWebsiteExpanded] = useState(true);
+  const expanded = channel === "website" ? websiteExpanded : storedExpanded;
+  const setExpanded = channel === "website" ? setWebsiteExpanded : setStoredExpanded;
   const [history, setHistory] = useState<ConversationHistoryPage | null>(null);
+  const [localHistory, setLocalHistory] = useState<ConversationHistoryPage | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const [localLoading, setLocalLoading] = useState(false);
+  const [localError, setLocalError] = useState("");
+  const [readErrors, setReadErrors] = useState<{ website?: string; official?: string }>({});
+  const [resolvedChannel, setResolvedChannel] = useState<"official" | "website">(channel === "website" ? "website" : "official");
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ projectId: string; sessionId: string; entry: ConversationHistoryEntry } | null>(null);
+  const [defaultsReview, setDefaultsReview] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ projectId: string; sessionId: string; entry: ConversationHistoryEntry; readChannel: "official" | "website" } | null>(null);
   const sequence = useRef(0);
   const inFlight = useRef(false);
   const load = async (beforeEventId?: string) => {
     if (!sessionId || inFlight.current) return;
     inFlight.current = true;
     const request = ++sequence.current;
-    setLoading(true); setError("");
-    try {
-      const page = await window.xinying.platformProjects.history(projectId, sessionId, beforeEventId);
-      if (request !== sequence.current) return;
+    setLoading(true);
+    if (!beforeEventId) setReadErrors({});
+    const current = () => request === sequence.current;
+    const checkPage = (page: ConversationHistoryPage) => {
       if (page.sessionId !== sessionId) throw Error("心影返回了其他对话的记录，请重试");
+      return page;
+    };
+    const readLocal = async () => {
+      if (channel === "website" || beforeEventId) return;
+      setLocalLoading(true); setLocalError("");
+      try {
+        const page = checkPage(await window.xinying.platformProjects.localHistory(projectId, sessionId));
+        if (current()) setLocalHistory(page);
+      } catch (reason) {
+        if (current()) setLocalError(userFacingError(reason));
+      } finally { if (current()) setLocalLoading(false); }
+    };
+    const readRemote = async () => {
+      let activeChannel: "official" | "website" = channel === "website" ? "website" : "official";
+      try {
+      let page: ConversationHistoryPage;
+      if (channel === "auto") {
+        if (beforeEventId) {
+          activeChannel = resolvedChannel;
+          page = activeChannel === "website" ? await window.xinying.websiteHistory.page(catalogProjectId!, sessionId, beforeEventId)
+            : await window.xinying.platformProjects.history(projectId, sessionId, beforeEventId);
+        } else {
+          try {
+            if (!catalogProjectId) throw Error("没有官网目录项目");
+            page = checkPage(await window.xinying.websiteHistory.page(catalogProjectId, sessionId));
+            activeChannel = "website";
+          } catch (reason) {
+            if (!current()) return;
+            setReadErrors(previous => ({ ...previous, website: userFacingError(reason) }));
+            page = await window.xinying.platformProjects.history(projectId, sessionId);
+          }
+        }
+      } else page = channel === "website" ? await window.xinying.websiteHistory.page(projectId, sessionId, beforeEventId)
+        : await window.xinying.platformProjects.history(projectId, sessionId, beforeEventId);
+      if (!current()) return;
+      checkPage(page);
+      setResolvedChannel(activeChannel);
+      setReadErrors(previous => ({ ...previous, [activeChannel]: undefined }));
       setHistory((previous) => {
         if (!beforeEventId || !previous) return page;
-        const seen = new Set(previous.entries.map((entry) => entry.eventId));
-        return { ...page, entries: [...previous.entries, ...page.entries.filter((entry) => !seen.has(entry.eventId))] };
+        return { ...page, entries: mergeConversationHistoryEntries(previous.entries, page.entries) };
       });
-    } catch (reason) {
-      if (request === sequence.current) setError(reason instanceof Error ? reason.message : "生成记录读取失败，请重试");
+      } catch (reason) {
+        if (current()) setReadErrors(previous => ({ ...previous, [activeChannel]: userFacingError(reason) }));
+      }
+    };
+    try {
+      // Local receipts do not queue behind the network, uploads, or website
+      // directory. Each source can render or fail without erasing the others.
+      await Promise.all([readLocal(), readRemote()]);
     } finally {
-      if (request === sequence.current) { setLoading(false); inFlight.current = false; }
+      if (current()) { setLoading(false); inFlight.current = false; }
     }
   };
   useEffect(() => {
-    setHistory(null); setHoveredId(null); setPreview(null); inFlight.current = false;
+    setHistory(null); setLocalHistory(null); setHoveredId(null); setPreview(null); setDefaultsReview(null); setReadErrors({}); setLocalError(""); setLoading(false); setLocalLoading(false); inFlight.current = false;
     if (expanded) void load();
     return () => { sequence.current += 1; };
-  }, [projectId, sessionId]);
+  }, [projectId, sessionId, channel, catalogProjectId]);
   useEffect(() => {
     if (expanded && !history && !inFlight.current) void load();
   }, [expanded]);
@@ -52,28 +109,53 @@ export function ConversationHistory({ projectId, sessionId, selectedEventId, dis
     window.addEventListener("blur", pause); document.addEventListener("visibilitychange", pause);
     return () => { window.removeEventListener("blur", pause); document.removeEventListener("visibilitychange", pause); };
   }, []);
-
-  return <StudioDisclosure className="conversation-history" title="当前对话的生成记录" summary={history ? `${history.entries.length}${history.hasMore ? "+" : ""} 条记录` : "按需查看 · 重新编辑"} expanded={expanded} onExpandedChange={next => { setExpanded(next); if (!next) { setHoveredId(null); setPreview(null); } }} actions={
+  const entries = mergeConversationHistoryEntries(localHistory?.entries ?? [], history?.entries ?? []);
+  const hasError = Boolean(localError || readErrors.website || readErrors.official);
+  const entryChannel = (entry: ConversationHistoryEntry) => entry.source.localJobId ? "official" : resolvedChannel;
+  const editEntry = (entry: ConversationHistoryEntry, readChannel = entryChannel(entry), acceptDefaults?: true) => {
+    if (disabled || readOnly || entry.editUnavailableReason) return;
+    if (entry.editWarnings?.length && !acceptDefaults) { setDefaultsReview(historySourceKey(entry.source)); return; }
+    setDefaultsReview(null);
+    if (acceptDefaults) onEdit(entry, channel === "auto" ? readChannel : undefined, acceptDefaults);
+    else if (channel === "auto") onEdit(entry, readChannel);
+    else onEdit(entry);
+  };
+  return <StudioDisclosure className="conversation-history" title={channel === "website" ? "官网旧对话的生成记录" : "当前对话的生成记录"} summary={history || localHistory ? `${entries.length}${history?.hasMore ? "+" : ""} 条记录` : "按需查看 · 重新编辑"} expanded={expanded} onExpandedChange={next => { setExpanded(next); if (!next) { setHoveredId(null); setPreview(null); } }} actions={
       <button type="button" className="button ghost" disabled={loading || disabled || !sessionId} onClick={() => void load()}><RefreshCw size={14} className={loading ? "spinning" : ""} />刷新记录</button>}>
     <p className="conversation-history-hint">悬停视频静音播放，点击封面放大查看。选择“重新编辑”回填提示词、官网原素材和参数，不提交生成。</p>
-    {error && <div className="project-conversation-error" role="alert">{error}<button type="button" disabled={loading || disabled} onClick={() => void load()}>重试</button></div>}
-    {!history && loading && <p role="status" className="conversation-history-hint">正在读取所选对话…</p>}
-    {!loading && !error && (!sessionId || history?.entries.length === 0) && <p className="conversation-history-empty">{sessionId ? "这个对话还没有生成记录。可以在下方开始创作。" : "选择左侧对话后，这里会显示它的生成记录。"}</p>}
-    {!!history?.entries.length && <div className="conversation-history-entries">{history.entries.map((entry) => <article key={entry.eventId} className={`conversation-history-entry${selectedEventId === entry.eventId ? " selected" : ""}`} onMouseEnter={() => setHoveredId(entry.eventId)} onMouseLeave={() => setHoveredId((current) => current === entry.eventId ? null : current)}>
-      <HistoryResultCover entry={entry} active={hoveredId === entry.eventId && !preview} onView={() => setPreview({ projectId, sessionId, entry })} onFocus={() => setHoveredId(entry.eventId)} onBlur={() => setHoveredId((current) => current === entry.eventId ? null : current)} />
-      <div className="conversation-history-entry-content"><small>{entry.createdAt ? new Date(entry.createdAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : `记录 ${entry.eventId}`}</small><p>{entry.prompt || "无提示词"}</p>
+    {hasError && !loading && <section className="history-read-notice" aria-label="生成记录刷新提示">
+      <div className="history-read-notice-heading"><div role="status"><Info size={15} aria-hidden="true" />
+        <span>{entries.length ? `部分历史暂未刷新，当前显示 ${entries.length} 条已读取记录。` : "生成记录暂时无法完整读取。"}</span>
+      </div><button type="button" className="button ghost" disabled={disabled} onClick={() => void load()}>重新刷新</button></div>
+      <p>仅影响历史记录的显示，不代表生成失败；已读取的记录和当前草稿不受影响。</p>
+      <details><summary>查看原因</summary>
+        {localError && <p>本地记录：{localError}</p>}
+        {readErrors.website && <p>官网历史：{readErrors.website}</p>}
+        {readErrors.official && <p>MCP 历史：{readErrors.official}</p>}
+      </details>
+    </section>}
+    {loading && <p role="status" className="conversation-history-hint">{localLoading ? "正在读取所选对话…" : "正在补充远端历史，本地记录可先查看…"}</p>}
+    {!loading && hasError && !entries.length && <p className="conversation-history-hint">历史尚未完整读取，暂不能确认此对话是否有更早记录。</p>}
+    {!loading && !hasError && (!sessionId || history && !entries.length) && <p className="conversation-history-empty">{sessionId ? "这个对话还没有生成记录。可以在下方开始创作。" : "选择左侧对话后，这里会显示它的生成记录。"}</p>}
+    {!!entries.length && <div className="conversation-history-entries">{entries.map((entry) => <article key={historySourceKey(entry.source)} className={`conversation-history-entry${selectedEventId === historySourceKey(entry.source) ? " selected" : ""}`} onMouseEnter={() => setHoveredId(historySourceKey(entry.source))} onMouseLeave={() => setHoveredId((current) => current === historySourceKey(entry.source) ? null : current)}>
+      <HistoryResultCover entry={entry} active={hoveredId === historySourceKey(entry.source) && !preview} onView={() => setPreview({ projectId, sessionId, entry, readChannel: entryChannel(entry) })} onFocus={() => setHoveredId(historySourceKey(entry.source))} onBlur={() => setHoveredId((current) => current === historySourceKey(entry.source) ? null : current)} />
+      <div className="conversation-history-entry-content"><small>{entry.createdAt ? new Date(entry.createdAt).toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : historySourceLabel(entry.source)}</small><p>{entry.prompt || "无提示词"}</p>
+      {entry.source.localJobId && <small>{historySourceLabel(entry.source)}{entry.officialTaskId ? ` · 官方任务 ${entry.officialTaskId}` : ""}</small>}
       <span>{[entry.settings.modelName, entry.settings.aspectRatio, entry.settings.duration ? `${entry.settings.duration}秒` : "", entry.settings.resolution?.toUpperCase()].filter(Boolean).join(" · ")}</span>
-      <div className="conversation-history-entry-actions"><small>{entry.source.materials.length} 项参考素材</small><button type="button" className="button ghost" disabled={disabled || Boolean(entry.editUnavailableReason)} title={entry.editUnavailableReason || "回填草稿，不会生成"} onClick={() => { setHoveredId(null); onEdit(entry); }}><PencilLine size={14} />重新编辑</button></div>
+      <div className="conversation-history-entry-actions"><small>{entry.source.materials.length} 项参考素材</small><button type="button" className="button ghost" disabled={disabled || readOnly || Boolean(entry.editUnavailableReason)} title={entry.editUnavailableReason || "回填草稿，不会生成"} onClick={() => { setHoveredId(null); editEntry(entry); }}><PencilLine size={14} />重新编辑</button></div>
       {entry.editUnavailableReason && <small className="conversation-history-hint">{entry.editUnavailableReason}</small>}
+      <DraftUpgradeButton source={disabled || readOnly ? null : historyDraftSource(projectId, entry)} />
+      {!!entry.editWarnings?.length && <small className="conversation-history-hint">旧记录缺少部分新版开关，可重新编辑并确认本次草稿设置。</small>}
+      {defaultsReview === historySourceKey(entry.source) && <section className="project-conversation-notice" role="alert" aria-label="确认历史草稿设置"><p>以下是本次新草稿的设置，不代表原记录的取值；确认后仍可修改，不会提交生成。</p><ul>{entry.editWarnings?.map(warning => <li key={warning}>{warning}</li>)}</ul><button type="button" className="button ghost" disabled={disabled || readOnly} onClick={() => setDefaultsReview(null)}>取消</button><button type="button" className="button secondary" disabled={disabled || readOnly} onClick={() => editEntry(entry, entryChannel(entry), true)}>确认并重新编辑</button></section>}
       <details><summary>完整提示词</summary><div className="history-full-prompt">{entry.prompt}</div></details></div>
     </article>)}</div>}
     {history?.hasMore && <button type="button" className="button ghost history-load-more" disabled={loading || disabled} onClick={() => void load(history.beforeEventId ?? undefined)}>{loading ? "正在读取…" : "加载更早记录"}</button>}
-    {preview?.projectId === projectId && preview.sessionId === sessionId && <HistoryResultViewer key={preview.entry.eventId} entry={preview.entry} disabled={disabled} onClose={() => setPreview(null)} onEdit={() => { setPreview(null); setHoveredId(null); onEdit(preview.entry); }} />}
+    {preview?.projectId === projectId && preview.sessionId === sessionId && <HistoryResultViewer key={historySourceKey(preview.entry.source)} projectId={disabled || readOnly ? undefined : projectId} entry={preview.entry} disabled={disabled || readOnly} onClose={() => setPreview(null)} onEdit={() => { setPreview(null); setHoveredId(null); editEntry(preview.entry, preview.readChannel); }} />}
   </StudioDisclosure>;
 }
 
 export function HistoryMaterialTray({ source, onExit }: { source: ConversationHistorySource; onExit: () => void }) {
-  return <section className="history-material-tray" aria-label="历史记录参考素材"><div className="conversation-history-heading"><div><h2>已回填历史记录</h2><span>记录 {source.eventId}</span></div><button type="button" className="button ghost" onClick={onExit}>退出历史编辑</button></div>
+  return <section className="history-material-tray" aria-label="历史记录参考素材"><div className="conversation-history-heading"><div><h2>已回填历史记录</h2><span>{historySourceLabel(source)}</span></div><button type="button" className="button ghost" onClick={onExit}>退出历史编辑</button></div>
     <p className="conversation-history-hint">提示词和参数可在下方修改；素材按原记录的编号与顺序从心影直接复用，不重新上传。本地素材未删除，不会混入本次生成。</p>
     <div className="history-material-items">{source.materials.map((material) => {
       const urls = historyMaterialPreviewUrls(material);

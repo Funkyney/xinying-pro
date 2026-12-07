@@ -2,6 +2,8 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// Full-preview contracts are independent of the lazy thumbnail reader.
+vi.mock("../src/renderer/AiPlanMaterialThumbnail", () => ({ AiPlanMaterialThumbnail: () => null }));
 import { AiGenerationPlanPanel } from "../src/renderer/AiGenerationPlanPanel";
 import { AiGenerationMaterialPreview } from "../src/renderer/AiGenerationMaterialPreview";
 import type { AiApi, AiGenerationMaterialPreview as Preview } from "../src/shared/ai-contracts";
@@ -42,9 +44,12 @@ describe("AI plan material preview", () => {
     await panel(); await click("预览素材1"); act(() => dialog().click()); expect(dialog()).not.toBeNull();
     act(() => document.querySelector<HTMLDivElement>(".ai-plan-preview-backdrop")!.click()); expect(dialog()).toBeNull();
   });
-  it("requires saving reordered references and never previews them under an old index", async () => {
-    await panel(); await click("下移素材1"); expect(document.querySelector<HTMLButtonElement>('[aria-label="预览素材1"]')!.disabled).toBe(true);
-    expect(host.textContent).toContain("保存修改后可预览"); expect(api.previewGenerationMaterial).not.toHaveBeenCalled();
+  it("previews an unsaved reorder through an explicit local draft path, never through the old saved index", async () => {
+    await panel(); await click("下移素材1");
+    api.previewGenerationMaterial = vi.fn().mockResolvedValue({ ...result(), path: "C:\\fixture\\first.png", draft: true });
+    await click("预览素材1");
+    expect(api.previewGenerationMaterial).toHaveBeenCalledExactlyOnceWith("conversation", { requestId: expect.any(String), revision: 1, materialIndex: 0, draft: { path: "C:\\fixture\\first.png", label: "@图1" } });
+    expect(dialog().textContent).toContain("未保存的本地草稿"); expect(api.saveGenerationPlan).not.toHaveBeenCalled();
   });
   it.each(["revision", "target"])("closes and cancels when a newer %s arrives", async changed => {
     await panel(); await click("预览素材1");
@@ -53,7 +58,7 @@ describe("AI plan material preview", () => {
   });
   it("does not preview a platform portrait reference", async () => {
     const plan = planFixture(); plan.manifest.materials = [{ kind: "platform-portrait", portraitId: "remote" }]; plan.materialLabels = ["@图1"];
-    await panel(plan); expect(document.querySelector('[aria-label="预览素材1"]')).toBeNull(); expect(api.previewGenerationMaterial).not.toHaveBeenCalled();
+    await panel(plan); await click("预览素材1"); expect(dialog()).toBeNull(); expect(api.previewGenerationMaterial).not.toHaveBeenCalled();
   });
   it.each(["planId", "revision", "materialIndex", "path", "label"] as const)("rejects a mismatched %s receipt without showing its pixels", async field => {
     api.previewGenerationMaterial = vi.fn().mockResolvedValue({ ...result(), [field]: field === "revision" || field === "materialIndex" ? 99 : "wrong" });

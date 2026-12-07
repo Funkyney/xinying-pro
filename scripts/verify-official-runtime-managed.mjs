@@ -61,12 +61,12 @@ try {
   const archive = await publicBytes(metadata.dist.tarball, 4 * 1024 * 1024);
   assert.equal("sha512-" + crypto.createHash("sha512").update(archive).digest("base64"), metadata.dist.integrity);
   let manifestBytes;
-  await pipeline(Readable.from([archive]), tar.t({ onentry(entry) {
+  await tar.list({ input: archive, strict: true, maxMetaEntrySize: 4096, maxDecompressionRatio: 1000, async onEntry(entry) {
     if (entry.path === "package/artifacts.json") {
-      assert.equal(manifestBytes, undefined); assert.ok(entry.size < 256 * 1024); const chunks = [];
-      entry.on("data", chunk => chunks.push(chunk)); entry.on("end", () => { manifestBytes = Buffer.concat(chunks); });
+      assert.equal(manifestBytes, undefined); assert.ok(entry.size < 256 * 1024);
+      manifestBytes = Buffer.from(await entry.bytes());
     }
-  } }));
+  } });
   assert.ok(manifestBytes); assert.equal(digest(manifestBytes), recipe.sourceManifestSha256);
   const manifest = JSON.parse(manifestBytes); assert.deepEqual(manifest.platforms, recipe.platforms);
   assert.equal(manifest.version, recipe.version); assert.equal(manifest.channel, recipe.channel);

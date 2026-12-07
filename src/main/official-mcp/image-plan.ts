@@ -1,5 +1,4 @@
 import type { Job } from "../../shared/contracts";
-import { reconcileMaterialOrder, parseMaterialKey } from "../../shared/material-order";
 import type { OfficialContext, OfficialPlan } from "./plan";
 import type { JsonObject } from "./transport";
 import { validImageBackground } from "../../shared/image-background";
@@ -7,11 +6,13 @@ import { officialToolOption, setOfficialBooleanOption } from "./boolean-options"
 import { officialPromptContractFailure, officialPromptHistoryContractFailure } from "./prompt-contract";
 import { officialMaterialContractFailure, officialMaterialUploadFailure } from "./material-contract";
 import { officialRequestTarget } from "./request-target";
+import { officialSelectedMaterials } from "./history-materials";
+import { setOfficialNetworkOption } from "./network-option";
 
 /** The image request is deliberately not the video request with a new model.
  * Validate live contracts before uploading, and never pass duration/audio/video
  * output settings to txt2img. Local count means independent accepted tasks. */
-export function planOfficialImageJob(job: Job, context: OfficialContext, models: JsonObject[], properties: JsonObject, personFreeHashes: ReadonlySet<string>): OfficialPlan {
+export function planOfficialImageJob(job: Job, context: OfficialContext, models: JsonObject[], properties: JsonObject): OfficialPlan {
   const decline = (reason: string): OfficialPlan => ({ supported: false, reason });
   const p = job.parameters;
   const matches = models.filter(model => model.model_name === p.modelName && typeof model.model_variant === "string" && model.model_variant.endsWith(":txt2img"));
@@ -29,7 +30,7 @@ export function planOfficialImageJob(job: Job, context: OfficialContext, models:
   if (!job.promptSnapshot.trim()) return decline("图片生成需要非空提示词");
   const promptFailure = officialPromptContractFailure(job.promptSnapshot, properties.prompt, slots);
   if (promptFailure) return decline(promptFailure);
-  const body: JsonObject = { ...officialRequestTarget(context, properties), model_variant: model.model_variant, prompt: job.promptSnapshot, text: job.promptSnapshot };
+  const body: JsonObject = { ...officialRequestTarget(context, properties), model_variant: model.model_variant, prompt: job.promptSnapshot };
   if (p.imageBackground !== undefined && !validImageBackground(p.imageBackground)) return decline("图片背景设置无效，未替换为模型默认值");
   if (p.imageBackground !== undefined && p.imageBackground !== "default") {
     const spec = params.background_color;
@@ -45,8 +46,8 @@ export function planOfficialImageJob(job: Job, context: OfficialContext, models:
   }
   if (p.draftMode || p.smartBalance) return decline("样片模式和智能均衡仅适用于视频，请关闭后生成图片");
   if (Object.keys((p.inspiration as object) ?? {}).length) return decline("官方图片接口尚不能等效传递灵感镜头");
+  if (!setOfficialNetworkOption(body, Boolean(p.networkEnabled), model, properties, network.spec)) return decline("官方图片接口尚未确认所选联网设置的请求映射，请关闭联网或等待通道支持；未自动改值、上传或生成");
   for (const [requested, name, title, spec] of [
-    [Boolean(p.networkEnabled), "web_search", "联网搜索", network.spec],
     [Boolean(p.promptOptimizer), "prompt_optimizer", "提示词优化", output.prompt_optimizer],
   ] as Array<[boolean, string, string, JsonObject | undefined]>) {
     if (!setOfficialBooleanOption(body, name, requested, spec, properties[name])) return decline(`官方图片接口不能等效传递${title}，未静默忽略`);
@@ -60,27 +61,35 @@ export function planOfficialImageJob(job: Job, context: OfficialContext, models:
 
   const portraits = Array.isArray(p.platformPortraits) ? p.platformPortraits : [];
   if (portraits.length || Array.isArray(p.portraitIds) && p.portraitIds.length) return decline("官方图片模型尚未明确支持角色库人像 ID，未转为普通参考图或绕过授权");
-  const references = new Map(job.references.map(reference => [reference.id, reference]));
-  const order = reconcileMaterialOrder(Array.isArray(p.materialOrder) ? p.materialOrder as string[] : [], [], [...references.keys()]);
+  const order = officialSelectedMaterials(job);
   const materialFailure = officialMaterialContractFailure(slots, order.map(() => ({ slot: "image" })));
   if (materialFailure) return decline(materialFailure);
   const imageSlot = slots.find((slot: JsonObject) => slot.slot === "image");
   if (slots.some((slot: JsonObject) => !["prompt", "image"].includes(slot.slot) && slot.required)) return decline("图片模型需要尚未适配的必填素材槽位");
   if (imageSlot?.required && !order.length) return decline("该图片模型需要参考图");
   if (order.length && (!imageSlot || !properties.image || !Number.isSafeInteger(imageSlot.max_count) || order.length > imageSlot.max_count)) return decline("参考图数量不符合官方图片模型契约");
-  const audit = p.autoPortraitAudit === true;
-  const canAudit = Boolean(properties.auto_portrait_audit && output.auto_portrait_audit?.supported === true);
-  if (audit && order.length && !canAudit) return decline("已保留自动图片人像审核，但官方图片接口未开放此参数；未上传、未改走旧授权、未关闭审核");
-  if (canAudit) body.auto_portrait_audit = audit;
-  else if (order.length && !setOfficialBooleanOption(body, "auto_portrait_audit", false, output.auto_portrait_audit, properties.auto_portrait_audit)) return decline("官方图片接口不能确认已关闭的图片自动审核设置等效，未采用默认审核替换");
+  // Official txt2img model_list declares ordinary image references, with no
+  // Seedance video portrait-registration option. Do not require that unrelated
+  // option, invent a portrait ID, or label a person image as person-free.
+  // A future image model which DOES declare this option must still express the
+  // exact requested setting; an explicit prohibition is never overridden.
+  if (output.auto_portrait_audit?.supported === true
+    && !setOfficialBooleanOption(body, "auto_portrait_audit", p.autoPortraitAudit === true, output.auto_portrait_audit, properties.auto_portrait_audit)) {
+    return decline("官方图片模型声明了人像审核，但当前请求契约不能传递所选设置；未上传或生成");
+  }
   const materials: Extract<OfficialPlan, { supported: true }>["materials"] = [];
-  for (const key of order) {
-    const item = parseMaterialKey(key), reference = item?.kind === "reference" ? references.get(item.id) : undefined;
+  for (const selection of order) {
+    const { reference, cloud } = selection;
+    if (selection.unavailable || selection.kind !== "image" || selection.portrait || cloud?.officialPortraitId) return decline("图片生成只能使用参考图片，不能带入视频或音频或未支持的角色库编号");
+    if (cloud) {
+      if (!Number.isSafeInteger(cloud.officialMaterialId) || Number(cloud.officialMaterialId) <= 0) return decline("历史参考图没有有效的官方素材编号");
+      materials.push({ slot: "image", kind: "image", sourceKey: selection.key, value: { material_id: cloud.officialMaterialId } });
+      continue;
+    }
     if (!reference?.mimeType.startsWith("image/")) return decline("图片生成只能使用参考图片，不能带入视频或音频");
-    if (!audit && !personFreeHashes.has(reference.sha256)) return decline("参考图的人物情况尚未确认，不能把人物或未知素材作为普通图片直传");
     const uploadFailure = officialMaterialUploadFailure(reference, fn.inputConfig.imageValidation);
     if (uploadFailure) return decline(uploadFailure);
-    materials.push({ slot: "image", reference });
+    materials.push({ slot: "image", reference, kind: "image", sourceKey: selection.key });
   }
   return { supported: true, body, materials };
 }

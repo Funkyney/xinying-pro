@@ -45,7 +45,7 @@ app.whenReady().then(async () => {
   dialog.showOpenDialog = async () => { throw Error("NO FILE PICKER"); };
   const window = new BrowserWindow({ width: 1440, height: 1000, show: false, webPreferences: { preload: path.join(root, "dist-electron/main/preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   const idle = { phase: "idle", label: "", detail: "", pendingCount: 0, current: null, total: null, startedAt: null }, stamp = new Date().toISOString();
-  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, { sessionState: async () => ({ status: "logged-in", accountLabel: "fixture", checkedAt: stamp }) }, {}, { kick() { throw Error("NO HEART GENERATION"); } }, {});
+  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, {}, { kick() { throw Error("NO HEART GENERATION"); } }, {});
   const release = registerAiIpc(window, ai); ipcMain.handle(IPC.updateState, () => ({ status: "unsupported", currentVersion: "fixture", message: "isolated" }));
   ipcMain.handle(IPC.managedBackupState, () => ({ phase: "idle", message: "" }));
   const stats = () => ({ provider: provider.stats(), dialogs, report: ai.apiDiagnostics.status(), jobs: core.listJobs().length, conversations: store.list().length,

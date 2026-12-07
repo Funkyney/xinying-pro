@@ -18,7 +18,9 @@ if (!entryPath) throw Error("Public entry not found");
 const entry = await source(entryPath), prefix = entryPath.slice(0, entryPath.lastIndexOf("/") + 1);
 const chunks = new Map();
 for (const match of entry.matchAll(/(\d+):"([a-f\d]{8})"/g)) if (!chunks.has(match[1])) chunks.set(match[1], match[2]);
-const route = entry.match(/path:"\/agentlab"[\s\S]{0,350}?then\(t\.bind\(t,\d+\)\)/)?.[0];
+// Bundler-local names change between public builds; match the same binding
+// identifier instead of assuming the minifier will always call it `t`.
+const route = entry.match(/path:"\/agentlab"[\s\S]{0,350}?then\(([A-Za-z_$][\w$]*)\.bind\(\1,\d+\)\)/)?.[0];
 const shellIds = [...(route ?? "").matchAll(/\.e\((\d+)\)/g)].map(match => match[1]);
 if (!shellIds.length) throw Error("Public route chunks not found");
 const shells = await Promise.all(shellIds.map(async id => ({ id, value: await source(`${prefix}${id}-${chunks.get(id)}.js`) })));

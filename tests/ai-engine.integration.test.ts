@@ -20,6 +20,7 @@ import mediaFixtures from "./fixtures/ai-media.json";
 import sharp from "sharp";
 import { createHash, randomUUID } from "node:crypto";
 import { AiAudioTranscription } from "../src/main/ai/audio-transcription";
+import { preparedAudio } from "./fixtures/ai-prepared-audio";
 
 let archivedVideoMediaAvailable = true;
 try { resolveAiMediaBinary("ffmpeg"); resolveAiMediaBinary("ffprobe"); } catch { archivedVideoMediaAvailable = false; }
@@ -575,7 +576,17 @@ describe("bundled official engine, isolated fixture provider (no real API or cha
     const metadataFor = (body: any, callId: string) => outputFor(body, callId).map((item: any) => { try { return JSON.parse(item.text); } catch { return null; } }).find((value: any) => value !== null);
     const provider = vi.fn(async (_url: string | URL | Request, options?: RequestInit) => {
       const body = JSON.parse(String(options?.body)); requests.push(body);
-      if (requests.length === 1) { expect(JSON.stringify(body.input)).not.toContain("data:image/"); return completion("已保存参考视频，可稍后分析。"); }
+      if (requests.length === 1) {
+        const samples = body.input.flatMap((item: any) => item.content ?? []).filter((item: any) => item.type === "input_image");
+        expect(samples).toHaveLength(3);
+        for (const sample of samples) {
+          expect(sample.image_url).toMatch(/^data:image\/jpeg;base64,/);
+          const metadata = await sharp(Buffer.from(sample.image_url.split(",")[1], "base64")).metadata();
+          expect(metadata.width! / metadata.height!).toBeCloseTo(180 / 320, 2);
+        }
+        expect(JSON.stringify(body.input)).toContain("sampledFrames");
+        return completion("已保存并抽样参考视频画面，可稍后继续分析。");
+      }
       if (requests.length === 2) return toolCall("list_chat_attachments", {}, "video-archive-list");
       if (requests.length === 3) {
         const listing = metadataFor(body, "video-archive-list"); expect(listing.attachments).toHaveLength(1);
@@ -741,7 +752,12 @@ describe("bundled official engine, isolated fixture provider (no real API or cha
     const confirm = vi.fn(async () => allow); service.workspace.setFileOperations({ confirm, trash: async () => { throw new Error("Should not trash"); } });
     await service.send({ conversationId: id, text: "把source.bin重命名为renamed.bin。", skillName: null });
     await vi.waitFor(() => expect(store.get(id).messages.at(-1)?.status).not.toBe("streaming"), { timeout: 30_000 });
-    expect(store.get(id).messages.at(-1)).toMatchObject({ status: "completed" }); expect(requests).toHaveLength(4); expect(confirm).toHaveBeenCalledOnce();
+    expect(store.get(id).messages.at(-1), JSON.stringify({
+      lastMessage: store.get(id).messages.at(-1), requestCount: requests.length, approvals,
+      toolOutputs: requests.at(-1)?.input.filter((item: any) => item.type === "function_call_output"),
+      providerFailures: (await Promise.allSettled(provider.mock.results.map(result => result.value)))
+        .filter(result => result.status === "rejected").map(result => String(result.reason)),
+    })).toMatchObject({ status: "completed" }); expect(requests).toHaveLength(4); expect(confirm).toHaveBeenCalledOnce();
     expect(approvals.map(item => item.params._meta.tool_name)).toEqual(["organize_file"]);
     expect(fs.existsSync(file)).toBe(!allow); expect(fs.existsSync(target)).toBe(allow);
     expect(requests.every(body => body.model === AI_MODEL)).toBe(true); expect(JSON.stringify(requests)).not.toContain("fixture-only-not-a-user-key");
@@ -773,7 +789,12 @@ describe("bundled official engine, isolated fixture provider (no real API or cha
     service.workspace.setFileOperations({ confirm, trash });
     await service.send({ conversationId: id, text: "把素材文件夹移动为归档素材，保留原件到系统回收站。", skillName: null });
     await vi.waitFor(() => expect(store.get(id).messages.at(-1)?.status).not.toBe("streaming"), { timeout: 30_000 });
-    expect(store.get(id).messages.at(-1)).toMatchObject({ status: "completed" }); expect(requests).toHaveLength(4); expect(confirm).toHaveBeenCalledOnce();
+    expect(store.get(id).messages.at(-1), JSON.stringify({
+      lastMessage: store.get(id).messages.at(-1), requestCount: requests.length, approvals,
+      toolOutputs: requests.at(-1)?.input.filter((item: any) => item.type === "function_call_output"),
+      providerFailures: (await Promise.allSettled(provider.mock.results.map(result => result.value)))
+        .filter(result => result.status === "rejected").map(result => String(result.reason)),
+    })).toMatchObject({ status: "completed" }); expect(requests).toHaveLength(4); expect(confirm).toHaveBeenCalledOnce();
     expect(approvals.map(item => item.params._meta.tool_name)).toEqual(["organize_file"]);
     expect(fs.existsSync(folder)).toBe(!allow); expect(fs.existsSync(target)).toBe(allow); expect(trash).toHaveBeenCalledTimes(allow ? 1 : 0);
     if (allow) expect(fs.readFileSync(path.join(target, "script.txt")).equals(fs.readFileSync(path.join(recycle, "素材", "script.txt")))).toBe(true);
@@ -814,6 +835,81 @@ describe("bundled official engine, isolated fixture provider (no real API or cha
     expect(approvals[0].params._meta.tool_annotations.openWorldHint).toBe(true);
     expect(JSON.stringify(requests)).not.toContain("fixture-only-not-a-user-key"); expect(requests.every(body => body.model === AI_MODEL)).toBe(true);
   }, 40_000);
+  it.runIf(archivedVideoMediaAvailable).each([false, true])("executes the agent audio/Skill/plan workflow through the actual engine and decoder, with optional transcription failure=%s", async transcriptFailure => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-ai-engine-"));
+    const paths = createAppPaths(path.join(root, "pro-data")); database = new XinyingDatabase(paths.databasePath);
+    const core = new XinyingService(database, paths), project = core.createProject({ name: "音频创作隔离验收", prompt: "不要覆盖原工作台草稿",
+      platformWorkspaceId: "fixture-team", platformProjectId: "fixture-project", platformUrl: "https://blueaivideo.com/agentlab?projectId=fixture-project&sessionId=fixture-session" });
+    const store = new AiStore(database, { available: () => true, encrypt: value => `fixture:${value}`, decrypt: value => value.slice(8) });
+    store.configure("https://fixture.invalid/v1", "fixture-only-not-a-user-key");
+    const content = path.join(root, "content"), skill = path.join(root, "synthetic-skill"); fs.mkdirSync(content);
+    fs.mkdirSync(path.join(skill, "skills", "audio"), { recursive: true });
+    fs.writeFileSync(path.join(skill, "SKILL.md"), "---\nname: seedance-20\ndescription: Isolated workflow fixture, not the actual Seedance package\n---\nRead [skill:fixture-audio] for audio-reference work.\n");
+    fs.writeFileSync(path.join(skill, "skills", "audio", "SKILL.md"), "---\nname: fixture-audio\ndescription: Isolated audio-reference fixture\n---\nAUDIO_REFERENCE_WITHOUT_LYRIC_DEPENDENCY\nPreserve the original audio and image order.\n");
+    const audio = path.join(content, "song.wav"), image = path.join(content, "reference.png");
+    const original = await preparedAudio(2.036375, undefined, 48000).readChunk(0); fs.writeFileSync(audio, original);
+    const originalImage = await sharp({ create: { width: 40, height: 32, channels: 3, background: "#5599cc" } }).png().toBuffer(); fs.writeFileSync(image, originalImage);
+    // Adapt only the uncompiled test worker path; retain production decoding.
+    const workerCode = ts.transpileModule(fs.readFileSync(path.resolve("src/main/ai/image-worker.ts"), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true } }).outputText;
+    const decoder = new AiMediaProcessor({ createWorker: options => new Worker(workerCode, { ...options, eval: true }) }), decode = decoder.image.bind(decoder);
+    vi.spyOn(AiMediaProcessor.prototype, "image").mockImplementation(decode);
+    const audioPreparation = vi.spyOn(AiMediaProcessor.prototype, "withAudio");
+    const requestId = randomUUID(), prompt = "@图1 保持人物与构图；@音频1 直接作为演唱参考，不编写未识别歌词。";
+    const calls: Array<[string, unknown]> = [
+      ["get_agent_context", {}], ["list_directory", { path: content }],
+      ["read_skill", { name: "seedance-20", reference: "[skill:fixture-audio]" }],
+      ["inspect_media", { path: audio }], ["view_image", { path: image }],
+      ...(transcriptFailure ? [["transcribe_audio", { path: audio, requestId }] as [string, unknown]] : []),
+      ["analyze_audio", { path: audio }], ["get_generation_context", {}],
+      ["save_generation_plan", { prompt, count: 1, materials: [{ kind: "file", path: image }, { kind: "file", path: audio }], expectedRevision: 0 }],
+    ];
+    const resultFor = (body: any, index: number) => body.input.filter((item: any) => item.type === "function_call_output" && item.call_id === `workflow-${index}`)
+      .flatMap((item: any) => item.output).map((item: any) => { try { return JSON.parse(item.text); } catch { return null; } }).find((value: any) => value !== null);
+    let step = 0, rejectedAfterAnalysis = false; const requests: any[] = [], fixtureErrors: unknown[] = [];
+    const provider = vi.fn(async (_url: string | URL | Request, options?: RequestInit) => {
+      const body = JSON.parse(String(options?.body)); requests.push(body);
+      if (requests.length === 1) return new Response("isolated unavailable inference", { status: 503, headers: { "retry-after": "0" } });
+      if (step && calls[step - 1][0] === "analyze_audio" && !rejectedAfterAnalysis) {
+        rejectedAfterAnalysis = true; return new Response("isolated gateway rejection after tool completion", { status: 502, headers: { "retry-after": "0" } });
+      }
+      try {
+      if (step) {
+        const result = resultFor(body, step - 1), previous = calls[step - 1][0];
+        if (previous === "get_agent_context") expect(result).toMatchObject({ access: { fullAccess: true }, audio: { referenceNeedsTranscript: false } });
+        if (previous === "list_directory") expect(JSON.stringify(result)).toContain("song.wav");
+        if (previous === "read_skill") expect(result.text).toContain("AUDIO_REFERENCE_WITHOUT_LYRIC_DEPENDENCY");
+        if (previous === "inspect_media") expect(result.durationSeconds).toBeCloseTo(2.036375, 3);
+        if (previous === "view_image") expect(body.input.filter((item: any) => item.type === "function_call_output" && item.call_id === "workflow-4").flatMap((item: any) => item.output).some((item: any) => item.type === "input_image")).toBe(true);
+        if (previous === "transcribe_audio") expect(result).toMatchObject({ requestId, status: "unknown", recovery: { kind: "service-unavailable", automaticResend: false } });
+        if (previous === "analyze_audio") expect(result).toMatchObject({ method: "local-pcm-energy-v1", analyzedSamples: 32582, completeSource: true, analysis: { lyrics: "not-performed" } });
+        if (previous === "save_generation_plan") expect(result).toMatchObject({ revision: 1, submitted: false });
+      }
+      if (step === calls.length) return completion("参考图片与音频的本地方案已保存；没有上传或生成，没有编造歌词。");
+      const [name, args] = calls[step]; return toolCall(name, args, `workflow-${step++}`);
+      } catch (error) { fixtureErrors.push(error); return completion("隔离测试断言未通过；不代表创作成功。"); }
+    });
+    const transcribe = vi.fn(async () => new Response("isolated auxiliary outage", { status: 503 }));
+    service = new AiDirectorService(store, new AiRuntime(path.join(root, "private-ai")), (url, key, tools, observe) => new AiApiBridge(url, key, provider, tools, observe), core, null,
+      (settings, workspace, archive) => new AiAudioTranscription(settings, workspace, transcribe, undefined, archive));
+    // Synthetic fixture consent only, never substitute for installed native UI.
+    service.transcription.setConfirmation(async () => true);
+    service.skillManager.importDirectory(skill); const id = store.create(project.id).conversation.id;
+    service.workspace.grant(id, { root: content, mode: "full-access", cloudAnalysis: true, automaticAnalysis: true, platformUpload: false });
+    await service.send({ conversationId: id, text: `分析${content}中的图片与音频，按图片、音频顺序保存可编辑方案，不提交。`, skillName: null });
+    await vi.waitFor(() => expect(store.get(id).messages.at(-1)?.status).not.toBe("streaming"), { timeout: 45000 });
+    if (fixtureErrors.length) throw fixtureErrors[0];
+    expect(store.get(id).messages.at(-1), `workflow step ${step}`).toMatchObject({ status: "completed" });
+    expect(step).toBe(calls.length); expect(requests).toHaveLength(calls.length + 3); expect(rejectedAfterAnalysis).toBe(true);
+    expect(service.workspace.audit(id).some(item => item.operation === "audio-signal-analysis")).toBe(true);
+    expect(audioPreparation).toHaveBeenCalledTimes(transcriptFailure ? 2 : 1);
+    expect(transcribe).toHaveBeenCalledTimes(transcriptFailure ? 1 : 0);
+    const plan = store.get(id).generationPlan!;
+    expect(plan.manifest.materials.map(item => item.kind === "file" ? item.path : null)).toEqual([image, audio]);
+    expect(plan.manifest.prompt).toBe(prompt); expect(core.listJobs()).toEqual([]); expect(core.getProject(project.id).prompt).toBe("不要覆盖原工作台草稿");
+    expect(fs.readFileSync(audio)).toEqual(original); expect(fs.readFileSync(image)).toEqual(originalImage);
+    if (transcriptFailure) expect(service.transcription.read(id, requestId)).toMatchObject({ status: "unknown", recovery: { automaticResend: false } });
+    expect(requests.every(body => body.model === AI_MODEL)).toBe(true); expect(JSON.stringify(requests)).not.toContain("fixture-only-not-a-user-key");
+  }, 60000);
   it("uses the native engine to save a versioned plan through MCP, then fills the existing workbench without submitting", async () => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-ai-engine-"));
     const paths = createAppPaths(path.join(root, "pro-data")); database = new XinyingDatabase(paths.databasePath);
@@ -825,11 +921,17 @@ describe("bundled official engine, isolated fixture provider (no real API or cha
     const content = path.join(root, "content"); fs.mkdirSync(content);
     const second = path.join(content, "second.png"), first = path.join(content, "first.png"); fs.writeFileSync(second, "second"); fs.writeFileSync(first, "first");
     const prompt = "  @图1 产品，@图2 场景\n保持提示词原文。\n";
+    const updatedPrompt = "  @图1 新场景，@图2 产品\n按对话调整为方形，保留素材替换。\n";
+    let userEditedPlan: import("../src/shared/ai-contracts").AiGenerationPlan | undefined;
     const requests: any[] = [];
     const provider = vi.fn(async (_url: string | URL | Request, options?: RequestInit) => {
       const body = JSON.parse(String(options?.body)); requests.push(body);
       if (requests.length === 1) return toolCall("get_generation_context", {});
       if (requests.length === 2) return toolCall("save_generation_plan", { prompt, count: 3, materials: [{ kind: "file", path: second }, { kind: "file", path: first }], expectedRevision: 0 });
+      if (requests.length === 4) return toolCall("get_generation_context", { includeWorkbenchDraft: false }, "read_revision_2");
+      if (requests.length === 5) return toolCall("save_generation_plan", { prompt: updatedPrompt, count: 3, materials: userEditedPlan!.manifest.materials,
+        settings: { ...userEditedPlan!.manifest.settings, aspectRatio: "1:1", duration: 6 }, expectedRevision: userEditedPlan!.revision }, "save_updated_revision");
+      if (requests.length === 6) return completion("镜头及画幅已更新，仍未提交生成。");
       return completion("本地方案已保存，尚未上传或提交生成。");
     });
     service = new AiDirectorService(store, new AiRuntime(path.join(root, "private-ai")), (url, key, tools) => new AiApiBridge(url, key, provider, tools), core);
@@ -847,10 +949,27 @@ describe("bundled official engine, isolated fixture provider (no real API or cha
     expect(receipt).toMatchObject({ revision: 1, count: 3, submitted: false });
     const plan = store.get(id).generationPlan!;
     expect(plan.manifest.prompt).toBe(prompt); expect(plan.manifest.count).toBe(3); expect(plan.materialLabels).toEqual(["@图1", "@图2"]);
+    expect(store.get(id).messages.at(-1)?.planDelivery).toEqual({ planId: plan.id, revision: 1, prompt });
+    expect(events.filter(event => event.type === "status").at(-1)).toMatchObject({ status: { operationInProgress: false, running: true } });
     expect(events.filter(event => event.type === "generation-plan")).toHaveLength(1);
     expect(core.getProject(project.id).prompt).toBe("原工作台草稿"); expect(core.listJobs()).toHaveLength(0);
     const applied = service.generationPlans!.apply(id, plan.revision, true);
     expect(applied.submitted).toBe(false); expect(applied.project.prompt).toBe(prompt); expect(core.listReferences(project.id).map(item => item.name)).toEqual(["second.png", "first.png"]);
     expect(core.listJobs()).toHaveLength(0); expect(requests).toHaveLength(3);
+    const replacement = path.join(content, "replacement.png"); fs.writeFileSync(replacement, "replacement");
+    userEditedPlan = service.generationPlans!.save(id, { prompt: plan.manifest.prompt, count: 3,
+      materials: [{ kind: "file", path: replacement, role: "scene" }, plan.manifest.materials[0]], settings: plan.manifest.settings }, applied.plan.revision);
+    expect(userEditedPlan.revision).toBe(applied.plan.revision + 1);
+    await service.send({ conversationId: id, text: "基于右侧我替换并调序的素材，调整提示词为方形六秒，不提交。", skillName: null });
+    await vi.waitFor(() => expect(store.get(id).messages.at(-1)?.status).toBe("completed"), { timeout: 30_000 });
+    expect(requests).toHaveLength(6);
+    const detail = store.get(id), latest = detail.generationPlan!;
+    expect(latest.revision).toBe(userEditedPlan.revision + 1); expect(latest.manifest.prompt).toBe(updatedPrompt);
+    expect(latest.manifest.materials).toEqual(userEditedPlan.manifest.materials);
+    expect(latest.manifest.settings).toMatchObject({ aspectRatio: "1:1", duration: 6 });
+    expect(detail.messages.at(-1)?.planDelivery).toEqual({ planId: latest.id, revision: latest.revision, prompt: updatedPrompt });
+    expect(detail.messages.find(item => item.planDelivery?.revision === 1)?.planDelivery?.prompt).toBe(prompt);
+    expect(events.filter(event => event.type === "generation-plan")).toHaveLength(2);
+    expect(core.listJobs()).toHaveLength(0); expect(core.getProject(project.id).prompt).toBe(prompt);
   }, 40_000);
 });

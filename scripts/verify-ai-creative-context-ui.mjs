@@ -43,7 +43,7 @@ app.whenReady().then(async()=>{
  ai.creativeContext.change(second,{action:'confirm',expectedRevision:0,enabled:true,content:{...content,characters:'OTHER_CONVERSATION_PRIVATE_MARKER'}});
  const window=new BrowserWindow({width:1440,height:1000,show:false,webPreferences:{preload:path.join(root,'dist-electron/main/preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
  const idle={phase:'idle',label:'',detail:'',pendingCount:0,current:null,total:null,startedAt:null},stamp=new Date().toISOString();
- registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{sessionState:async()=>({status:'logged-in',accountLabel:'fixture',checkedAt:stamp})},{},{kick:()=>{throw Error('NO GENERATION');}},{});
+ registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{},{kick:()=>{throw Error('NO GENERATION');}},{});
  const dispose=registerAiIpc(window,ai);ipcMain.handle(IPC.updateState,()=>({status:'unsupported',currentVersion:'fixture',message:'isolated'}));
  globalThis.fixture={first,second,stats:()=>({state:ai.creativeContext.get(first),title:store.getConversation(first).title,draft:store.getConversation(first).draft,grant:store.getConversation(first).workspace,jobs:core.listJobs().length,running:ai.status().running}),
  propose:()=>{const state=ai.creativeContext.get(first);return ai.creativeContext.propose(first,{expectedRevision:state.revision,content:{...content,shots:'后台新建议，不可覆盖未保存的镜头修改。'}});},

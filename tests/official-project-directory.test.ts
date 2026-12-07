@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest";
+import { exactOfficialProjectMetadata, officialCustomerId, officialProjectCatalog, parseOfficialProjectDirectory } from "../src/main/official-mcp/project-directory";
+import type { PlatformCatalogSnapshot, Project } from "../src/shared/contracts";
+
+export const directoryItem = (id = "remote-project") => ({ context_ref: `workspace-${id}`, project_id: id, project_name: `项目 ${id}`,
+  group_id: "group", group_name: "组织", team_id: "team", team_name: "团队", space_type: "TEAM" });
+export const directoryPage = (items = [directoryItem()], page = 1, pageSize = 200, total = items.length, more = false) =>
+  ({ items, page, page_size: pageSize, total, has_more: more });
+const empty = (): PlatformCatalogSnapshot => ({ workspaces: [], projects: [], currentWorkspaceId: "", currentProjectId: "", customerOptions: [], creationTypeOptions: [], syncedAt: "" });
+const parsed = (id = "remote-project") => parseOfficialProjectDirectory(directoryPage([directoryItem(id)]), 1, 200).items[0];
+
+describe("official project directory consumed-field validation", () => {
+  it("uses only declared root identity and display fields", () => {
+    const value = { ...directoryItem(), secret: "not-a-real-secret", nested: { project_id: "wrong" } };
+    const result = parseOfficialProjectDirectory(directoryPage([value]), 1, 200);
+    expect(result.items[0]).toMatchObject({ projectId: "remote-project", contextRef: "workspace-remote-project", teamId: "team" });
+    expect(JSON.stringify(result)).not.toMatch(/secret|nested|wrong/);
+  });
+  it("normalizes surrounding display-name whitespace without changing identities or the upstream object", () => {
+    const value = { ...directoryItem(), project_name: "  项目  内部空格 \u3000", group_name: "\u00a0组织 ", team_name: " 团队\u3000" };
+    const before = structuredClone(value);
+    const result = parseOfficialProjectDirectory(directoryPage([value]), 1, 200);
+    expect(result.items[0]).toEqual({ contextRef: value.context_ref, projectId: value.project_id, projectName: "项目  内部空格",
+      groupId: value.group_id, groupName: "组织", teamId: value.team_id, teamName: "团队", spaceType: value.space_type });
+    expect(value).toEqual(before);
+  });
+  it("allows empty optional display names after normalization", () => {
+    const value = { ...directoryItem(), group_name: "  ", team_name: "\u3000\u00a0" };
+    expect(parseOfficialProjectDirectory(directoryPage([value]), 1, 200).items[0]).toMatchObject({ groupName: "", teamName: "" });
+  });
+  it("does not merge projects whose display names normalize to the same text", () => {
+    const first = { ...directoryItem("one"), project_name: " 同名项目 " }, second = { ...directoryItem("two"), project_name: "同名项目" };
+    expect(parseOfficialProjectDirectory(directoryPage([first, second]), 1, 200).items.map(item => item.projectId)).toEqual(["one", "two"]);
+  });
+  it.each(["context_ref", "project_id", "group_id", "team_id", "space_type"])("still rejects surrounding whitespace in identity/enum field %s", key => {
+    const value = directoryItem();
+    expect(() => parseOfficialProjectDirectory(directoryPage([{ ...value, [key]: ` ${value[key as keyof typeof value]} ` }]), 1, 200)).toThrow();
+  });
+  it.each([
+    { project_name: "  \u3000" }, { project_name: "\n项目" }, { project_name: "项目\t" },
+    { group_name: "\r组织 " }, { team_name: " 团队\u007f" }, { project_name: " ".repeat(512) + "项目" },
+  ])("does not trim away unsafe or malformed display data: %j", patch => {
+    expect(() => parseOfficialProjectDirectory(directoryPage([{ ...directoryItem(), ...patch }]), 1, 200)).toThrow();
+  });
+  it.each([
+    { page: 2 }, { page_size: 25 }, { total: -1 }, { total: 0 }, { total: 100001 }, { has_more: "true" },
+    { has_more: true }, { items: [directoryItem(), directoryItem()] }, { items: [{ ...directoryItem(), context_ref: "" }] },
+    { items: [{ ...directoryItem(), project_id: "a&sessionId=wrong" }] }, { items: [{ ...directoryItem(), team_id: {} }] },
+    { items: [{ ...directoryItem(), project_name: "untrusted\nname" }] },
+  ])("rejects malformed or contradictory pages %j", patch => {
+    expect(() => parseOfficialProjectDirectory({ ...directoryPage(), ...patch }, 1, 200)).toThrow();
+  });
+  it("does not manufacture records from nested responses", () => {
+    expect(() => parseOfficialProjectDirectory({ data: directoryPage() }, 1, 200)).toThrow();
+  });
+  it("does not substitute the first project when the real service ignores project_id", () => {
+    const target = { project_id: "exact", project_name: "正确项目", app_domain: "VIDEO_PRODUCER", group_id: "group", team_id: "team", private: "not-exposed" };
+    expect(exactOfficialProjectMetadata({ code: 0, data: [{ project_id: "other" }, target] }, "exact")).toEqual({
+      project_id: "exact", project_name: "正确项目", app_domain: "VIDEO_PRODUCER", group_id: "group", team_id: "team" });
+    expect(() => exactOfficialProjectMetadata({ code: 0, data: [{ project_id: "other" }] }, "exact")).toThrow();
+    expect(() => exactOfficialProjectMetadata({ code: 0, data: [target, target] }, "exact")).toThrow();
+  });
+  it("matches customer names only inside the exact official workspace", () => {
+    const own = { team_id: "team", group_id: "group", client_name: "客户", client_id: "own" };
+    expect(officialCustomerId({ code: 0, data: [{ ...own, team_id: "other", client_id: "foreign" }, own] }, parsed(), "客户")).toBe("own");
+    expect(() => officialCustomerId({ code: 0, data: [own, { ...own, client_id: "ambiguous" }] }, parsed(), "客户")).toThrow();
+    expect(() => officialCustomerId({ code: 0, data: [own] }, parsed(), "客")).toThrow();
+  });
+});
+
+describe("official catalog projection preserves stable local identity", () => {
+  it("reflects only the already-confirmed current project and keeps every draft untouched", () => {
+    const locals = [{ id: "local", platformProjectId: "legacy-catalog", platformWorkspaceId: "legacy-team",
+      platformUrl: "https://blueaivideo.com/agentlab?projectId=remote-project&sessionId=kept", prompt: "原稿" }] as Project[];
+    const before = structuredClone(locals), next = officialProjectCatalog([parsed()], empty(), locals, "remote-project", "2026-12-02T03:00:00Z");
+    expect(next).toMatchObject({ currentProjectId: "legacy-catalog", currentWorkspaceId: "legacy-team", officialDirectory: { complete: true },
+      projects: [{ id: "legacy-catalog", remoteId: "remote-project", remoteTeamId: "team", workspaceId: "legacy-team", isCurrent: true }] });
+    expect(locals).toEqual(before);
+  });
+  it("retains missing cached projects as unavailable, never deletes or rebinds them", () => {
+    const previous = officialProjectCatalog([parsed("old")], empty(), [], "old", "2026-12-01T03:00:00Z");
+    const next = officialProjectCatalog([parsed("new")], previous, [], "old", "2026-12-02T03:00:00Z");
+    expect(next.projects).toHaveLength(2); expect(next.projects.find(item => item.id === "old")).toMatchObject({ available: false, isCurrent: false });
+    expect(next.currentProjectId).toBe("");
+  });
+  it("does not collapse different local catalog bindings into one remote project", () => {
+    const local = (id: string) => ({ platformProjectId: id, platformWorkspaceId: "team", platformUrl: "https://blueaivideo.com/agentlab?projectId=remote-project&sessionId=kept" }) as Project;
+    expect(() => officialProjectCatalog([parsed()], empty(), [local("a"), local("b")], "remote-project", "now")).toThrow();
+  });
+  it("rejects a reused catalog ID whose established remote identity differs", () => {
+    const previous = officialProjectCatalog([parsed("foreign")], empty(), [], "foreign", "before");
+    const locals = [{ platformProjectId: "foreign", platformWorkspaceId: "team", platformUrl: "https://blueaivideo.com/avpAgent?projectId=remote-project&sessionId=s" }] as Project[];
+    expect(() => officialProjectCatalog([parsed()], previous, locals, "remote-project", "after")).toThrow();
+  });
+});

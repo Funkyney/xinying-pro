@@ -61,6 +61,7 @@
 .studio-advanced-panel .advanced-generation-controls > .panel-heading h3 { color: var(--ios27-secondary-label); font-size: 12px; font-weight: 500; }
 .studio-advanced-panel .advanced-generation-controls > p, .studio-advanced-panel .advanced-generation-controls > small { grid-column: 1 / -1; margin: 12px 0 0; }
 .studio-advanced-panel .advanced-generation-controls > small { order: 3; }
+.studio-advanced-panel .official-option-transmission { grid-column: 1 / -1; order: 3; margin-top: 12px; }
 
 .studio-page .studio-prompt-panel { width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
 .studio-prompt-panel .panel-heading { padding: 0 0 16px; }
@@ -108,3 +109,5 @@
   .studio-parameter-tabs, .studio-parameter-tabs > button[aria-selected="true"], .studio-model-picker .model-choice.active { background: var(--ios27-content-surface); backdrop-filter: none; }
   .studio-page .studio-prompt-panel textarea.studio-prompt-input { background: var(--ios27-content-surface); }
 }
+.manual-submission-recovery { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 8px; color: var(--muted); }
+.manual-submission-recovery small { flex: 1 1 320px; }

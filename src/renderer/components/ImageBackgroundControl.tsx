@@ -1,15 +1,16 @@
 import { useId } from "react";
-import type { ImageBackground } from "../../shared/contracts";
+import type { ImageBackground, GenerationCapabilities } from "../../shared/contracts";
 import { imageBackgroundLabel } from "../../shared/image-background";
 import { modelProfile } from "../../shared/model-profiles";
+import { imageConstraints } from "../../shared/image-generation-constraints";
 
 /** Same image-only choice in workbench, AI proposal and result re-edit.
  * Keep incompatible retained settings visible; never silently reset them. */
-export function ImageBackgroundControl({ modelName, value, onChange }: {
-  modelName: string; value?: ImageBackground; onChange(value: ImageBackground): void;
+export function ImageBackgroundControl({ modelName, value, onChange, capabilities }: {
+  modelName: string; value?: ImageBackground; onChange(value: ImageBackground): void; capabilities?: GenerationCapabilities | null;
 }) {
   const id = useId(), selected = value ?? "default";
-  const options: ImageBackground[] = ["default", ...(modelProfile(modelName)?.imageBackgrounds ?? [])];
+  const options: ImageBackground[] = ["default", ...((imageConstraints(modelName, capabilities)?.backgrounds ?? modelProfile(modelName)?.imageBackgrounds ?? []).filter(item => item === "opaque" || item === "transparent") as ImageBackground[])];
   const unsupported = !options.includes(selected);
   if (options.length === 1 && !unsupported) return null;
   return <label className="image-background-control">图片背景

@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { Parser } from "tar";
+import { entries as tarEntries } from "tar";
+import { readTarEntry, validateGzipIntegrity } from "./read-tar-entry";
 import recipe from "../../shared/python-runtime-darwin.json";
 
 export const DARWIN_PYTHON_RECIPE = recipe;
@@ -39,12 +40,10 @@ function safeName(value: string, directory = false): string {
  * archive-controlled extraction paths, links, modes or executable hooks. */
 export async function inspectDarwinPythonTar(bytes: Buffer, assertActive: () => void = () => {}): Promise<{ files: DarwinPythonFile[]; directories: string[] }> {
   assertActive();
+  await validateGzipIntegrity(bytes, recipe.maximumExpandedBytes + recipe.maximumEntries * 2048 + 1024, assertActive);
   const entries = new Map<string, ArchiveEntry>(), folded = new Set<string>();
   let expanded = 0;
-  await new Promise<void>((resolve, reject) => {
-    const parser = new Parser({ strict: true, maxMetaEntrySize: 4096, maxDecompressionRatio: 1000,
-      onReadEntry(entry) {
-        try {
+  for await (const entry of tarEntries(bytes, { strict: true, maxMetaEntrySize: 4096, maxDecompressionRatio: 1000 })) {
           assertActive();
           if (!["File", "SymbolicLink", "Directory"].includes(entry.type) || entry.invalid || entry.unsupported) throw Error("Mac Python 归档包含特殊设备或不支持的条目");
           const name = safeName(entry.path, entry.type === "Directory");
@@ -62,24 +61,8 @@ export async function inspectDarwinPythonTar(bytes: Buffer, assertActive: () => 
           const item: ArchiveEntry = { name, type: entry.type as ArchiveEntry["type"], mode, bytes: Buffer.alloc(0), link: entry.linkpath ?? "" };
           if (item.type === "SymbolicLink" && (!item.link || /[\\/:\x00-\x1f\x7f]/.test(item.link) || item.link === "." || item.link === "..")) throw Error("Mac Python 仅允许同目录普通文件别名");
           entries.set(name, item); folded.add(name.toLowerCase());
-          const chunks: Buffer[] = []; let size = 0;
-          entry.on("data", (chunk: Buffer) => {
-            try { assertActive(); } catch (error) { parser.abort(error instanceof Error ? error : Error(String(error))); return; }
-            size += chunk.length;
-            if (size > entry.size) parser.abort(Error("Mac Python 归档内容超出条目大小"));
-            else chunks.push(chunk);
-          });
-          entry.on("end", () => {
-            if (size !== entry.size) { parser.abort(Error("Mac Python 归档条目不完整")); return; }
-            item.bytes = Buffer.concat(chunks);
-          });
-          entry.resume();
-        } catch (error) { parser.abort(error instanceof Error ? error : Error(String(error))); }
-      },
-    });
-    parser.once("error", reject); parser.once("end", resolve);
-    parser.end(bytes);
-  });
+          item.bytes = await readTarEntry(entry, assertActive);
+  }
   assertActive();
   if (!entries.size) throw Error("Mac Python 归档为空");
   const directories = new Set<string>(["python"]), files: DarwinPythonFile[] = [];

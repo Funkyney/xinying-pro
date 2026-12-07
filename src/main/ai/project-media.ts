@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { XinyingService } from "../../core/service";
 import type { PlatformResult } from "../../shared/contracts";
 import type { AiProjectMediaEntry, AiProjectMediaKind, AiProjectMediaPage } from "../../shared/ai-contracts";
-import { canonicalPlatformOutputUrl, isPlatformPreviewOutputUrl } from "../../shared/platform-results";
+import { canonicalPlatformOutputUrl, isPlatformPreviewOutputUrl, usesOfficialOriginal } from "../../shared/platform-results";
 import { AiStore } from "./store";
 import { AiWorkspaceService, isSensitiveAiPath } from "./workspace";
 import { AI_AV_EXTENSIONS, AI_IMAGE_EXTENSIONS, AI_IMAGE_MAX_BYTES, AI_MEDIA_MAX_BYTES } from "./media";
@@ -34,9 +34,18 @@ const VIDEO = new Set([".mp4", ".mov", ".m4v", ".webm", ".mkv"]);
  * calls a model, grants access to private directories, or
  * turns a result/attachment ID into a platform material identity. */
 export class AiProjectMediaService {
-  constructor(private readonly store: AiStore, private readonly workspace: AiWorkspaceService, private readonly core: XinyingService) {}
+  constructor(private readonly store: AiStore, private readonly workspace: AiWorkspaceService, private readonly core: XinyingService,
+    private readonly generatedScope?: { conversationId: string; projectId: string }) {}
+  /** Trusted chat import only: caller must revalidate ownership of this exact
+   * generated result. Does not change the conversation's active project. */
+  forGeneratedResult(conversationId: string, resultId: string, assertOwned: () => void): AiProjectMediaService {
+    assertOwned();
+    return new AiProjectMediaService(this.store, this.workspace, this.core, { conversationId, projectId: this.core.getResult(resultId).projectId });
+  }
   private project(conversationId: string) {
-    const id = this.store.getConversation(conversationId).projectId;
+    const conversation = this.store.getConversation(conversationId);
+    if (this.generatedScope && this.generatedScope.conversationId !== conversationId) throw Error("生成素材不属于此对话");
+    const id = this.generatedScope?.projectId ?? conversation.projectId;
     if (!id) throw Error("请先为此 AI 对话选择本地项目，再引用工作台素材或已有结果");
     return this.core.getProject(id);
   }
@@ -49,17 +58,27 @@ export class AiProjectMediaService {
   }
   private resultEntry(item: PlatformResult): AiProjectMediaEntry & { sourcePath: string | null } {
     return { kind: "result", id: item.id, name: item.name, mediaKind: item.mediaKind, size: null, token: null, createdAt: item.createdAt, sourcePath: item.outputPath,
-      issue: isPlatformPreviewOutputUrl(item.outputUrl) ? "当前是预览版本，请先在结果库下载原件" : !item.outputPath ? "尚无本机原件，请先在结果库下载" : null };
+      issue: !usesOfficialOriginal(item) && isPlatformPreviewOutputUrl(item.outputUrl) ? "当前是预览版本，请先在结果库下载原件" : !item.outputPath ? "尚无本机原件，请先在结果库下载" : null };
   }
   private remote(conversationId: string, id: string) {
     const project = this.project(conversationId), result = this.core.getResult(id);
     if (!result.available || result.projectId !== project.id) throw Error("所选结果已不在此项目中，请刷新本机列表");
-    const canonical = canonicalPlatformOutputUrl(result.outputUrl);
+    const canonical = usesOfficialOriginal(result) ? result.outputUrl : canonicalPlatformOutputUrl(result.outputUrl);
     if (!canonical) throw Error("此结果没有原件地址，请先在结果库同步");
-    const url = aiResultOriginalUrl(canonical).href;
+    const url = aiResultOriginalUrl(canonical, usesOfficialOriginal(result)).href;
     const token = createHash("sha256").update(JSON.stringify([project.id, result.id, result.platformProjectId, result.platformTaskId,
-      result.jobId, result.source, result.name, result.mediaKind, result.outputUrl, result.outputPath])).digest("hex");
+      result.jobId, result.source, result.name, result.mediaKind, result.outputUrl, result.outputPath, result.officialMaterial])).digest("hex");
     return { result, url, token };
+  }
+  /** Host chat result import only, after exact submission ownership checks. */
+  resultReference(conversationId: string, id: string) {
+    const remote = this.remote(conversationId, id);
+    let local: Selection | null = null;
+    try {
+      const source = this.source(conversationId, this.resultEntry(remote.result));
+      local = { kind: "result", id, token: source.token! };
+    } catch { /* Missing/unavailable local original: use verified remote original. */ }
+    return { local, remote: { id, token: remote.token } };
   }
   private source(conversationId: string, entry: ReturnType<AiProjectMediaService["entries"]>[number]): Source {
     if (entry.issue || !entry.sourcePath) throw Error(entry.issue ?? "没有可引用的本机文件");
@@ -73,7 +92,7 @@ export class AiProjectMediaService {
     const stat = fs.statSync(file), extension = path.extname(file).toLowerCase();
     const valid = entry.mediaKind === "image" ? AI_IMAGE_EXTENSIONS.has(extension) : entry.mediaKind === "video" ? VIDEO.has(extension) : AI_AV_EXTENSIONS.has(extension) && !VIDEO.has(extension);
     if (!stat.isFile() || !valid) throw Error("原件不是受支持的普通图片、视频或音频文件");
-    if (stat.size <= 0 || stat.size > (entry.mediaKind === "image" ? AI_IMAGE_MAX_BYTES : AI_MEDIA_MAX_BYTES)) throw Error(entry.mediaKind === "image" ? "图片原件需大于0且不超过32MB" : "音视频原件需大于0且不超过512MB");
+    if (stat.size <= 0 || stat.size > (entry.mediaKind === "image" ? AI_IMAGE_MAX_BYTES : AI_MEDIA_MAX_BYTES)) throw Error(entry.mediaKind === "image" ? "图片原件需大于0且不超过64MB" : "音视频原件需大于0且不超过512MB");
     const version = stamp(stat), project = this.project(conversationId);
     const token = createHash("sha256").update(JSON.stringify([project.id, entry.kind, entry.id, file, version])).digest("hex");
     return { kind: entry.kind, id: entry.id, name: entry.name, mediaKind: entry.mediaKind, createdAt: entry.createdAt,
@@ -104,7 +123,7 @@ export class AiProjectMediaService {
     const check = () => {
       throwIfAiAborted(signal); assertWindow();
       const current = this.store.getConversation(conversationId);
-      if (current.projectId !== project.id || JSON.stringify(current.workspace) !== snapshot) throw Error("下载期间项目或工作区权限已变化，未继续引用");
+      if (current.projectId !== conversation.projectId || JSON.stringify(current.workspace) !== snapshot) throw Error("下载期间项目或工作区权限已变化，未继续引用");
       const remote = this.remote(conversationId, selection.id);
       if (remote.token !== selection.token) throw Error("所选结果或原件地址已变化，请刷新本机列表后重新选择");
       return remote;
@@ -124,7 +143,8 @@ export class AiProjectMediaService {
         const assertAccess = () => { check(); throwIfAiAborted(active); assertDestination(); };
         try {
           assertAccess(); output = await fs.promises.open(file, "wx", 0o600); owned = await output.stat();
-          const downloaded = await downloadAiResultOriginal(source.url, source.result.mediaKind, output, active, assertAccess);
+          const downloaded = await downloadAiResultOriginal(source.url, source.result.mediaKind, output, active, assertAccess,
+            { verifiedOfficialOriginal: usesOfficialOriginal(source.result) });
           assertAccess();
           if (!sameEntry(fs.lstatSync(file), owned) || (await output.stat()).size !== downloaded.bytes) throw Error("下载临时副本身份或大小已变化");
           await output.close(); output = undefined;
@@ -162,7 +182,7 @@ export class AiProjectMediaService {
     const check = () => {
       throwIfAiAborted(signal); assertWindow();
       const current = this.store.getConversation(conversationId);
-      if (current.projectId !== project.id || JSON.stringify(current.workspace) !== snapshot) throw Error("引用期间项目或工作区权限已变化，未继续引用");
+      if (current.projectId !== conversation.projectId || JSON.stringify(current.workspace) !== snapshot) throw Error("引用期间项目或工作区权限已变化，未继续引用");
     };
     const resolve = (item: Selection) => {
       check();

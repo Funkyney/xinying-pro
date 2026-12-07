@@ -1,5 +1,73 @@
 import type { PlatformResult } from "./contracts";
 
+/** A proven generation date, never sync/access/download time. */
+export function resultTimestamp(result: Pick<PlatformResult, "createdAt" | "officialMaterial">): number | null {
+  if (result.officialMaterial?.timestampSource === "first-seen") return null;
+  const time = Date.parse(result.createdAt);
+  return Number.isFinite(time) ? time : null;
+}
+
+export function compareResultsNewestFirst(left: PlatformResult, right: PlatformResult): number {
+  const a = resultTimestamp(left), b = resultTimestamp(right);
+  if (a !== b) return a === null ? 1 : b === null ? -1 : b - a;
+  const lm = left.officialMaterial, rm = right.officialMaterial;
+  const lv = isOfficialMaterialIdentity(lm), rv = isOfficialMaterialIdentity(rm);
+  if (lv !== rv) return lv ? -1 : 1;
+  if (lv && rv) {
+    if (lm.remoteProjectId !== rm.remoteProjectId) return lm.remoteProjectId < rm.remoteProjectId ? 1 : -1;
+    if (lm.materialId !== rm.materialId) return rm.materialId - lm.materialId;
+  }
+  return left.id < right.id ? 1 : left.id > right.id ? -1 : 0;
+}
+
+/** Use generation dates when available. A partially undated official library
+ * must use its documented material sequence for the WHOLE scope, otherwise
+ * new undated outputs sink below dated old assets. Do not mix pairwise date/ID
+ * comparisons: that creates comparator cycles. Reorder each affected scope's
+ * slots instead, retaining chronological ordering outside that scope. This
+ * fallback is ordering evidence, not an invented/displayable generation date.
+ * Sort before media/quality filtering and pagination. Never mutate the input. */
+export function sortResultsNewestFirst(results: readonly PlatformResult[]): PlatformResult[] {
+  const sorted = [...results].sort(compareResultsNewestFirst);
+  const scopes = new Map<string, { indices: number[]; results: PlatformResult[]; missingDate: boolean }>();
+  sorted.forEach((result, index) => {
+    const material = result.officialMaterial;
+    if (!isOfficialMaterialIdentity(material)) return;
+    const key = JSON.stringify([result.source, material.remoteProjectId]);
+    const scope = scopes.get(key) ?? { indices: [], results: [], missingDate: false };
+    scope.indices.push(index); scope.results.push(result);
+    scope.missingDate ||= resultTimestamp(result) === null;
+    scopes.set(key, scope);
+  });
+  for (const scope of scopes.values()) {
+    if (!scope.missingDate) continue;
+    scope.results.sort((left, right) => right.officialMaterial!.materialId - left.officialMaterial!.materialId
+      || compareResultsNewestFirst(left, right));
+    scope.indices.forEach((index, offset) => { sorted[index] = scope.results[offset]; });
+  }
+  return sorted;
+}
+
+/** Persisted metadata may come from an older or damaged database. A truthy
+ * JSON value is not evidence that the server supplied an original URL. */
+export function isOfficialMaterialIdentity(value: unknown): value is NonNullable<PlatformResult["officialMaterial"]> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  const identifier = (id: unknown) => typeof id === "string" && id.length > 0 && id.length <= 256 && id.trim() === id && !/\s/.test(id);
+  return Number.isSafeInteger(item.materialId) && Number(item.materialId) > 0 && identifier(item.remoteProjectId)
+    && (item.sessionId === undefined || identifier(item.sessionId));
+}
+
+/** Official artifacts/materials provide the original explicitly. Legacy URL
+ * heuristics must never rewrite signed URLs, resize parameters or suffixes. */
+export function usesOfficialOriginal(result: Pick<PlatformResult, "officialMaterial" | "parameters">): boolean {
+  return isOfficialMaterialIdentity(result.officialMaterial) || isOfficialGeneration(result.parameters);
+}
+
+export function isOfficialGeneration(parameters: Record<string, unknown> | undefined): boolean {
+  return parameters?.executionEngine === "official-mcp" || Boolean(parameters?.officialReceipt || parameters?.officialAttempt);
+}
+
 export function resultMediaExtension(result: Pick<PlatformResult, "mediaKind" | "name" | "outputUrl" | "previewUrl"> & Partial<Pick<PlatformResult, "outputPath">>): string {
   for (const candidate of [result.outputPath, result.outputUrl, result.name, result.previewUrl]) {
     if (!candidate) continue;

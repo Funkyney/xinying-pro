@@ -1,11 +1,17 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
+import { fileURLToPath } from "node:url";
+import { configurePackagedPreviewClient, localPreviewEndpoint } from "../shared/local-preview-profile.js";
+import { configureProductionClient } from "../shared/production-profile.js";
+import { resolveDataDir } from "../core/paths.js";
+
+const localPreview = configurePackagedPreviewClient(fileURLToPath(new URL("../../", import.meta.url)), process.env);
+if (!localPreview) configureProductionClient(fileURLToPath(new URL("../../", import.meta.url)).replace(/[\\/]$/, ""), process.env);
 
 type Browser = import("playwright-core").Browser;
 type Page = import("playwright-core").Page;
@@ -13,9 +19,10 @@ type Page = import("playwright-core").Page;
 const SERVER_VERSION = "0.2.0";
 
 function dataDir(): string {
-  if (process.env.XINYING_DATA_DIR?.trim()) return path.resolve(process.env.XINYING_DATA_DIR.trim());
-  const roaming = process.env.APPDATA ?? path.join(os.homedir(), "AppData", "Roaming");
-  return path.join(roaming, "xinying-director");
+  // Exactly the main/CLI resolver, including existing macOS data locations.
+  // Trimming an override only here could attach to another profile's port.
+  // This change never migrates or searches for another user's database.
+  return resolveDataDir();
 }
 
 function automationPorts(): number[] {
@@ -67,9 +74,11 @@ class HeartAppBridge {
     if (this.browser?.isConnected()) return this.browser;
     const { chromium } = await import("playwright-core");
     let latestError: unknown;
-    for (const port of automationPorts()) {
+    const previewEndpoint = localPreview ? localPreviewEndpoint(localPreview) : null;
+    const endpoints = localPreview ? (previewEndpoint ? [previewEndpoint] : []) : automationPorts().map(port => `http://127.0.0.1:${port}`);
+    for (const endpoint of endpoints) {
       try {
-        this.browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 1_500 });
+        this.browser = await chromium.connectOverCDP(endpoint, { timeout: 1_500, noDefaults: true });
         return this.browser;
       } catch (error) {
         latestError = error;
@@ -178,7 +187,7 @@ class HeartAppBridge {
           return { ok: true, projectId: value.projectId, conversations: rows };
         }
         case "generation-options":
-          return { ok: true, ...await window.xinying.generationCapabilities() };
+          return { ok: true, ...await window.xinying.generationCapabilities(value.mode as import("../shared/contracts.js").ProjectMode | undefined) };
         case "select": {
           const project = await window.xinying.platformProjects.open(
             String(value.projectId),
@@ -190,7 +199,7 @@ class HeartAppBridge {
           return window.xinying.automation.directorRun({
             manifestPath: String(value.manifestPath),
             ...(value.count === undefined ? {} : { count: Number(value.count) }),
-            ...(value.requestId ? { requestId: String(value.requestId) } : {}),
+            requestId: String(value.requestId ?? ""),
             timeoutMs: Number(value.timeoutMinutes ?? 45) * 60_000,
             confirm: value.confirm === true,
           });
@@ -200,6 +209,8 @@ class HeartAppBridge {
           const selected = jobs.filter((job) => ids.length || ["queued", "submitting", "running", "needs-human", "needs-login"].includes(job.status)).slice(0, 50);
           return { ok: true, jobs: selected.map((job) => ({ id: job.id, projectId: job.projectId, kind: job.kind, status: job.status, platformTaskId: job.platformTaskId, progress: job.progress, progressLabel: job.progressLabel, automationStage: job.automationStage, recoveryState: job.recoveryState, nextRetryAt: job.nextRetryAt, lastRecoveryCode: job.lastRecoveryCode, errorCode: job.errorCode, errorMessage: job.errorMessage, requiresHumanReason: job.requiresHumanReason, updatedAt: job.updatedAt })) };
         }
+        case "job-diagnostics":
+          return { ok: true, report: await window.xinying.jobs.diagnostics(String(value.id)) };
         case "portraits": {
           const projectId = value.projectId ? String(value.projectId) : undefined;
           const rows = value.force ? await window.xinying.portraits.sync(projectId) : await window.xinying.portraits.platformList(projectId);
@@ -270,12 +281,12 @@ function buildServer(): McpServer {
   });
 
   server.registerTool("generation_options", {
-    title: "读取官网生成能力与灵感镜头",
-    description: "只读查询当前登录账号的模型高级选项和灵感镜头名称；仅需使用这些预设或确认支持能力时调用。",
-    inputSchema: z.object({}),
+    title: "读取官方模型与 MCP 选项映射",
+    description: "只读查询所选生成模式的官方模型目录及联网/智能均衡的字段级传递状态。目录支持不等于可提交；optionTransmission区分请求字段、仅与声明默认值一致和未核实。不会修改草稿、上传、授权或生成。相同模式可复用本轮结果；参数未知或模型变化时查询，不为同一批次反复查询。",
+    inputSchema: z.object({ mode: z.enum(["text-to-video", "image-to-video", "reference-to-video", "first-last-frame", "image-generation"]).optional() }).strict(),
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
-  }, async () => {
-    try { return jsonResult(await bridge.invoke("generation-options") as Record<string, unknown>); } catch (error) { return failedResult(error); }
+  }, async (input) => {
+    try { return jsonResult(await bridge.invoke("generation-options", input) as Record<string, unknown>); } catch (error) { return failedResult(error); }
   });
 
   server.registerTool("generate", {
@@ -300,6 +311,15 @@ function buildServer(): McpServer {
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   }, async (input) => {
     try { return jsonResult(await bridge.invoke("jobs", input) as Record<string, unknown>); } catch (error) { return failedResult(error); }
+  });
+
+  server.registerTool("job_diagnostics", {
+    title: "读取心影Pro脱敏任务诊断",
+    description: "仅读取本地不可变提交与回执摘要、素材编号及客户端分段耗时。不含提示词、路径、媒体地址或凭据，不查平台、不重投。",
+    inputSchema: z.object({ id: z.string().uuid() }),
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  }, async (input) => {
+    try { return jsonResult(await bridge.invoke("job-diagnostics", input) as Record<string, unknown>); } catch (error) { return failedResult(error); }
   });
 
   server.registerTool("portraits", {

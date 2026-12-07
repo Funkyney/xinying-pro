@@ -1,6 +1,6 @@
 {
   "name": "xinying-director",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "心影Pro Windows / macOS 桌面客户端",
   "author": "Funkyney",
@@ -162,10 +162,12 @@
     "playwright-core": "^1.62.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
     "semver": "7.8.6",
     "sharp": "0.35.5",
     "smol-toml": "1.9.1",
-    "tar": "7.5.24",
+    "tar": "8.1.3",
     "yauzl": "3.4.0",
     "zod": "4.6.6"
   },
@@ -284,7 +286,7 @@
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.inherit.plist",
-      "x64ArchFiles": "**/{better-sqlite3/prebuilds/**/*.node,ai-engine/darwin-{x64,arm64}/**/*}",
+      "x64ArchFiles": "**/{better-sqlite3/prebuilds/**/*.node,ai-engine/darwin-{x64,arm64}/**/*,@img/sharp-darwin-{x64,arm64}/lib/*.node,@img/sharp-libvips-darwin-{x64,arm64}/lib/*.dylib,@napi-rs/canvas-darwin-{x64,arm64}/*.node}",
       "target": [
         {
           "target": "dmg",

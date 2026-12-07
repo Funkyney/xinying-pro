@@ -51,7 +51,7 @@ app.whenReady().then(async()=>{
  const adapter={sessionState:async()=>({status:'logged-in',accountLabel:'隔离验收',checkedAt:stamp})};
  const window=new BrowserWindow({width:1440,height:1000,show:false,webPreferences:{preload:path.join(root,'dist-electron/main/preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true}});
  dialog.showMessageBox=async(_window,options)=>{if(!['选择心影会话','新建心影会话'].includes(options.title)||options.defaultId!==0||options.cancelId!==0)throw Error('Unexpected or unsafe native dialog');dialogs++;return {response:approve?1:0,checkboxChecked:false};};
- registerIpcHandlers(window,core,platform,adapter,{}, {kick:()=>{submissions++;throw Error('Generation is forbidden in this fixture');}},{});
+ registerIpcHandlers(window,core,platform,{}, {kick:()=>{submissions++;throw Error('Generation is forbidden in this fixture');}},{});
  registerAiIpc(window,ai);
  ipcMain.handle(IPC.updateState,()=>({status:'unsupported',currentVersion:'fixture',message:'隔离验收'}));
  globalThis.fixture={stats:()=>({queries,reads,opens,dialogs,submissions,blockedHttp,jobs:core.listJobs().length,state:ai.generationTargets.state(ids.id),original:core.getProject(ids.originalId),expectedOriginal:ids.original,catalog:core.getPlatformCatalog(),projectCount:core.listProjects().length}),expire:value=>{expired=value;},approve:value=>{approve=value;}};

@@ -4,6 +4,8 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { XinyingDatabase } from "../src/core/database";
+import { XinyingService } from "../src/core/service";
+import { createAppPaths } from "../src/core/paths";
 import { AiStore } from "../src/main/ai/store";
 import { AiDirectorService } from "../src/main/ai/service";
 import type { AiRuntime } from "../src/main/ai/runtime";
@@ -65,6 +67,28 @@ describe("director turn isolation, cancellation and connection lifecycle", () =>
     return (await response.json() as any).result;
   };
 
+  it("distinguishes local AI operation activity from a resident idle engine", async () => {
+    expect(service.status()).toMatchObject({ running: false, operationInProgress: false });
+    const opening = deferred<{ baseUrl: string; token: string }>();
+    bridgeStart = () => opening.promise;
+    const pending = send();
+    expect(service.status().operationInProgress).toBe(true);
+    opening.resolve({ baseUrl: "http://127.0.0.1:1/v1", token: "fixture" });
+    await pending;
+    expect(service.status()).toMatchObject({ running: true, operationInProgress: true });
+    rpc.complete("turn-1");
+    expect(service.status()).toMatchObject({ running: true, operationInProgress: false });
+    service.close();
+    expect(service.status()).toMatchObject({ running: false, operationInProgress: false });
+  });
+
+  it("reports an interrupted AI operation as idle without another model request", async () => {
+    await send(); expect(service.status().operationInProgress).toBe(true);
+    await service.interrupt(id);
+    expect(service.status().operationInProgress).toBe(false);
+    expect(rpc.request.mock.calls.filter(call => call[0] === "turn/start")).toHaveLength(1);
+  });
+
   it("publishes catalog capabilities and an idle engine exit without another request or turn", async () => {
     await send(); rpc.complete("turn-1");
     const ready = events.findLast(event => event.type === "status");
@@ -73,6 +97,28 @@ describe("director turn isolation, cancellation and connection lifecycle", () =>
     expect(events.findLast(event => event.type === "status")).toMatchObject({ status: { running: false, supportedEfforts: [], modelVerified: false } });
     expect(rpc.request).toHaveBeenCalledTimes(calls); expect(last().status).toBe("completed");
     expect(JSON.stringify(events.filter(event => event.type === "status"))).not.toContain("fixture-not-a-real-key");
+  });
+  it("wires the official capability reader into the actual active-turn tools without granting generation", async () => {
+    service.close();
+    const core = new XinyingService(database, createAppPaths(path.join(root, "core")));
+    const project = core.createProject({ name: "官方能力测试", modelName: "Seedance 2.5 全能参考", mode: "reference-to-video",
+      platformProjectId: "catalog", platformWorkspaceId: "team", platformUrl: "https://blueaivideo.com/avpAgent?projectId=remote&sessionId=session" });
+    const runtime = { root: () => path.join(root, "private-ai"), available: () => true, cwd: () => root, launch: () => rpc } as unknown as AiRuntime;
+    service = new AiDirectorService(store, runtime, ((_url: string, _key: string, value: AiToolServer) => {
+      tools = value; return { start: () => bridgeStart(), close: vi.fn() };
+    }) as any, core, null);
+    id = store.create(project.id).conversation.id;
+    const read = vi.fn(async (mode: string) => ({ source: "official-mcp" as const, mode: mode as "reference-to-video", models: [], inspirations: {} }));
+    service.configureGenerationCapabilities(read);
+    expect(() => service.configureGenerationCapabilities(read)).toThrow();
+    await send(); expect(tools.modelPolicy().names).toContain("get_generation_options");
+    const response = await tools.handle(new Request("http://127.0.0.1/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_generation_options", arguments: {} } }) }));
+    const result = (await response.json() as any).result;
+    expect(result.isError).not.toBe(true); expect(JSON.parse(result.content[0].text)).toMatchObject({ source: "official-mcp", mode: "reference-to-video", submissionApproved: false });
+    expect(read).toHaveBeenCalledExactlyOnceWith("reference-to-video"); expect(core.listJobs()).toEqual([]); expect(store.generationPlan(id)).toBeNull();
+    rpc.complete("turn-1"); expect(tools.modelPolicy().names).toEqual([]);
+    expect(rpc.request.mock.calls.some(call => JSON.stringify(call).includes("get_generation_options"))).toBe(true);
   });
   it("publishes only actual verification changes and invalidates them on close, without replay", async () => {
     await send(); const request = observe()!; request.start(); request.event!({ streamDelta: false, modelMatched: true });

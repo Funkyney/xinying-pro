@@ -13,6 +13,8 @@ import { pinnedGenerationConversation, projectGenerationTarget, sameGenerationTa
 import { throwIfAiAborted, watchAiAbort } from "./cancellation";
 import { generationRequestIdentity, inspectGenerationReceiptTarget } from "../../shared/generation-receipt-target";
 import { webCompatibilitySession } from "../../shared/web-compatibility-session";
+import { knownOfficialReceiptQuery } from "../../shared/official-receipt-inspection";
+import { canRepeatAiGenerationSubmission } from "../../shared/ai-generation-repeat";
 
 type ExecutionOptions = Pick<DirectorRunOptions, "ensureAppReady" | "syncPortraits" | "sleep" | "timeoutMs">;
 const pending = new Set(["queued", "submitting", "running", "needs-human", "needs-login"]);
@@ -55,7 +57,7 @@ const ownedPreflightNotSent = (job: Job, batch: Job[]): boolean => {
     && (sibling.id === job.id || pristine(sibling)));
 };
 
-type GenerationConfirmation = (plan: AiGenerationPlan, signal: AbortSignal) => Promise<boolean>;
+type GenerationConfirmation = (plan: AiGenerationPlan, signal: AbortSignal, repeat?: true) => Promise<boolean>;
 
 /** Approval stays app-owned. A model may REQUEST the same native confirmation
  * as the plan card, never approve it. Both use the existing director runner. */
@@ -78,13 +80,36 @@ export class AiGenerationSubmissionService {
     return () => { registration.abort.abort(); if (this.confirmation === registration) this.confirmation = undefined; };
   }
   hasConfirmation(): boolean { return Boolean(this.confirmation && !this.confirmation.abort.signal.aborted && !this.closing); }
+  isBusy(): boolean { return Boolean(this.active.size || this.pendingApproval || this.recovering.size); }
 
   /** One cancel-default native dialog, shared by trusted IPC and the model's
    * narrow request tool. No asynchronous gap between the final guard and start. */
   async request(conversationId: string, revision: number, signal?: AbortSignal, assertOwner: () => void = () => undefined): Promise<AiGenerationSubmission> {
+    return this.requestIntent(conversationId, revision, signal, assertOwner);
+  }
+  /** Trusted human IPC only; never exposed as an Agent generation tool. The
+   * predecessor is a durable intent key, including after IPC loss or restart. */
+  async repeat(conversationId: string, revision: number, previous: string, assertOwner: () => void = () => undefined): Promise<{ plan: AiGenerationPlan; submission: AiGenerationSubmission }> {
+    const submission = await this.requestIntent(conversationId, revision, undefined, assertOwner, previous);
+    return { plan: this.store.submission(submission.id).plan, submission };
+  }
+  private repeated(conversationId: string, revision: number, previous: string): AiGenerationSubmission | null {
+    this.store.getConversation(conversationId);
+    const parent = this.store.submission(previous).submission;
+    if (parent.conversationId !== conversationId || parent.planRevision !== revision) throw new Error("原批次不属于当前方案版本，未新增生成");
+    const existing = this.store.repeatedSubmission(previous);
+    return existing ? this.refresh(existing.id) : null;
+  }
+  private assertRepeatParent(conversationId: string, revision: number, previous: string): void {
+    const parent = this.refresh(previous), current = this.store.generationPlan(conversationId);
+    if (parent.conversationId !== conversationId || parent.planRevision !== revision || parent.planId !== current?.id
+      || current.revision !== revision || this.store.latestSubmission(conversationId)?.id !== previous) throw new Error("方案或当前批次已变化，请重新查看后再生成一批");
+    if (!canRepeatAiGenerationSubmission(parent) || this.active.has(previous) || this.recovering.size) throw new Error("上一批仍在提交或核对中，请稍后再生成；无需等待成片");
+  }
+  private async requestIntent(conversationId: string, revision: number, signal: AbortSignal | undefined, assertOwner: () => void, previous?: string): Promise<AiGenerationSubmission> {
     throwIfAiAborted(signal); assertOwner();
     if (this.closing) throw new Error("APP 正在退出，不能申请生成");
-    const existing = this.existing(conversationId, revision);
+    const existing = previous ? this.repeated(conversationId, revision, previous) : this.existing(conversationId, revision);
     if (existing) return existing;
     if (this.pendingApproval) throw new Error("正在等待原生生成确认，请完成原请求，不重复申请");
     const registration = this.confirmation;
@@ -96,12 +121,23 @@ export class AiGenerationSubmissionService {
     };
     const operation = Promise.resolve().then(async () => {
       guard();
-      const plan = this.plans.assertCurrent(conversationId, revision); this.uploadPermission(plan);
-      const approved = await registration.confirm(plan, combined);
+      if (previous) this.assertRepeatParent(conversationId, revision, previous);
+      const plan = previous ? this.plans.snapshotForRepeat(conversationId, revision) : this.plans.assertCurrent(conversationId, revision);
+      this.assertProjectSubmissionIdle(plan);
+      // Source access is already checked by assertCurrent. Upload consent is
+      // obtained IN the native "confirm upload and generate" dialog, not from
+      // cloud-analysis/full-access permission or a renderer-supplied flag.
+      const fingerprint = plan.sources.length ? this.uploadConsentFingerprint(plan) : null;
+      const approved = await (previous ? registration.confirm(plan, combined, true) : registration.confirm(plan, combined));
       guard();
       if (!approved) throw new Error("已取消生成，未上传或提交");
+      if (fingerprint && fingerprint !== this.uploadConsentFingerprint(plan)) throw new AppError("AI_UPLOAD_NOT_ALLOWED", "确认期间文件或心影上传权限已变化，请核对后重新确认；未上传或提交");
       // start rechecks the revision, workbench, sources, grants and target.
-      return this.start(conversationId, revision, true);
+      return this.core.prepareMedia(this.core.listReferences(plan.project.id).map(item => item.filePath), 1, () => {
+        guard(); return this.startWithConsent(conversationId, revision, true,
+          fingerprint ? { scope: "confirmed-plan", fingerprint } : undefined,
+          previous ? { previous, plan } : undefined);
+      }, guard);
     });
     this.pendingApproval = operation;
     try { return await operation; }
@@ -121,9 +157,20 @@ export class AiGenerationSubmissionService {
     throwIfAiAborted(signal); return this.refresh(id);
   }
 
-  private uploadPermission(plan: AiGenerationPlan): void {
+  private uploadConsentFingerprint(plan: AiGenerationPlan): string {
+    const workspace = this.store.getConversation(plan.conversationId).workspace;
+    return createHash("sha256").update(JSON.stringify({ conversationId: plan.conversationId, planId: plan.id, revision: plan.revision,
+      target: plan.target, manifest: plan.manifest, sources: plan.sources,
+      workspace: workspace ? [workspace.root, workspace.mode, workspace.cloudAnalysis, workspace.platformUpload, workspace.automaticAnalysis ?? false] : null,
+    })).digest("hex");
+  }
+  private uploadPermission(plan: AiGenerationPlan, consent?: AiGenerationSubmission["uploadConsent"]): void {
     if (!plan.sources.length) return;
-    if (!this.store.getConversation(plan.conversationId).workspace?.platformUpload) throw new AppError("AI_UPLOAD_NOT_ALLOWED", "尚未允许向心影上传素材；云端模型分析权限不等于心影上传权限");
+    if (consent) {
+      if (consent.scope !== "confirmed-plan" || consent.fingerprint !== this.uploadConsentFingerprint(plan)) throw new AppError("AI_UPLOAD_NOT_ALLOWED", "本次方案的文件或心影上传权限已变化，原确认不再有效；未继续上传或提交");
+    } else if (!this.store.getConversation(plan.conversationId).workspace?.platformUpload) {
+      throw new AppError("AI_UPLOAD_NOT_ALLOWED", "尚未允许向心影上传素材；请通过方案的“确认生成”完成本次上传确认，云端模型分析权限不等于心影上传权限");
+    }
     for (const source of plan.sources) {
       const current = this.workspace.generationSource(plan.conversationId, source.path);
       if (current.path !== source.path || current.stamp !== source.stamp) throw new AppError("AI_SOURCE_CHANGED", "生成源素材已变化，已停止后续上传与提交，请重新保存方案");
@@ -140,9 +187,11 @@ export class AiGenerationSubmissionService {
           officialReceipt: sibling.parameters.officialReceipt, parameters: sibling.parameters }, submission.target.platformUrl).status === "mismatched")) {
           throw new Error("本批已收到的回执目标与批准项目或会话不一致，不能继续后续提交；原回执保留，不自动换会话或重复生成");
         }
-        this.uploadPermission(plan);
+        this.uploadPermission(plan, submission.uploadConsent);
         if (job.projectId !== submission.target.localProjectId || job.parameters.platformUrl !== submission.target.platformUrl) throw new Error("任务项目或会话与批准的方案不一致");
         if (job.kind === "generation" && (job.promptSnapshot !== plan.manifest.prompt || job.parameters.directorRunKey !== submission.requestId)) throw new Error("任务内容与批准的生成方案不一致");
+        if (job.kind === "generation" && (job.parameters.modelName !== (plan.manifest.settings?.modelName ?? plan.project.modelName)
+          || job.parameters.mode !== (plan.manifest.settings?.mode ?? plan.project.mode))) throw new Error("任务模型或生成模式与批准的方案不一致，禁止自动更换模型");
         if (job.kind === "generation" && JSON.stringify(job.parameters.generationExecution) !== JSON.stringify(plan.manifest.execution)) throw new Error("任务执行会话策略与批准的生成方案不一致");
       } catch (error) {
         throw new AppError("AI_SUBMISSION_PERMISSION_CHANGED", `AI 生成授权已变化：${redactAiError(error)}。未继续自动提交，请检查工作区权限和原任务。`);
@@ -156,20 +205,38 @@ export class AiGenerationSubmissionService {
     return existing ? this.refresh(existing.id) : null;
   }
   start(conversationId: string, revision: number, confirm: true): AiGenerationSubmission {
+    return this.startWithConsent(conversationId, revision, confirm);
+  }
+  /** Serialize only live preparation/submission of the shared workbench.
+   * Persisted failed/unknown tasks never block a new, separately approved batch.
+   * They retain their original IDs and cannot be replayed by this path. */
+  private assertProjectSubmissionIdle(plan: AiGenerationPlan): void {
+    for (const id of this.active.keys()) {
+      if (this.store.submission(id).submission.target.localProjectId === plan.target.localProjectId) {
+        throw new Error("此项目正在提交上一批，请稍后再生成；无需等待成片");
+      }
+    }
+  }
+  private startWithConsent(conversationId: string, revision: number, confirm: true, uploadConsent?: AiGenerationSubmission["uploadConsent"],
+    repeat?: { previous: string; plan: AiGenerationPlan }): AiGenerationSubmission {
     if (confirm !== true) throw new Error("请先明确确认生成；可能产生心影费用");
     if (this.closing) throw new Error("APP 正在退出，不能开始新的生成");
     if (this.recovering.size) throw new Error("正在核对原提交，请等查询或确认结束，未开始新批次");
-    const existing = this.existing(conversationId, revision);
+    const existing = repeat ? this.repeated(conversationId, revision, repeat.previous) : this.existing(conversationId, revision);
     if (existing) return existing; // Double-click/reconnect NEVER restarts a run.
-    const plan = this.plans.assertCurrent(conversationId, revision);
-    this.uploadPermission(plan);
-    for (const previous of this.store.pendingSubmissions(plan.target.localProjectId)) {
-      const current = this.refresh(previous.id);
-      if (current.status === "running" || current.status === "attention") throw new Error("此项目仍有待确认的生成提交，请先核对原任务；未创建新批次，以免重复扣费");
-    }
+    if (repeat) this.assertRepeatParent(conversationId, revision, repeat.previous);
+    const current = this.plans.assertCurrent(conversationId, revision, repeat?.plan.workbenchVersion);
+    const plan = repeat?.plan ?? current;
+    this.uploadPermission(plan, uploadConsent);
+    this.assertProjectSubmissionIdle(plan);
     const id = randomUUID(); const now = new Date().toISOString();
     const submission = this.plans.workbench.withBackup(conversationId, "before-submission", backupId => {
-      const value: AiGenerationSubmission = { id, conversationId, planId: plan.id, planRevision: revision, requestId: `ai-plan:${id}`,
+      // Revision, immutable batch and repeat intent commit together. Cancelling
+      // or a storage failure leaves the original editable proposal untouched.
+      if (repeat) this.store.saveGenerationPlan(plan, revision);
+      const value: AiGenerationSubmission = { id, conversationId, planId: plan.id, planRevision: plan.revision, requestId: `ai-plan:${id}`,
+        ...(repeat ? { repeatedFromSubmissionId: repeat.previous } : {}),
+        ...(uploadConsent ? { uploadConsent } : {}),
         target: plan.target, count: plan.manifest.count, status: "running", stage: "preparing", authorizationJobIds: [], generationJobIds: [], jobs: [],
         backupId, authorizedAt: now, updatedAt: now, successBoundary: null, error: null };
       this.store.createSubmission(value, plan); return value;
@@ -189,12 +256,28 @@ export class AiGenerationSubmissionService {
     return value ? this.refresh(value.id) : null;
   }
   private jobs(value: AiGenerationSubmission): Job[] {
-    // Indexed request lookup, not listJobs() over large prompt/media snapshots.
-    return this.store.database.rows.generationJobsByDirectorRun(value.requestId).map(row => this.store.database.mapJob(row));
+    const batch = this.core.generationBatchForRequest(value.requestId);
+    const membersChanged = batch && (batch.count !== value.count || value.generationJobIds.length > 0
+      && (value.generationJobIds.length !== batch.count || batch.jobs.some((job, index) => job.id !== value.generationJobIds[index])));
+    if (membersChanged || !batch && value.generationJobIds.length > 0) {
+      throw new AppError("GENERATION_BATCH_UNAVAILABLE", "批准批次的任务成员记录不完整；保留已有回执，不自动重建或重新提交");
+    }
+    return batch?.jobs ?? [];
   }
   refresh(id: string): AiGenerationSubmission {
     const { submission: value } = this.store.submission(id);
-    const jobs = this.jobs(value);
+    let jobs: Job[];
+    try { jobs = this.jobs(value); }
+    catch (error) {
+      if (!(error instanceof AppError) || error.code !== "GENERATION_BATCH_UNAVAILABLE") throw error;
+      // A previously submitted status is not proof that deleted members are
+      // still locally verifiable. Preserve the last receipts/IDs, but disallow
+      // recovery/continuation and never recreate missing paid jobs.
+      const next: AiGenerationSubmission = { ...value, status: "attention", stage: "finished", successBoundary: null, continuationCount: 0,
+        error: error.message, jobs: value.jobs.map(job => ({ ...job, canQueryOfficial: false, canRecoverOfficial: false })) };
+      if (JSON.stringify(next) !== JSON.stringify(value)) { next.updatedAt = new Date().toISOString(); this.store.saveSubmission(next); this.changed(next); }
+      return next;
+    }
     const next: AiGenerationSubmission = { ...value, generationJobIds: jobs.map(job => job.id), jobs: jobs.map(job => ({
       id: job.id, status: job.status, platformTaskId: job.platformTaskId, engine: String(job.parameters.executionEngine ?? "pending"),
       routeReason: typeof job.parameters.executionRouteReason === "string" ? job.parameters.executionRouteReason : null,
@@ -202,16 +285,16 @@ export class AiGenerationSubmissionService {
       progressLabel: redactAiError(job.progressLabel),
       receiptConfirmed: hasConfirmedGenerationReceipt(job),
       receiptTarget: inspectGenerationReceiptTarget({ platformTaskId: job.platformTaskId, officialReceipt: job.parameters.officialReceipt, parameters: job.parameters }, value.target.platformUrl),
-      canQueryOfficial: !this.active.has(id) && job.parameters.executionEngine === "official-mcp" && Boolean(job.parameters.officialAttempt) && !job.parameters.officialReceipt && job.status !== "submitting",
-      canRecoverOfficial: !this.active.has(id) && job.parameters.executionEngine === "official-mcp" && !job.parameters.officialReceipt
-        && ["needs-human", "needs-login", "failed"].includes(job.status)
-        && Number.isSafeInteger((job.parameters.officialAttempt as any)?.returnedIdEvidence?.taskId),
+      canQueryOfficial: !this.active.has(id) && job.parameters.executionEngine === "official-mcp" && Boolean(job.parameters.officialAttempt)
+        && !(job.parameters.officialAttempt as any)?.receiptRejected && !job.parameters.officialReceipt && job.status !== "submitting",
+      canRecoverOfficial: !this.active.has(id) && knownOfficialReceiptQuery(job)?.recoveryAllowed === true,
+      canInspectOfficial: !this.active.has(id) && knownOfficialReceiptQuery(job)?.recoveryAllowed === false,
     })) };
     if (next.jobs.some(job => job.receiptTarget?.status === "mismatched")) {
       // A real paid acceptance remains on the original Job. Failure here means
       // destination fidelity failed, not that it is safe to resubmit the take.
       next.status = "failed"; next.stage = "finished"; next.successBoundary = null;
-      next.error = "已收到心影回执，但实际项目或会话与批准目标不一致。原回执和方案均保留，本批不再继续；不要重复生成，请核对下方实际回执目标。";
+      next.error = "已收到心影回执，但实际项目或会话与批准目标不一致。原回执和方案均保留，本批不再继续；可核对下方实际目标，或按当前方案重新生成独立批次。";
       for (const job of next.jobs) if (job.receiptTarget?.status === "mismatched") job.receiptConfirmed = false;
     } else if (value.status !== "submitted") {
       if (jobs.length === value.count && jobs.every(hasConfirmedGenerationReceipt)) {
@@ -219,7 +302,7 @@ export class AiGenerationSubmissionService {
       } else if (!this.active.has(id)) {
         const reviews = value.authorizationJobIds.map(jobId => this.core.getJob(jobId));
         next.status = jobs.length || reviews.some(job => pending.has(job.status)) ? "attention" : "failed";
-        next.error ||= "上次流程已中断或尚无完整提交回执；仅核对原任务，不自动重新上传或付费生成";
+        next.error ||= "上次流程已中断或尚无完整提交回执，原任务保留且不会自动重发；可按当前方案重新生成独立批次";
       }
     }
     const unconfirmed = jobs.filter(job => !hasConfirmedGenerationReceipt(job));
@@ -270,7 +353,7 @@ export class AiGenerationSubmissionService {
     if (!submission.continuationCount) throw new Error("仍有已尝试或未知的提交，不能自动重提；只能继续从未发送的条目");
     const conversation = pinnedGenerationConversation(this.store, this.core, conversationId);
     if (!sameGenerationTarget(conversation.generationTarget ?? null, plan.target) || !sameGenerationTarget(projectGenerationTarget(this.core.getProject(plan.target.localProjectId)), plan.target)) throw new Error("当前项目或会话与原批准批次不一致，未继续生成");
-    this.uploadPermission(plan);
+    this.uploadPermission(plan, submission.uploadConsent);
     if (jobs.some(job => job.promptSnapshot !== plan.manifest.prompt || job.parameters.directorRunKey !== submission.requestId || job.parameters.platformUrl !== plan.target.platformUrl
       || JSON.stringify(job.parameters.generationExecution) !== JSON.stringify(plan.manifest.execution))) throw new Error("原任务快照与批准方案不一致，未继续");
     // refresh() derives labels/timestamps from background observations. They
@@ -307,7 +390,7 @@ export class AiGenerationSubmissionService {
       await runDirectorManifest(this.core, plan.manifest, { ...this.options, requestId: initial.requestId,
         signal, preserveRemovedFiles: true,
         beforeMutation: () => {
-          signal.throwIfAborted(); this.plans.assertCurrent(plan.conversationId, plan.revision, expectedWorkbench); this.uploadPermission(plan);
+          signal.throwIfAborted(); this.plans.assertCurrent(plan.conversationId, plan.revision, expectedWorkbench); this.uploadPermission(plan, initial.uploadConsent);
         },
         preparationTransaction: prepare => this.store.database.transaction(prepare),
         onPrepared: prepared => {

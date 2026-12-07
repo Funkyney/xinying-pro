@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { CodexExtensionInstallResult, CodexExtensionStatus } from "../shared/contracts";
 
 const SKILL_NAME = "xinying-pro-generate";
@@ -14,6 +14,7 @@ interface ManagedMarker {
   managedBy: "xinying-pro";
   skillName: typeof SKILL_NAME;
   extensionVersion: string;
+  bundleDigest?: string;
   installedAt: string;
   appExecutable: string;
   cliEntry: string;
@@ -29,6 +30,7 @@ export interface CodexExtensionRuntime {
   bundledSkillPath: string;
   codexHome?: string;
   platform?: NodeJS.Platform;
+  externalChangesDisabled?: boolean;
 }
 
 function isInside(parent: string, candidate: string): boolean {
@@ -73,6 +75,29 @@ async function copySafeTree(source: string, destination: string, rootDestination
   if (!stat.isFile()) throw new Error(`Codex 扩展包包含不支持的文件类型：${source}`);
   await fs.promises.mkdir(path.dirname(destination), { recursive: true });
   await fs.promises.copyFile(source, destination);
+}
+
+/** Version alone is insufficient for local builds or corrected Skill bundles.
+ * Hash the bundled source, not generated launchers/markers or external Codex
+ * account files. Stable relative names keep the identity independent of the
+ * install location and filesystem enumeration order. Never follow links. */
+async function skillBundleDigest(root: string): Promise<string> {
+  const digest = createHash("sha256").update("xinying-pro-skill-bundle-v1\n");
+  async function visit(target: string, relative: string): Promise<void> {
+    const stat = await fs.promises.lstat(target);
+    if (stat.isSymbolicLink()) throw new Error("Codex 扩展包不允许包含符号链接");
+    if (stat.isDirectory()) {
+      digest.update(JSON.stringify([relative, "directory"]) + "\n");
+      for (const name of (await fs.promises.readdir(target)).sort()) {
+        await visit(path.join(target, name), relative ? `${relative}/${name}` : name);
+      }
+    } else if (stat.isFile()) {
+      const bytes = await fs.promises.readFile(target);
+      digest.update(JSON.stringify([relative, "file", createHash("sha256").update(bytes).digest("hex")]) + "\n");
+    } else throw new Error("Codex 扩展包包含不支持的文件类型");
+  }
+  await visit(root, "");
+  return digest.digest("hex");
 }
 
 function quoteShell(value: string): string {
@@ -127,6 +152,7 @@ export class CodexExtensionManager {
   constructor(runtime: CodexExtensionRuntime) {
     this.runtime = {
       ...runtime,
+      externalChangesDisabled: runtime.externalChangesDisabled === true,
       codexHome: path.resolve(runtime.codexHome?.trim() || process.env.CODEX_HOME?.trim() || path.join(os.homedir(), ".codex")),
       platform: runtime.platform ?? process.platform,
     };
@@ -209,13 +235,20 @@ export class CodexExtensionManager {
   }
 
   async status(): Promise<CodexExtensionStatus> {
+    if (this.runtime.externalChangesDisabled) return {
+      state: "disabled", available: false, installed: false, needsUpdate: false, conflict: false,
+      currentVersion: this.runtime.appVersion, installedVersion: null, codexHome: "", skillPath: "", launcherPath: null,
+      mcpConfigured: false, mcpServerName: MCP_SERVER_NAME, message: "独立体验版不读取或修改外部 Codex 配置；内置 AI、Skill 和官方 MCP 不受影响。",
+    };
     const sourceAvailable = await pathExists(path.join(this.runtime.bundledSkillPath, "SKILL.md"));
+    const bundleDigest = sourceAvailable ? await skillBundleDigest(this.runtime.bundledSkillPath) : null;
     const targetExists = await pathExists(this.skillPath);
     const marker = targetExists ? await readMarker(this.skillPath) : null;
     const conflict = targetExists && !marker;
     const installed = Boolean(marker);
     const mcpConfigured = await this.isMcpConfigured();
-    const needsUpdate = Boolean(marker && (marker.extensionVersion !== this.runtime.appVersion || !mcpConfigured));
+    const needsUpdate = Boolean(marker && (marker.extensionVersion !== this.runtime.appVersion || !mcpConfigured
+      || bundleDigest !== null && marker.bundleDigest !== bundleDigest));
     const state: CodexExtensionStatus["state"] = !sourceAvailable
       ? "source-missing"
       : conflict
@@ -256,6 +289,7 @@ export class CodexExtensionManager {
   }
 
   async install(replaceExisting = false): Promise<CodexExtensionInstallResult> {
+    if (this.runtime.externalChangesDisabled) throw Error("独立体验版不安装外部 Codex 扩展，正式版配置未修改");
     const before = await this.status();
     if (!before.available) throw new Error(before.message);
     if (before.conflict && !replaceExisting) {
@@ -286,6 +320,11 @@ export class CodexExtensionManager {
       }
       await fs.promises.rmdir(bundleRoot);
 
+      // Fingerprint the exact copied instructions BEFORE generating launchers
+      // and the management marker. A changed source remains visible on the
+      // final status read rather than being falsely marked up to date.
+      const bundleDigest = await skillBundleDigest(staging);
+
       const scriptsDir = path.join(staging, "scripts");
       await fs.promises.mkdir(scriptsDir, { recursive: true });
       const stagedLauncher = path.join(scriptsDir, this.launcherName);
@@ -304,6 +343,7 @@ export class CodexExtensionManager {
         managedBy: "xinying-pro",
         skillName: SKILL_NAME,
         extensionVersion: this.runtime.appVersion,
+        bundleDigest,
         installedAt: new Date().toISOString(),
         appExecutable: this.runtime.appExecutable,
         cliEntry: this.runtime.cliEntry,

@@ -107,7 +107,7 @@ describe("explicit project media → authorized local attachment copies", () => 
   it("rejects private/credential paths, links, oversized images and non-media regardless of catalog entries", () => {
     const privateFile = file("private.png", "private", core.paths.dataDir); result("私有位置.mp4", { mediaKind: "image", outputPath: privateFile });
     const credential = path.join(core.paths.outputsDir, ".env"); fs.writeFileSync(credential, "private"); result("凭据.mp4", { outputPath: credential });
-    const large = file("大图.png", "x", core.paths.outputsDir); fs.truncateSync(large, 32 * 1024 * 1024 + 1); result("大图原件.mp4", { mediaKind: "image", outputPath: large });
+    const large = file("大图.png", "x", core.paths.outputsDir); fs.truncateSync(large, 64 * 1024 * 1024 + 1); result("大图原件.mp4", { mediaKind: "image", outputPath: large });
     result("非媒体.mp4", { outputPath: file("unexpected.txt", "private", core.paths.outputsDir) });
     const outside = file("外部.png", "outside", temporary); result("未授权原件.mp4", { mediaKind: "image", outputPath: outside });
     const linkDirectory = path.join(core.paths.outputsDir, "linked"); fs.symlinkSync(content, linkDirectory, process.platform === "win32" ? "junction" : "dir"); file("链接.png");

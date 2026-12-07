@@ -6,8 +6,6 @@ import { XinyingDatabase } from "../core/database";
 import { XinyingService } from "../core/service";
 import { loadSelectorPack } from "./selector-pack";
 import { PlatformViewManager } from "./platform-view";
-import { PlaywrightXinyingAdapter } from "./playwright-adapter";
-import { recordWebSubmissionCheckpoint } from "./web-submission-recovery";
 import { JobWorker } from "./job-worker";
 import { TypeSafeService } from "./typesafe-service";
 import { registerIpcHandlers } from "./ipc-handlers";
@@ -31,17 +29,31 @@ import { AppDrainError, drainAppResources } from "./app-drain";
 import { ManagedBackupExitError, registerManagedBackupIpc } from "./managed-backup-ipc";
 import { projectGenerationTarget } from "./ai/generation-target";
 import { revealAppWindow } from "./app-window-visibility";
+import { configureLocalPreview, prepareLocalPreviewPort, recordLocalPreviewPort } from "../shared/local-preview-profile";
+import { configureProductionProfile } from "../shared/production-profile";
 
 guardClosedOutputPipe(process.stdout);
 guardClosedOutputPipe(process.stderr);
 
-app.setName("xinying-director");
+const localPreview = (() => {
+  try {
+    const preview = configureLocalPreview(app, process.env);
+    if (!preview) configureProductionProfile(app, process.env);
+    return preview;
+  }
+  catch (error) {
+    dialog.showErrorBox("心影Pro启动已停止", error instanceof Error ? error.message : "无法确认数据目录，未打开用户数据");
+    process.exit(1);
+  }
+})();
+app.setName(localPreview ? "xinying-pro-pure-mcp-local-preview" : "xinying-director");
 
 const singleInstance = app.requestSingleInstanceLock();
 if (!singleInstance) app.quit();
+if (localPreview && singleInstance) prepareLocalPreviewPort(localPreview);
 
 const bootstrapPaths = createAppPaths();
-const CDP_PORT = singleInstance
+let CDP_PORT = localPreview ? 0 : singleInstance
   ? reserveAutomationPort(bootstrapPaths.dataDir, process.env.XINYING_CDP_PORT, process.argv.includes("--updated"))
   : Number(process.env.XINYING_CDP_PORT ?? 9333);
 app.commandLine.appendSwitch("remote-debugging-address", "127.0.0.1");
@@ -55,7 +67,6 @@ let mainWindow: BrowserWindow | null = null;
 let platformManager: PlatformViewManager | null = null;
 let worker: JobWorker | null = null;
 let database: XinyingDatabase | null = null;
-let adapter: PlaywrightXinyingAdapter | null = null;
 let officialOAuth: OfficialOAuth | null = null;
 let drainOfficialRuntime: (() => Promise<void>) | null = null;
 let aiDirector: AiDirectorService | null = null;
@@ -81,6 +92,7 @@ function createWindow(): void {
   const typeSafe = new TypeSafeService(database);
   officialOAuth = new OfficialOAuth(officialCredentialStore(database), (url) => shell.openExternal(url));
   const officialMcp = new OfficialMcpService(service, officialOAuth, undefined, undefined, job => aiDirector?.generationSubmissions?.assertJobAllowed(job));
+  aiDirector.configureGenerationCapabilities(mode => officialMcp.generationCapabilities(mode));
   drainOfficialRuntime = () => officialMcp.drain();
   service.recoverInterruptedJobs();
   const selectors = loadSelectorPack();
@@ -91,7 +103,7 @@ function createWindow(): void {
     minWidth: 1120,
     minHeight: 720,
     backgroundColor: "#090b10",
-    title: "心影Pro",
+    title: localPreview ? "心影Pro · 纯 MCP 本地体验版" : "心影Pro",
     show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
@@ -101,6 +113,7 @@ function createWindow(): void {
       webSecurity: true,
     },
   });
+  if (localPreview) mainWindow.on("page-title-updated", event => event.preventDefault());
   registerManagedBackupIpc(mainWindow, paths.dataDir, appActivity, quitCoordinator, undefined, () => rendererQuit.recoverySnapshot());
   removeQuitRequest = registerRendererQuitRequest(mainWindow, () => app.quit());
 
@@ -109,42 +122,18 @@ function createWindow(): void {
   }, (state) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.platformAutomationChanged, state);
   });
-  adapter = new PlaywrightXinyingAdapter(
-    CDP_PORT,
-    selectors,
-    paths,
-    (prefix, timeoutMs) => platformManager!.captureNextDownload(paths.outputsDir, prefix, timeoutMs),
-    (prefix, reason) => platformManager!.cancelPendingDownload(prefix, reason),
-    (jobId, platformTaskId, platformExecutionId) => recordWebSubmissionCheckpoint(service, jobId, platformTaskId, platformExecutionId),
-    (portraitId, mediaKind) => {
-      service.updatePlatformPortraitMediaKind(portraitId, mediaKind);
-    },
-    () => typeSafe.pageRecoveryAdvisor(),
-    (jobId, stage, detail, current, total) => {
-      if (service.getJob(jobId).status !== "submitting") return;
-      service.updateJob(jobId, { automationStage: stage, progressLabel: detail });
-      platformManager?.reportAutomationProgress(detail, current ?? null, total ?? null);
-    },
-    service,
-  );
   worker = new JobWorker(
     service,
-    adapter,
-    (operation, label) => platformManager!.withAutomationViewport(operation, label),
-    (operation) => platformManager!.withBackgroundAutomation(operation),
-    typeSafe.recoveryAdvisor(),
     officialMcp,
     job => aiDirector?.generationSubmissions?.assertJobAllowed(job),
   );
   aiDirector.configureGenerationExecution(service, {
-    ensureAppReady: async () => ({ ready: Boolean(worker && platformManager && adapter) }), timeoutMs: 10 * 60_000,
+    ensureAppReady: async () => ({ ready: Boolean(worker && officialMcp) }), timeoutMs: 10 * 60_000,
     syncPortraits: async projectId => {
-      const project = service.getProject(projectId);
-      const portraits = await platformManager!.withAutomationViewport(
-        () => adapter!.syncPlatformPortraits(project.platformUrl, project.modelName, project.platformWorkspaceId), "正在同步当前空间虚拟人像");
-      return service.syncPlatformPortraits(portraits, project.platformWorkspaceId, false);
+      return officialMcp.syncPortraits(projectId);
     },
   });
+  aiDirector.chatGenerations!.configureImageEditPreflight(job => officialMcp.inspectImageEdit(job));
   aiDirector.generationSubmissions!.configureReceipts({
     describe: (jobId, selectionId) => officialMcp.receiptSelection(jobId, selectionId),
     candidates: (jobId, cursor, guard) => officialMcp.submissionCandidates(jobId, cursor, guard),
@@ -153,30 +142,12 @@ function createWindow(): void {
   aiDirector.generationTargets!.configure({
     directory: { projects: (query, page) => officialMcp.projects(query, page), selection: contextRef => officialMcp.directorySelection(contextRef) },
     cachedConversations: project => {
-      const bound = officialMcp.boundConversation(project.platformProjectId, project.id); return bound ? [bound] : [];
+      try { return officialMcp.knownConversations(project.platformProjectId, project.id); } catch { return []; }
     },
-    conversations: async project => {
-      const official = officialMcp.boundConversation(project.platformProjectId, project.id);
-      const items = await platformManager!.withAutomationViewport(
-        () => adapter!.listPlatformConversations(service.getPlatformCatalog(), project.platformProjectId), "正在读取 AI 导演的心影会话");
-      return official ? [official, ...items.filter(item => item.id !== official.id)] : items;
-    },
+    conversations: async project => officialMcp.knownConversations(project.platformProjectId, project.id),
     open: async (project, sessionId) => {
-      const official = officialMcp.boundConversation(project.platformProjectId, project.id);
-      if (sessionId && official?.id === sessionId) {
-        const url = new URL(project.platformUrl); url.searchParams.set("sessionId", sessionId);
-        return projectGenerationTarget({ ...project, platformUrl: url.toString() });
-      }
-      const status = await officialMcp.status();
-      if (!sessionId && status.connected && status.enabled) {
-        const platformUrl = await officialMcp.resolveNewConversation(project.id);
-        return projectGenerationTarget({ ...project, platformUrl });
-      }
-      // No retry/fallback after an uncertain official creation. The branch
-      // above either confirms its URL or throws; it never reaches this path.
-      const binding = await platformManager!.withAutomationViewport(
-        () => adapter!.openPlatformProject(service.getPlatformCatalog(), project.platformProjectId, sessionId), sessionId ? "正在选择心影会话" : "正在新建空白心影会话");
-      return projectGenerationTarget({ ...project, platformUrl: binding.generationUrl, platformWorkspaceId: binding.workspace.id, platformProjectId: binding.project.id });
+      const platformUrl = sessionId ? await officialMcp.resolveConversation(project.id, sessionId) : await officialMcp.resolveNewConversation(project.id);
+      return projectGenerationTarget({ ...project, platformUrl });
     },
   });
   const bundledSkillPath = app.isPackaged
@@ -194,10 +165,11 @@ function createWindow(): void {
     cliEntry,
     mcpEntry,
     bundledSkillPath,
+    ...(localPreview ? { externalChangesDisabled: true, codexHome: path.join(localPreview.root, "external-codex-disabled") } : {}),
   });
   // The external Codex integration is optional and changes only after an
   // explicit action on its settings page. The built-in engine is independent.
-  registerIpcHandlers(mainWindow, service, platformManager, adapter, codexExtension, worker, typeSafe, officialMcp, appActivity);
+  registerIpcHandlers(mainWindow, service, platformManager, codexExtension, worker, typeSafe, officialMcp, appActivity);
   removeAiIpc = registerAiIpc(mainWindow, aiDirector, appActivity);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -240,9 +212,12 @@ function createWindow(): void {
   });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  if (!singleInstance) return;
+  if (localPreview) CDP_PORT = await recordLocalPreviewPort(localPreview);
   protocol.handle("xinying-media", async (request) => {
     const url = new URL(request.url);
+    if (url.hostname === "ai-preview") return aiDirector?.mediaPreviews.response(request) ?? new Response(null, { status: 404 });
     const filePath = url.searchParams.get("path");
     if (!filePath) return new Response("Missing path", { status: 400 });
     const permitted = database?.db.prepare(`
@@ -267,7 +242,7 @@ app.whenReady().then(() => {
     }
     return net.fetch(pathToFileURL(filePath).toString());
   });
-  registerAppUpdater(() => mainWindow, install => quitCoordinator.installUpdate(install));
+  registerAppUpdater(() => mainWindow, install => quitCoordinator.installUpdate(install), { localPreview: Boolean(localPreview) });
   createWindow();
   app.on("activate", () => {
     if (revealAppWindow(mainWindow)) return;
@@ -291,7 +266,7 @@ const quitCoordinator = new AppQuitCoordinator({
     worker?.stop();
   },
   drain: () => drainAppResources([
-    [{ owner: "ai-engine", run: () => aiDirector?.shutdown() }, { owner: "browser", run: () => adapter?.close() },
+    [{ owner: "ai-engine", run: () => aiDirector?.shutdown() },
       { owner: "task-queue", run: () => worker?.drain() }, { owner: "result-edits", run: () => coreService?.shutdownResultEdits() },
       { owner: "local-ipc", run: () => appActivity.drain() }],
     [{ owner: "official-upload", run: () => drainOfficialRuntime?.() }],

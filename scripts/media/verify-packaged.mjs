@@ -5,11 +5,11 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { packagedLayout } from "../packaging/package-layout.mjs";
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 if (process.argv.length !== 3) throw new Error("Usage: node scripts/media/verify-packaged.mjs <unpacked-app-directory>");
 const appDirectory = path.resolve(process.argv[2]);
-const executable = process.platform === "darwin" ? path.join(appDirectory, "Contents/MacOS/心影Pro") : path.join(appDirectory, "心影Pro.exe");
-const resources = process.platform === "darwin" ? path.join(appDirectory, "Contents/Resources") : path.join(appDirectory, "resources");
+const { executable, resources } = packagedLayout(appDirectory);
 assert.ok(fs.statSync(executable).isFile()); assert.ok(fs.statSync(path.join(resources, "app.asar")).isFile());
 const temporary = await fs.promises.mkdtemp(path.join(os.tmpdir(), "xinying-packaged-media-"));
 try {

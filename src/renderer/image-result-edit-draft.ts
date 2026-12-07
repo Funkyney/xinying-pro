@@ -26,7 +26,9 @@ export function loadImageEditDraft(storage: DraftStorage, result: PlatformResult
     || typeof draft.attempted !== "boolean" || !input || typeof input.requestId !== "string" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(input.requestId)
     || !Array.isArray(input.referenceIds) || input.referenceIds.length > 256 || input.referenceIds.some(id => typeof id !== "string") || new Set(input.referenceIds).size !== input.referenceIds.length
     || ["prompt", "modelName", "aspectRatio", "resolution", "videoFormat"].some(key => typeof input[key as keyof ResultReuseInput] !== "string")
-    || input.mode !== "image-generation" || (input.imageBackground !== undefined && !validImageBackground(input.imageBackground)) || !["duration", "count"].every(key => typeof input[key as keyof ResultReuseInput] === "number")
+    || (result.mediaKind === "image" ? input.mode !== "image-generation" : !["text-to-video", "reference-to-video", "image-to-video", "first-last-frame"].includes(input.mode))
+    || (input.imageBackground !== undefined && !validImageBackground(input.imageBackground)) || !["duration", "count"].every(key => typeof input[key as keyof ResultReuseInput] === "number")
+    || ["referenceReview", "targetProjectId", "targetPlatformUrl"].some(key => input[key as keyof ResultReuseInput] !== undefined && typeof input[key as keyof ResultReuseInput] !== "string")
     || ["audioEnabled", "networkEnabled", "autoPortraitAudit", "promptOptimizer", "draftMode", "smartBalance"].some(key => typeof input[key as keyof ResultReuseInput] !== "boolean")) {
     throw Error("图片编辑草稿身份或内容异常，原记录已保留，未创建另一请求");
   }

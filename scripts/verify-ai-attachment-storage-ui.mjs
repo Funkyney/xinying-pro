@@ -61,7 +61,7 @@ app.whenReady().then(async()=>{
  };
  const window=new BrowserWindow({width:1440,height:1000,show:false,webPreferences:{preload:path.join(root,'dist-electron/main/preload.js'),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
  const idle={phase:'idle',label:'',detail:'',pendingCount:0,current:null,total:null,startedAt:null};
- registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{sessionState:async()=>({status:'logged-in',accountLabel:'fixture',checkedAt:new Date().toISOString()})},{},{kick:()=>{throw Error('NO PLATFORM GENERATION');}},{});
+ registerIpcHandlers(window,core,{getAutomationState:()=>idle,withAutomationViewport:action=>action()},{},{kick:()=>{throw Error('NO PLATFORM GENERATION');}},{});
  const release=registerAiIpc(window,ai);ipcMain.handle(IPC.updateState,()=>({status:'unsupported',currentVersion:'fixture',message:'isolated'}));
  const hashes=()=>({source:crypto.createHash('sha256').update(fs.readFileSync(source)).digest('hex'),draft:store.getConversation(id).draft,messages:messages.map(m=>store.message(id,m.id).text)});
  globalThis.fixture={mode:value=>{mode=value;},hashes,stats:()=>({dialogs,recycles,jobs:core.listJobs().length,states:ai.attachmentStorage.list().entries.map(e=>e.state)}),

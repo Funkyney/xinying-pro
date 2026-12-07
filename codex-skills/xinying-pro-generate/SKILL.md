@@ -5,7 +5,7 @@ description: Execute finished Seedance prompts through 心影Pro with ordered im
 
 # 心影Pro 极速生成
 
-把已定稿的 Seedance 提示词和本地素材写成导演清单，然后优先用心影Pro MCP 的一次 `generate` 调用完成准备、官方图片自动审核、必要的视频人物授权、编号映射、批量提交和“生成中”确认。MCP 不可用时才回退到一次 `director run`。不要把目录同步、授权轮询和生成轮询拆成多轮调用。
+把已定稿的 Seedance 提示词和本地素材写成导演清单，然后优先用心影Pro MCP 的一次 `generate` 调用完成准备、官方图片自动审核、必要的视频人物授权、编号映射、批量提交和“生成中”确认。只有本地心影Pro MCP 工具未加载时才使用一次 `director run`；两者共用官方 MCP＋官方 Runtime 执行器，不是网页自动化的不同入口。不要把目录同步、授权轮询和生成轮询拆成多轮调用。
 
 ## 安全门禁
 
@@ -52,7 +52,7 @@ Seedance 2.0 / 2.5 默认在清单设置 `autoPortraitAudit: true`。图片可�
 
 多人、背脸、远景或人物不完整时不要在 Codex 侧预判审核失败；仍交官网相应审核流程。只有官网实际拒绝才报告原因，不能把含人视频降级为普通视频上传。
 
-视频保留 APP 卡片上的手动授权入口。自动生成时，含人物视频的角色库上传、合规勾选、审核等待和回绑由 APP 在后台自动执行，不再要求用户逐项手点；官网明确拒绝、登录失效或最终 `needs-human` 时才提示用户处理。当前官网帮助仍注明含人视频需录入角色库，不能把图片开关解释成视频已获审核。
+视频保留 APP 卡片上的手动授权入口。自动生成时，含人物视频的官方 Runtime 上传、MCP 人像注册、审核状态查询和回绑由 APP 在后台自动执行，不再要求用户逐项手点；官方明确拒绝、授权失效或最终 `needs-human` 时才提示用户处理。含人视频仍需独立角色授权，不能把图片开关解释成视频已获审核。
 
 素材上限：Seedance 2.5 最多 30 图、10 视频、10 音频，合计最多 50 项，视频和音频总时长各不超过 30 秒；Seedance 2.0 最多 9 图、3 视频、3 音频，合计最多 15 项。
 
@@ -60,9 +60,13 @@ Seedance 2.0 / 2.5 默认在清单设置 `autoPortraitAudit: true`。图片可�
 
 在镜头文件夹写 `.xinying-run.json`，严格遵循 [manifest-schema.md](references/manifest-schema.md)。默认 `replaceMaterials: true`，确保清单顺序就是心影最终顺序。提示词原样写入 `prompt`；APP 会按心影实际素材编号自动重写 `@图/@视频/@音频`。
 
-Seedance 2.0 / 2.5 默认写 `autoPortraitAudit: true`、`videoFormat: "mp4"` 与 `networkEnabled: true`；2.5 用户明确要 MOV 时改为 `mov`，明确关闭联网时才写 `false`。两者均支持 4K；APP 会在高级配置中确认，具体可用性以当前账号和模型为准。
+图片默认保留 `autoPortraitAudit: true`；无指定格式时使用 `videoFormat: "mp4"`。已保存方案、已有项目和用户明确指定的联网、均衡、审核、模型与规格必须保留，不能为提交成功偷偷换值。
 
-可选新增参数：`promptOptimizer`（默认 false，避免改动定稿提示词）、`draftMode`（480P MP4 样片）、`smartBalance`（官网智能均衡，可能更慢但省积分）、`inspiration`（官网分类到镜头名称的映射）。仅在用户要求且官网当前模型支持时启用；需要灵感镜头名称或确认能力时调用一次只读 `generation_options`，不要编造预设名称，也不要每次生成都查询。样片模式会关闭智能均衡并锁定 480P MP4；样片后续高清渲染在原网页操作。
+新方案参数尚未确定，或模型／模式变化而没有可复用的本轮官方信息时，先只读调用 `generation_options({mode})`；CLI 对应 `generation-options --mode <mode>`。匹配精确模型，区分目录声明和 `optionTransmission` 的当前布尔值映射：`request-field` 表示接口声明字段，`declared-default` 仅表示该值与官方声明默认值一致、没有独立开关，`unconfirmed` 不能当作已支持。同一模型模式的一批任务复用此次结果，不逐条查询。
+
+不要固定假设 `networkEnabled: true` 或 `smartBalance: false` 可被官方 MCP 传递。只有新方案中用户未指定、也没有已有设置的选项，才可明确选用当前官方已核实的值，并把实际值写入清单及方案说明；已有或指定设置遇到 `unconfirmed` 时保留并报告具体限制，不改变值绕过去。缺少 `optionTransmission` 不是接口已支持的证据，不能猜 `tools` 等请求参数或改走网页。4K、MOV、自动审核等仍由 APP 在上传／扣费前逐项校验；目录支持不代表当前模式已经完成适配。
+
+可选参数：`promptOptimizer`（默认 false，避免改动定稿提示词）、`draftMode`（480P MP4 样片）、`smartBalance`（智能调配资源，可能更慢但省积分）。灵感镜头没有经官方通道核实的映射时不要添加。用户明确选择样片时须说明它会使用 480P MP4 并关闭智能均衡；后续转正式片是另一次付费操作，不在本次成功边界内，也不让自动流程去网页完成。
 
 安全门禁满足后，首选只调用一次心影Pro MCP `generate`：
 
@@ -75,10 +79,12 @@ Seedance 2.0 / 2.5 默认写 `autoPortraitAudit: true`、`videoFormat: "mp4"` �
 当前 Codex 会话没有心影Pro MCP 时，才执行：
 
 ```text
-director run --manifest "<absolute-manifest-path>" --confirm
+director run --manifest "<absolute-manifest-path>" --request-id "<stable-id-for-this-user-request>" --confirm
 ```
 
-用户本次明确改变数量时追加 `--count N`。允许该进程持续运行，工具初次返回后台会话后继续等待同一会话；不要另开 `job status`、`director resolve` 或重复 `director run`，也不要在任务仍运行时让用户去网页补操作。默认总等待上限 45 分钟，可用 `--timeout-minutes N` 调整。长时间等待由同一个本地进程完成，不要用多轮 Codex 对话或轮询消耗额外 token。
+CLI 的 `--request-id` 与 MCP 的 `requestId` 是同一批次身份：执行前将编号持久保存在镜头文件夹的本次任务记录，MCP／CLI 切换或中断重试也沿用它；不要每次调用随机换编号。相同编号但清单、数量或素材顺序不同会被拒绝，已删除或损坏的原任务不能当成未提交。
+
+用户本次明确改变数量时追加 `--count N`，若原批已入队则作为明确新增批次另用新编号。允许该进程持续运行，工具初次返回后台会话后继续等待同一会话；不要另开 `job status`、`director resolve` 或重复 `director run`，也不要在任务仍运行时让用户去网页补操作。默认总等待上限 45 分钟，可用 `--timeout-minutes N` 调整。长时间等待由同一个本地进程完成，不要用多轮 Codex 对话或轮询消耗额外 token。
 
 这一次 MCP 调用或回退命令会：
 
@@ -93,10 +99,10 @@ director run --manifest "<absolute-manifest-path>" --confirm
 ## 失败恢复
 
 - `APP_NOT_RUNNING/needs-login`：让用户启动 APP 或扫码后，继续原任务。
-- 上传表单残留、资料下拉框暂时不可用、角色库刚审核完尚未重绘、角色卡编号或图片/视频类型变化：全部由 APP 内部自动清理、重试、回绑和重写编号；不要执行 `job resume`，不要让用户删除重传、改提示词或进入网页补操作。
-- MCP 连接中断、`write EOF`、页面上下文失效、SQLite 暂时繁忙或心影提示任务占用：APP 会按检查点有限重试；如果生成按钮附近已经记录 `pending-chat`，每次恢复都必须先查重，绝不能直接再次点击生成。
-- `DIRECTOR_AUTHORIZATION_BLOCKED/needs-human`：只报告命令最终返回的真实原因。只有登录失效、心影明确驳回、授权/权限不足、付费确认或平台持续故障才让用户进入“原网页模式”处理。
+- 纯 MCP 流程不依赖上传表单、输入框、DOM、Vue 状态或网页角色卡；出现这些旧流程错误时保留原任务诊断，不执行 `job resume` 重放旧提交，不让用户删除重传、改提示词或进入网页补操作。
+- `OFFICIAL_UPLOAD_UNKNOWN/OFFICIAL_SUBMISSION_UNKNOWN` 或连接中断：原请求可能已经发送，先保留任务号和稳定 `requestId`；只允许 APP 核对原回执，不换编号重投、不并行再跑 CLI。明确只读请求才按 APP 的有限重试策略恢复，不能把所有错误都当作可重试。
+- `DIRECTOR_AUTHORIZATION_BLOCKED/needs-human`：报告最终返回的具体环节、已完成内容、是否可能已提交。系统要求本人授权时在 APP 连接设置完成本人 OAuth；官方权限、审核或额度拒绝如实说明，不读取外部凭据，不用网页掩盖 MCP 能力缺口。
 - 多人、背脸、远景或人物不完整：按当前官方审核路径提交，不得自行拆图或降级。
 - `DIRECTOR_NOT_READY/PROJECT_NOT_READY`：按返回的精简 `warnings` 修复引用、模型、参数或项目绑定。
 - 开启官方自动图片审核时，含人图片保留在 `preview.references` 是正确路径；含人视频或未启用该功能的含人图片仍须独立授权后替换。审核开关缺失、审核失败或权限不足时报告真实原因。
-- 心影编号变化以及视频人像被角色槽显示为 `@图N` 的情况由 APP 回读并自动改写提示词；不要手工猜编号或要求重新上传。
+- 上传完成后由 APP 按正式素材／人像编号建立有序映射并核对提示词引用，不从网页显示顺序、缩略图名或文件系统排序猜编号。映射不唯一时在扣费前停止；已经收到正式回执的任务不能因此重投。

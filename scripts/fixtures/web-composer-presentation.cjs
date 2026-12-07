@@ -33,7 +33,7 @@ globalThis.verifySessionDenialRecovery = async () => {
       if (pending) service.updateJob(batch.jobs[0].id, { platformTaskId: receipt });
       const adapter = { submitGeneration: async () => { calls++; throw new AppError(code, 'Synthetic official refusal; page busy 429'); } };
       const advisor = { advise: async () => { advisorCalls++; throw Error('No model recovery allowed'); } };
-      const worker = new JobWorker(service, adapter, undefined, undefined, advisor);
+      const worker = new JobWorker(service);
       await worker.processQueue(); await worker.processQueue(); await worker.processQueue(); worker.stop(); await worker.drain();
       const task = service.getJob(batch.jobs[0].id);
       assert.equal(task.status, 'needs-human'); assert.equal(task.errorCode, code);
@@ -94,7 +94,7 @@ globalThis.verifyWebSubmissionRecovery = async () => {
         },
       });
       const advisor = { advise: async () => { advisorCalls++; throw Error('No model advisor allowed'); } };
-      const worker = new JobWorker(service, adapter, undefined, undefined, advisor);
+      const worker = new JobWorker(service);
       await worker.processQueue();
       if (scenario === 'network-once') {
         assert.equal(service.getJob(job.id).status, 'queued'); assert.equal(service.getJob(job.id).retryCount, 1);

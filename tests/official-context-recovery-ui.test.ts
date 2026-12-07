@@ -24,6 +24,27 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe("explicit original context recovery settings action", () => {
+  it("describes an official-only channel without promising webpage fallback", async () => {
+    await render();
+    expect(host.textContent).toContain("生成只通过官方 MCP 与官方 Runtime 执行");
+    expect(host.textContent).toContain("不会改走网页、关闭审核或切换身份");
+    expect(host.textContent).toContain("停用后 Pro 不提交新生成");
+    expect(host.textContent).not.toContain("未开放的参数在提交前走网页"); expect(host.textContent).not.toContain("优先使用官方 MCP");
+    expect(configure).not.toHaveBeenCalled(); expect(connect).not.toHaveBeenCalled(); expect(test).not.toHaveBeenCalled();
+  });
+  it("keeps disable as an explicit channel stop rather than a preference to use a webpage", async () => {
+    await render(); const toggle = host.querySelector<HTMLInputElement>(".official-mcp-toggle input")!;
+    expect(toggle.closest("label")?.textContent).toContain("启用官方 MCP");
+    await act(async () => toggle.click());
+    expect(configure).toHaveBeenCalledExactlyOnceWith(false); expect(toggle.checked).toBe(false);
+    expect(host.textContent).toContain("官方 MCP 通道状态已保存");
+    expect(connect).not.toHaveBeenCalled(); expect(create).not.toHaveBeenCalled();
+  });
+  it("does not advertise automatic website execution when secure storage is unavailable", async () => {
+    status = { ...status, secureStorageAvailable: false, connected: false }; await render();
+    expect(host.textContent).toContain("Pro 无法提交生成；原网页模式仅供你手动操作，不会自动兜底");
+    expect(namedButton("连接官方心影").disabled).toBe(true); expect(connect).not.toHaveBeenCalled();
+  });
   it("distinguishes saved authorization with no official binding from a ready generation connection", async () => {
     status = { ...status, projectName: "", remoteProjectId: "", sessionId: "" };
     connect.mockResolvedValue(status);

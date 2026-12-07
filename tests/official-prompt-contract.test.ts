@@ -8,6 +8,7 @@ function example(kind: "video" | "image") {
     directory.model_name = "GPT Image 2 稳定版";
     directory.model_variant = "fixture-image:txt2img";
     directory.function_list[0].inner_task_type = "txt2img";
+    delete directory.function_list[0].outputConfig.auto_portrait_audit;
     directory.agent_schema.params.image_generation_numbers = { supported: true, options: [1] };
     Object.assign(task.parameters, { mode: "image-generation", modelName: directory.model_name, smartBalance: false });
   }

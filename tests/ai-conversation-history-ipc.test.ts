@@ -1,4 +1,5 @@
 import path from "node:path";
+import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 import type { BrowserWindow } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +26,20 @@ afterEach(async () => { dispose(); await ai.shutdown(); database.close(); vi.res
 const call = (input?: unknown) => electron.handlers.get(IPC.aiConversationHistory)!(event, input);
 
 describe("trusted local conversation history IPC", () => {
+  it("organizes local groups through validated IPC without touching drafts or calling the model", async () => {
+    const id = ai.store.list()[0].id, before = ai.store.get(id);
+    await electron.handlers.get(IPC.aiConversationGroup)!(event, { action: "create", name: "企划" });
+    const group = ai.store.conversationGroups()[0];
+    await electron.handlers.get(IPC.aiConversationOrganize)!(event, id, { groupId: group.id, pinned: true, status: "done", color: "green" });
+    expect((await call({ groupId: group.id })).items[0]).toMatchObject({ id, groupId: group.id, pinned: true, status: "done" });
+    expect(ai.store.get(id)).toEqual(before);
+    await expect(electron.handlers.get(IPC.aiConversationOrganize)!(event, id, { draft: "unexpected" })).rejects.toThrow();
+    frame.url = "https://blueaivideo.com/home";
+    await expect(electron.handlers.get(IPC.aiConversationGroup)!(event, { action: "create", name: "bad" })).rejects.toThrow("无权");
+    expect(ai.store.conversationGroups()).toHaveLength(1);
+    const preload = fs.readFileSync(path.resolve("src/main/preload.ts"), "utf8");
+    expect(preload).toContain(`"${IPC.aiConversationOrganize}"`); expect(preload).toContain(`"${IPC.aiConversationGroup}"`);
+  });
   it("returns only bounded metadata and requires no API or filesystem permission", async () => {
     const result = await call({ query: "宣传片" });
     expect(result).toEqual({ items: [expect.objectContaining({ title: "历史宣传片" })], nextCursor: null });
@@ -39,5 +54,23 @@ describe("trusted local conversation history IPC", () => {
     const history = vi.spyOn(ai.store, "history");
     for (const input of [null, [], { path: "C:\\private" }, { limit: 5000 }, { query: "x".repeat(201) }, { cursor: "raw-sql" }, { cursor: { id: "bad", query: "", updatedAt: "yesterday" } }]) await expect(call(input)).rejects.toThrow();
     expect(history).not.toHaveBeenCalled();
+  });
+  it("wires bounded confirmed local removal and restoration through the sandbox preload", async () => {
+    const id = ai.store.list()[0].id;
+    await electron.handlers.get(IPC.aiConversationsRemove)!(event, { ids: [id], confirm: true });
+    expect((await call()).items).toHaveLength(0); expect((await call({ deleted: true })).items).toHaveLength(1);
+    await electron.handlers.get(IPC.aiConversationsRestore)!(event, { ids: [id], confirm: true });
+    expect((await call()).items).toHaveLength(1);
+    const preload = fs.readFileSync(path.resolve("src/main/preload.ts"), "utf8");
+    expect(preload).toContain(`"${IPC.aiConversationsRemove}"`); expect(preload).toContain(`"${IPC.aiConversationsRestore}"`);
+    expect(preload).toContain("removeConversations: input => ipcRenderer.invoke(IPC.aiConversationsRemove, input)");
+    expect(preload).toContain("restoreConversations: input => ipcRenderer.invoke(IPC.aiConversationsRestore, input)");
+  });
+  it.each([IPC.aiConversationsRemove, IPC.aiConversationsRestore])("validates trusted management channel %s before entering the service", async channel => {
+    const manage = vi.spyOn(ai, "manageConversations"), id = ai.store.list()[0].id;
+    for (const input of [undefined, { ids: [id] }, { ids: [id], confirm: false }, { ids: [] , confirm: true }, { ids: [id, id], confirm: true }, { ids: [id], confirm: true, remote: true }]) await expect(electron.handlers.get(channel)!(event, input)).rejects.toThrow();
+    event.senderFrame = { url: "https://blueaivideo.com" };
+    await expect(electron.handlers.get(channel)!(event, { ids: [id], confirm: true })).rejects.toThrow("无权");
+    expect(manage).not.toHaveBeenCalled();
   });
 });

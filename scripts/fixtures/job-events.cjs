@@ -57,7 +57,7 @@ async function scenario(mode) {
       },
       async inspect() { throw Error("AI must stop at generating; no result query requested"); },
     };
-    worker = new JobWorker(core, { async submitGeneration() { webDispatches++; throw Error("No web fallback in this fixture"); } }, undefined, undefined, null, official);
+    worker = new JobWorker(core, official);
     const unsubscribe = core.onJobsChanged(() => { changeBatches++; });
     const options = { timeoutMs: 12_000, requestId: `${mode}-same-request`, ensureAppReady: async () => ({ ready: true }) };
     if (mode === "previous-polling-schedule") {

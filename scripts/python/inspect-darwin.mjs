@@ -30,12 +30,13 @@ for (const [target, source] of Object.entries(recipe.targets)) {
   const stat = fs.lstatSync(file), bytes = fs.readFileSync(file);
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size !== source.archiveBytes || digest(bytes) !== source.archiveSha256) throw Error("Cached Python archive is invalid");
   const entries = [], licenses = []; let expanded = 0;
-  await list({ file, strict: true, onReadEntry(entry) {
+  await list({ file, strict: true, maxMetaEntrySize: 4096, maxDecompressionRatio: 1000, async onEntry(entry) {
     expanded += entry.size;
     entries.push({ path: entry.path, type: entry.type, mode: entry.mode, size: entry.size, link: entry.linkpath });
+    if (expanded > recipe.maximumExpandedBytes || entries.length > recipe.maximumEntries) throw Error("Expanded archive exceeds fixed limits");
     if (/licen[sc]e|copying|copyright|notice/i.test(entry.path) && entry.type === "File") {
-      const chunks = []; entry.on("data", chunk => chunks.push(chunk));
-      entry.on("end", () => licenses.push({ path: entry.path, text: Buffer.concat(chunks).toString("utf8") }));
+      if (entry.size > 8 * 1024 * 1024) throw Error("License entry too large");
+      licenses.push({ path: entry.path, text: Buffer.from(await entry.bytes()).toString("utf8") });
     }
   } });
   if (expanded > recipe.maximumExpandedBytes || entries.length > recipe.maximumEntries) throw Error("Expanded archive exceeds fixed limits");

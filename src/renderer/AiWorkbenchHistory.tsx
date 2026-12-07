@@ -62,7 +62,7 @@ export function AiWorkbenchHistory({ conversationId, revision, disabled, onWorki
       {loading && <p className="ai-caption" role="status">正在读取本地备份…</p>}
       {preview && <section className="ai-workbench-preview" aria-label="工作台备份预览">
         <h3>恢复内容预览</h3><p className="ai-caption">{preview.project.modelName} · {preview.project.aspectRatio} · {preview.project.resolution}{preview.project.mode === "image-generation" ? " · 图片" : ` · ${preview.project.duration} 秒 · ${preview.project.videoFormat.toUpperCase()}`}</p>
-        <p className="ai-caption">自动图片人像审核：{preview.project.autoPortraitAudit === false ? "关闭" : "开启"} · 联网：{preview.project.networkEnabled ? "开启" : "关闭"}</p>
+        <p className="ai-caption">{preview.project.mode === "image-generation" ? "图片模型参考图 · 官方内容审核" : `自动图片人像审核：${preview.project.autoPortraitAudit === false ? "关闭" : "开启"}`} · 联网：{preview.project.networkEnabled ? "开启" : "关闭"}</p>
         <pre aria-label="备份提示词">{preview.project.prompt || "（空提示词）"}</pre>
         <ol aria-label="备份素材顺序">{(preview.project.historySource ? historyMaterialOrder(preview.project.historySource) : preview.project.materialOrder).map(key => { const material = parseMaterialKey(key); const reference = preview.references.find(item => item.id === material?.id); const cloud = preview.project.historySource?.materials.find(item => key === `history:${item.key}`); return <li key={key}>{cloud ? `${cloud.name}（原会话素材）` : reference ? reference.name : `人像引用 · ${material?.id ?? key}`}</li>; })}</ol>
         {Boolean(preview.issues.length) && <p className="ai-error" role="status">暂不能恢复：{preview.issues.join("；")}</p>}

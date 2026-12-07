@@ -72,10 +72,11 @@ function parsePromptMaterialIndex(value: string): number | null {
  * representation before validation and platform-order remapping.
  */
 export function canonicalizePromptMaterialReferences(prompt: string): string {
-  const explicitReference = new RegExp(`[@＠]\\s*(图|视频|音频)\\s*(${PROMPT_MATERIAL_INDEX})`, "g");
+  const kinds: Record<string, string> = { 图片: "图", 图: "图", image: "图", 视频: "视频", video: "视频", 音频: "音频", audio: "音频" };
+  const explicitReference = new RegExp(`[@＠]\\s*(图片|图|视频|音频|Image|Video|Audio)\\s*(${PROMPT_MATERIAL_INDEX})`, "gi");
   const canonical = prompt.replace(explicitReference, (original, kind: string, rawIndex: string) => {
     const index = parsePromptMaterialIndex(rawIndex);
-    return index === null ? original : `@${kind}${index}`;
+    return index === null ? original : `@${kinds[kind.toLowerCase()]}${index}`;
   });
   const naturalReference = new RegExp(`参考\\s*(图|视频|音频)\\s*(${PROMPT_MATERIAL_INDEX})`, "g");
   return canonical.replace(naturalReference, (original, kind: string, rawIndex: string) => {

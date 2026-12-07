@@ -19,16 +19,18 @@ describe("official MCP capability preflight", () => {
     const task = job(); const result = plan(task);
     expect(result.supported).toBe(true);
     if (!result.supported) return;
-    expect(result.body).toEqual({ model_variant: model.model_variant, prompt: task.promptSnapshot, text: task.promptSnapshot, aspect: "16:9", duration: 5, resolution: "720p", generateAudio: true, is_draft: false });
+    expect(result.body).toEqual({ model_variant: model.model_variant, prompt: task.promptSnapshot, aspect: "16:9", duration: 5, resolution: "720p", generateAudio: true, is_draft: false, tools: [], enhance_video_hd: true });
   });
-  it("retains official automatic image audit by declining BEFORE uploading", () => {
-    expect(plan(job({ references: [reference("a")] }))).toMatchObject({ supported: false, reason: expect.stringContaining("自动审核") });
+  it("retains the live-verified official image audit without an early schema-absence rejection", () => {
+    expect(plan(job({ references: [reference("a")] }))).toMatchObject({ supported: true, body: { auto_portrait_audit: true } });
   });
   it.each(["reference-to-video", "image-to-video", "first-last-frame"])("checks the inherited Seedance image audit before model metadata in %s", mode => {
     const task = job({ references: [reference("a")] }); task.parameters.mode = mode; delete task.parameters.autoPortraitAudit;
     const before = structuredClone(task);
-    expect(officialJobRequestRouteFailure(task, properties)).toContain("图片自动审核");
-    expect(plan(task, [])).toMatchObject({ supported: false, reason: expect.stringContaining("图片自动审核") });
+    const forbidden = { ...properties, auto_portrait_audit: false };
+    expect(officialJobRequestRouteFailure(task, properties)).toBeNull();
+    expect(officialJobRequestRouteFailure(task, forbidden)).toContain("图片人像审核");
+    expect(plan(task, [], forbidden)).toMatchObject({ supported: false, reason: expect.stringContaining("图片人像审核") });
     expect(task).toEqual(before);
   });
   it("does not let request-field presence imply model support or skip full planning", () => {
@@ -77,9 +79,19 @@ describe("official MCP capability preflight", () => {
     const ambiguous = structuredClone(model); ambiguous.function_list.push(structuredClone(ambiguous.function_list[0]));
     expect(plan(job(), [ambiguous])).toMatchObject({ supported: false, reason: expect.stringContaining("唯一") });
   });
-  it.each(["networkEnabled", "promptOptimizer", "videoFormat", "smartBalance"])("does not silently discard %s", key => {
-    const task = job(); task.parameters[key] = key === "videoFormat" ? "mov" : key !== "smartBalance";
+  it("does not silently discard unsupported prompt optimization", () => {
+    const task = job(); task.parameters.promptOptimizer = true;
     expect(plan(task).supported).toBe(false);
+  });
+  it("preserves domestic MOV using its separately verified mapping, not an implicit MP4 default", () => {
+    const task = job(); task.parameters.videoFormat = "mov";
+    expect(plan(task)).toMatchObject({ supported: true, body: { output_format: "mov" } });
+    expect(task.parameters.videoFormat).toBe("mov");
+  });
+  it("preserves networkEnabled using the live-verified domestic tools mapping, not omission", () => {
+    const task = job(); task.parameters.networkEnabled = true;
+    expect(plan(task)).toMatchObject({ supported: true, body: { tools: [{ type: "web_search" }] } });
+    expect(task.parameters.networkEnabled).toBe(true);
   });
   it("does not switch projects or conversations", () => {
     const task = job(); task.parameters.platformUrl = "https://blueaivideo.com/avpAgent?projectId=another&sessionId=another";

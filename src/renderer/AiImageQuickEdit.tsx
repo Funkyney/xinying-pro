@@ -1,0 +1,110 @@
+import { useEffect, useRef, useState } from "react";
+import { ArrowUp, RotateCcw } from "lucide-react";
+import type { AiImageEditInput, AiImageEditState } from "../shared/ai-image-edit";
+import type { GenerationCapabilities } from "../shared/contracts";
+import { XINYING_IMAGE_PROFILES, modelProfile } from "../shared/model-profiles";
+import { userFacingError } from "./interaction";
+import { imageConstraints, imageGenerationIssues } from "../shared/image-generation-constraints";
+import { ImageModelLimits } from "./components/ImageModelLimits";
+
+interface Draft extends AiImageEditInput { attempted: boolean }
+const empty = (): Draft => ({ requestId: crypto.randomUUID(), prompt: "", modelName: "", aspectRatio: "1:1", resolution: "2K", attempted: false });
+export function AiImageQuickEdit({ conversationId, submissionId, resultId }: { conversationId: string; submissionId: string; resultId: string }) {
+  const key = `xinying:chat-image-quick-edit:v1:${conversationId}:${submissionId}:${resultId}`;
+  const [draft, setDraft] = useState<Draft>(empty), [ready, setReady] = useState(false), [busy, setBusy] = useState(false);
+  const [error, setError] = useState(""), [note, setNote] = useState(""), [state, setState] = useState<AiImageEditState | null>(null);
+  const [capabilities, setCapabilities] = useState<GenerationCapabilities | null>(null), [capabilityError, setCapabilityError] = useState("");
+  const epoch = useRef(0), working = useRef(false), current = useRef(draft);
+  const save = (next: Draft) => {
+    // A request must be durable before invoking the host. Storage failure is
+    // visible and stops submission; never create a fresh ID after an IPC error.
+    localStorage.setItem(key, JSON.stringify(next)); current.current = next; setDraft(next);
+  };
+  useEffect(() => {
+    const identity = ++epoch.current;
+    setReady(false); setError(""); setState(null); setCapabilities(null); setCapabilityError("");
+    void (async () => {
+      try {
+        const source = await window.xinying.ai.editChatGenerationResult(conversationId, submissionId, resultId);
+        if (identity !== epoch.current) return;
+        const stored = localStorage.getItem(key);
+        let value: Draft = { ...empty(), modelName: source.initial.modelName, aspectRatio: source.initial.aspectRatio, resolution: source.initial.resolution };
+        if (stored) {
+          const candidate = JSON.parse(stored) as Draft;
+          if (!candidate || !/^[0-9a-f-]{36}$/i.test(candidate.requestId) || typeof candidate.prompt !== "string"
+            || typeof candidate.attempted !== "boolean" || ![candidate.modelName, candidate.aspectRatio, candidate.resolution].every(item => typeof item === "string" && item.length > 0)) throw Error("改图草稿无法读取，未重置请求或提交，请保留当前记录");
+          value = candidate;
+        }
+        save(value);
+        const observed = await window.xinying.ai.quickEditChatImageState(conversationId, submissionId, resultId, value.requestId);
+        if (identity !== epoch.current) return;
+        setState(observed); setReady(true);
+      } catch (cause) { if (identity === epoch.current) setError(userFacingError(cause)); }
+    })();
+    void window.xinying.generationCapabilities("image-generation").then(value => { if (identity === epoch.current) setCapabilities(value); })
+      .catch(cause => { if (identity === epoch.current) setCapabilityError(userFacingError(cause)); });
+    return () => { epoch.current++; };
+  }, [conversationId, submissionId, resultId]);
+  const change = (patch: Partial<Draft>) => { try { save({ ...current.current, ...patch }); setError(""); } catch (cause) { setError(userFacingError(cause)); } };
+  const run = async (action: "submit" | "check") => {
+    if (working.current || !ready) return;
+    working.current = true; setBusy(true); setError(""); setNote("");
+    const identity = epoch.current;
+    try {
+      let observed: AiImageEditState;
+      if (action === "check") observed = await window.xinying.ai.quickEditChatImageState(conversationId, submissionId, resultId, current.current.requestId);
+      else {
+        const problems = imageGenerationIssues(current.current, 1, capabilities);
+        if (problems.length) throw Error(problems.join("；"));
+        const { attempted: _attempted, ...input } = current.current;
+        save({ ...current.current, attempted: true });
+        observed = await window.xinying.ai.quickEditChatImage(conversationId, submissionId, resultId, input);
+      }
+      if (identity !== epoch.current) return;
+      setState(observed);
+      if (observed.submitted) setNote("已提交，进度和新图会显示在聊天及结果库。原图保持不变。");
+      else if (observed.pending) setNote("原操作仍在处理；请稍后核对，不要重复生成。");
+      else if (action === "check") {
+        // Host proved no batch and no operation is active. Only a future
+        // explicit click can create a new paid request.
+        save({ ...current.current, requestId: crypto.randomUUID(), attempted: false });
+        setNote("已核对：没有提交生成。可继续修改后再次点击生成。");
+      } else { save({ ...current.current, attempted: false }); setNote("已取消，未生成。"); }
+    } catch (cause) { if (identity === epoch.current) setError(userFacingError(cause)); }
+    finally { working.current = false; if (identity === epoch.current) setBusy(false); }
+  };
+  const locked = !ready || busy || draft.attempted || Boolean(state?.pending || state?.submitted);
+  const profile = modelProfile(draft.modelName);
+  const catalog = capabilities?.models.find(item => item.name === draft.modelName);
+  const availabilityIssue = catalog?.unavailableReason ?? catalog?.localReferenceIssue ?? (capabilities && !catalog ? "当前官方目录未提供此模型" : undefined);
+  const constraints = imageConstraints(draft.modelName, capabilities);
+  const issues = imageGenerationIssues(draft, 1, capabilities);
+  const valid = !availabilityIssue && issues.length === 0;
+  return <section className="ai-image-quick-edit" aria-label="直接修改当前图片">
+    <header><strong>改这张图</strong><small>自动引用当前原图</small></header>
+    <label className="ai-image-edit-prompt"><span className="sr-only">修改要求</span><textarea aria-label="图片修改要求" rows={3} maxLength={100_000}
+      placeholder="例如：衣服改为黑色西装，人物、姿势和背景保持不变。" value={draft.prompt} disabled={locked} onChange={event => change({ prompt: event.target.value })} /></label>
+    <div className="ai-image-edit-options"><select aria-label="改图模型" value={draft.modelName} disabled={locked} onChange={event => change({ modelName: event.target.value })}>
+      {!profile && <option value={draft.modelName}>{draft.modelName || "读取模型…"}</option>}
+      {XINYING_IMAGE_PROFILES.map(item => <option key={item.name} value={item.name}>{item.name.replace("Nanobanana", "Banana")}</option>)}
+    </select><select aria-label="改图比例" value={draft.aspectRatio} disabled={locked} onChange={event => change({ aspectRatio: event.target.value })}>
+      {!constraints?.aspectRatios.includes(draft.aspectRatio) && <option value={draft.aspectRatio} disabled>{draft.aspectRatio}（需重选）</option>}
+      {constraints?.aspectRatios.map(value => <option key={value}>{value}</option>)}
+    </select><select aria-label="改图分辨率" value={draft.resolution} disabled={locked} onChange={event => change({ resolution: event.target.value })}>
+      {!constraints?.resolutions.includes(draft.resolution) && <option value={draft.resolution} disabled>{draft.resolution}（需重选）</option>}
+      {constraints?.resolutions.map(value => <option key={value}>{value}</option>)}
+    </select></div>
+    <ImageModelLimits modelName={draft.modelName} count={1} capabilities={capabilities} />
+    <small className="ai-caption">只参考这张原图 · 生成 1 个图片任务 · 联网与优化关闭</small>
+    <small className="ai-caption">按图片模型的官方规则处理参考图，不需要先注册视频角色库；官方内容审核仍生效。</small>
+    {availabilityIssue && <p className="ai-caption" role="status">{availabilityIssue}，请选择其他模型；未自动替换。</p>}
+    {capabilityError && <small className="ai-caption">模型目录暂未核实；生成前仍须通过官方检查。{capabilityError}</small>}
+    {!valid && ready && <small role="status">请为所选模型明确选择支持的比例和分辨率。</small>}
+    <div className="ai-image-edit-actions">{state?.submitted
+      ? <button type="button" disabled={busy} onClick={() => { try { save({ ...current.current, requestId: crypto.randomUUID(), attempted: false }); setState(null); setNote("这是新的一次改图，再次生成可能扣费；参考图仍为上方这张原图。"); } catch (cause) { setError(userFacingError(cause)); } }}><RotateCcw size={14} />开始新的改图</button>
+      : draft.attempted || state?.pending
+        ? <button type="button" disabled={busy || !ready} onClick={() => void run("check")}>{busy ? "处理中…" : "核对原提交（不重提）"}</button>
+        : <button type="button" className="primary" disabled={locked || !draft.prompt.trim() || !valid} onClick={() => void run("submit")}><ArrowUp size={15} />{busy ? "核验并准备原图…" : "生成修改版"}</button>}</div>
+    {note && <small role="status">{note}</small>}{error && <p className="ai-error" role="alert">{error}</p>}
+  </section>;
+}

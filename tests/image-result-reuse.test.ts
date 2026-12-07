@@ -7,7 +7,7 @@ import { XinyingDatabase } from "../src/core/database";
 import { XinyingService } from "../src/core/service";
 import { createAppPaths } from "../src/core/paths";
 import type { ImageBackground, ResultReuseInput } from "../src/shared/contracts";
-import { imageResultReuseIssue } from "../src/shared/result-reuse";
+import { imageResultReuseIssue, resultReferenceReviewKey, resultReuseInput } from "../src/shared/result-reuse";
 
 describe("image-result editing from immutable local source snapshots", () => {
   let root: string, db: XinyingDatabase, core: XinyingService;
@@ -39,6 +39,71 @@ describe("image-result editing from immutable local source snapshots", () => {
     const file = path.join(root, name), data = Buffer.alloc(bytes);
     Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(data); fs.writeFileSync(file, data); return file;
   }
+  it("requires a fresh explicit association review after every material/order or prompt change", () => {
+    const s = source(true), input = { ...s.input, prompt: "@图1 人物，@图2 服装", referenceIds: s.job.references.map(ref => ref.id).reverse() };
+    expect(() => core.previewResultReuse(s.result.id, input)).toThrow("确认素材引用");
+    const reviewed = { ...input, referenceReview: resultReferenceReviewKey(s.result, input)! };
+    expect(core.previewResultReuse(s.result.id, reviewed).detail).toContain(input.prompt);
+    expect(() => core.submitResultReuse(s.result.id, { ...reviewed, prompt: `${input.prompt}。` })).toThrow("确认素材引用");
+    expect(core.submitResultReuse(s.result.id, reviewed).jobs[0].references.map(ref => ref.id)).toEqual(input.referenceIds);
+  });
+  it("removes completed MCP tasks from the ledger but preserves exact editable results across restart", () => {
+    const s = source(true);
+    expect(core.removeJob(s.job.id).removedIds).toEqual([s.job.id]);
+    expect(core.listJobs()).toEqual([]); expect(core.listJobSummaries()).toEqual([]);
+    expect(core.listJobs(true).map(job => job.id)).toContain(s.job.id);
+    const synced = core.syncPlatformResults(s.project.id, [{ ...s.result, id: "remote-alias", jobId: null }]);
+    expect(synced.map(result => result.id)).toEqual([s.result.id]);
+    expect(core.getResult(s.result.id).jobId).toBe(s.job.id);
+    expect(s.job.references.every(ref => fs.existsSync(ref.filePath))).toBe(true);
+    db.close(); db = new XinyingDatabase(core.paths.databasePath); core = new XinyingService(db, core.paths);
+    expect(core.listJobs()).toEqual([]); expect(imageResultReuseIssue(core.getResult(s.result.id))).toBeNull();
+    expect(core.submitResultReuse(s.result.id, s.input).jobs).toHaveLength(2);
+  });
+  it("prepares result-reuse bytes asynchronously without synchronous copy/read fallback", async () => {
+    const s = source(true), copy = vi.spyOn(fs, "copyFileSync"), read = vi.spyOn(fs, "readSync");
+    const batch = await core.submitResultReuseAsync(s.result.id, s.input);
+    expect(batch.count).toBe(2); expect(copy).not.toHaveBeenCalled(); expect(read).not.toHaveBeenCalled();
+    expect((await core.submitResultReuseAsync(s.result.id, s.input)).deduplicated).toBe(true);
+  });
+  it("uses an explicitly selected destination while preserving source assets and rejects stale bindings", () => {
+    const s = source(true), target = core.createProject({ name: "新目标", platformUrl: "https://blueaivideo.com/avpAgent?projectId=another&sessionId=new-session" });
+    const input = { ...s.input, targetProjectId: target.id, targetPlatformUrl: target.platformUrl };
+    const preview = core.previewResultReuse(s.result.id, input);
+    expect(preview.detail).toContain("新目标"); expect(preview.detail).toContain("sessionId=new-session");
+    const batch = core.submitResultReuse(s.result.id, input, preview.fingerprint);
+    expect(batch.jobs.every(job => job.projectId === target.id && job.references.every(ref => ref.projectId === target.id))).toBe(true);
+    expect(batch.jobs[0].parameters.platformUrl).toBe(target.platformUrl);
+    expect(core.getJob(s.job.id)).toEqual(s.job);
+    core.updateProject(target.id, { platformUrl: "https://blueaivideo.com/avpAgent?projectId=another&sessionId=changed" });
+    expect(() => core.submitResultReuse(s.result.id, { ...input, requestId: crypto.randomUUID() })).toThrow("目标已变化");
+  });
+  it("abandons async preparation when the editor is no longer valid", async () => {
+    const s = source(true);
+    await expect(core.submitResultReuseAsync(s.result.id, s.input, undefined, () => false)).rejects.toThrow("窗口已失效");
+    expect(core.listJobs()).toHaveLength(1);
+  });
+  it("rejects a destination changed during asynchronous media preparation without enqueuing", async () => {
+    const s = source(true), target = core.createProject({ name: "异步目标", platformUrl: "https://blueaivideo.com/avpAgent?projectId=other&sessionId=first" });
+    const input = { ...s.input, targetProjectId: target.id, targetPlatformUrl: target.platformUrl };
+    const copy = fs.promises.copyFile.bind(fs.promises);
+    vi.spyOn(fs.promises, "copyFile").mockImplementationOnce(async (...args) => {
+      await copy(...args);
+      core.updateProject(target.id, { platformUrl: "https://blueaivideo.com/avpAgent?projectId=other&sessionId=second" });
+    });
+    await expect(core.submitResultReuseAsync(s.result.id, input)).rejects.toThrow("目标已变化");
+    expect(core.listJobs()).toHaveLength(1);
+  });
+  it("uses the same exact original parameters for library and chat editor defaults, not today's workbench", () => {
+    const s = source(true, true, "transparent", true), expected = resultReuseInput(s.result);
+    expect(expected).toMatchObject({ prompt: "  原图片提示词。\n", mode: "image-generation", modelName: s.project.modelName, aspectRatio: "16:9", resolution: "2K", networkEnabled: false, autoPortraitAudit: true, imageBackground: "transparent", count: 1 });
+    core.updateProject(s.project.id, { prompt: "另一个工作台草稿", aspectRatio: "9:16", networkEnabled: true });
+    expect(resultReuseInput(core.getResult(s.result.id))).toEqual(expected);
+    expect(() => resultReuseInput({ ...s.result, parameters: undefined })).toThrow("快照");
+    expect(expected.requestId).toBeUndefined(); expect(expected.referenceIds).toBeUndefined();
+    expect(s.result.references!.map(item => item.name)).toEqual(["b.png", "a.png"]);
+    expect(s.result.parameters!.materialOrder).toEqual(s.result.references!.map(item => `reference:${item.id}`));
+  });
   it("restores editing from a task-only official result using the immutable Pro snapshot", () => {
     const s = source(true, true, undefined, true);
     expect(imageResultReuseIssue(s.result)).toBeNull();
@@ -57,6 +122,7 @@ describe("image-result editing from immutable local source snapshots", () => {
     expect(core.listResultEditReferences(s.result.id, s.input.requestId!)).toEqual(imported);
     const referenceIds = [imported[0].id, s.job.references[1].id];
     const input = { ...s.input, prompt: "原文 @图1 与 @Image2", referenceIds };
+    Object.assign(input, { referenceReview: resultReferenceReviewKey(s.result, input) });
     const preview = core.previewImageResultReuse(s.result.id, input);
     expect(preview.detail.indexOf("1. new.png")).toBeLessThan(preview.detail.indexOf(`2. ${s.job.references[1].name}`));
     const batch = core.submitResultReuse(s.result.id, input, preview.fingerprint);
@@ -78,6 +144,7 @@ describe("image-result editing from immutable local source snapshots", () => {
   });
   it("can explicitly remove all references without borrowing the original or workbench", () => {
     const s = source(true), batch = core.submitResultReuse(s.result.id, { ...s.input, referenceIds: [] });
+    expect(batch.jobs[0].presentation).toMatchObject({ category: "image", method: "text-to-image", origin: "reuse-edit" });
     expect(batch.jobs.every(job => !job.references.length && !(job.parameters.materialOrder as string[]).length)).toBe(true);
     expect(core.listReferences(s.project.id)).toHaveLength(2);
     expect(() => core.submitResultReuse(s.result.id, { ...s.input, requestId: crypto.randomUUID(), referenceIds: [], prompt: "引用 @图1" })).toThrow("当前选择");
@@ -161,7 +228,7 @@ describe("image-result editing from immutable local source snapshots", () => {
   });
   it("shows a non-video confirmation preview and detects a changed plan after approval", () => {
     const s = source(true), preview = core.previewImageResultReuse(s.result.id, s.input);
-    expect(preview.detail).toContain("独立任务数：2"); expect(preview.detail).toContain("审核：开启");
+    expect(preview.detail).toContain("独立任务数：2"); expect(preview.detail).toContain("视频人像审核／角色库注册不适用");
     expect(preview.detail.indexOf("1. b.png")).toBeLessThan(preview.detail.indexOf("2. a.png")); expect(preview.detail).not.toMatch(/12 秒|mov|MOV/);
     expect(() => core.submitResultReuse(s.result.id, { ...s.input, count: 3 }, preview.fingerprint)).toThrow("确认期间");
     expect(core.listJobsByKind("generation")).toHaveLength(1);

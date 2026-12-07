@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, ChevronDown, FileText, Folder, FolderOpen, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, FileText, Folder, FolderOpen, RefreshCw, Search, Settings2, X } from "lucide-react";
 import type { AiContentSearchPage, AiConversation, AiDirectoryPage, AiFileAccess, AiFileEntry, AiFileSearchPage, AiFileText, AiImagePreview, AiMediaInfo, AiTextBackup, AiWorkspaceGrant } from "../shared/ai-contracts";
 import { userFacingError } from "./interaction";
 import { AiFileOrganizer } from "./AiFileOrganizer";
@@ -8,8 +8,10 @@ import { AiScriptRunner } from "./AiScriptRunner";
 import type { AiVideoStoryboard } from "../shared/ai-contracts";
 import { AiAudioTranscript } from "./AiAudioTranscription";
 import { AiWorkspaceDropTarget } from "./AiWorkspaceDropTarget";
+import { AiLocalMediaPlayer } from "./AiLocalMediaPlayer";
+import { ImageDetailPreview } from "./components/ImageDetailViewer";
 
-export function AiWorkspacePanel({ conversation, onChanged, onReference }: { conversation: AiConversation; onChanged(grant: AiWorkspaceGrant | null): void; onReference(path: string): void }) {
+export function AiWorkspacePanel({ conversation, onChanged, onReference, active = true }: { conversation: AiConversation; onChanged(grant: AiWorkspaceGrant | null): void; onReference(path: string): void; active?: boolean }) {
   const grant = conversation.workspace;
   const [root, setRoot] = useState(grant?.root ?? "");
   const [mode, setMode] = useState<AiWorkspaceGrant["mode"]>(grant?.mode ?? "read-only");
@@ -24,6 +26,7 @@ export function AiWorkspacePanel({ conversation, onChanged, onReference }: { con
   const [contentResults, setContentResults] = useState<AiContentSearchPage | null>(null);
   const [preview, setPreview] = useState<AiFileText | AiImagePreview | AiMediaInfo | null>(null);
   const [selectedPath, setSelectedPath] = useState<string>();
+  const [mediaVersion, setMediaVersion] = useState("");
   const [frame, setFrame] = useState<AiImagePreview | null>(null);
   const [frameSeconds, setFrameSeconds] = useState("0");
   const [storyboard, setStoryboard] = useState<AiVideoStoryboard | null>(null);
@@ -129,13 +132,16 @@ export function AiWorkspacePanel({ conversation, onChanged, onReference }: { con
     }
   };
   const openFile = async (path: string) => {
+    setMediaVersion("");
     setSelectedPath(path); setFrame(null); setFrameSeconds("0"); setStoryboard(null); setStoryboardCount("4"); setStoryboardStart("0"); setStoryboardEnd(""); setBackups(null);
     const request = revision.current;
+    const info = await window.xinying.ai.fileInfo(id, path);
     const next = /\.(png|jpe?g|webp|gif|avif)$/i.test(path) ? await window.xinying.ai.viewImage(id, path)
       : /\.(mp4|mov|m4v|webm|mkv|mp3|wav|m4a|aac|flac|ogg)$/i.test(path) ? await window.xinying.ai.inspectMedia(id, path)
       : await window.xinying.ai.readFile(id, path);
     if (request === revision.current) {
       setPreview(next);
+      setMediaVersion(info.version);
       if ("text" in next && next.version) {
         const size = new TextEncoder().encode(next.text).byteLength;
         const updateSize = (entry: AiFileEntry) => entry.path === next.path ? { ...entry, size } : entry;
@@ -160,6 +166,13 @@ export function AiWorkspacePanel({ conversation, onChanged, onReference }: { con
     setRoot(next.root); setMode(next.mode); setCloud(next.cloudAnalysis); setUpload(next.platformUpload); onChanged(next);
     if (next.root === grant?.root) await list(next.root);
   });
+  const pickWorkspace = () => run(async () => {
+    const next = await window.xinying.ai.pickWorkspace(id);
+    if (next) {
+      onChanged(next); setRoot(next.root); setMode(next.mode); setCloud(false); setUpload(false);
+      if (next.root === grant?.root) await list(next.root);
+    }
+  });
   const revoke = async () => {
     if (revoking) return;
     setRevoking(true); setError(""); cancellationRevision.current++; revision.current++; invalidateSearch();
@@ -171,28 +184,33 @@ export function AiWorkspacePanel({ conversation, onChanged, onReference }: { con
   const scopePath = searchScope === "directory" ? directory?.path ?? grant?.root : grant?.root;
   const previewRevision = revision.current;
   return <aside className="ai-file-panel" aria-label="本地文件工作区">
-    <div className="ai-file-title"><FolderOpen size={18} /><h2>本地工作区</h2><button type="button" aria-label="刷新文件目录" disabled={working || !grant} onClick={() => void run(() => list(directory?.path))}><RefreshCw size={15} /></button></div>
-    <p className="ai-caption">本地查看不会自动发送给 AI。云端分析和心影上传分别授权。</p>
-    <AiWorkspaceDropTarget blocked={working || revoking || textDirty} contextKey={`${id}:${grant?.root ?? ""}`} onPath={path => {
+    <div className="ai-file-title"><FolderOpen size={18} /><h2>本地文件</h2><button type="button" className="ai-file-pick" disabled={working || revoking || textDirty} onClick={() => void pickWorkspace()}>选择文件夹</button><button type="button" aria-label="刷新文件目录" disabled={working || !grant} onClick={() => void run(() => list(directory?.path))}><RefreshCw size={15} /></button></div>
+    <details className="ai-file-advanced">
+      <summary><Settings2 size={15} />高级设置<ChevronDown size={14} /></summary>
+      <div className="ai-file-advanced-content">
+      <AiWorkspaceDropTarget blocked={working || revoking || textDirty} contextKey={`${id}:${grant?.root ?? ""}`} onPath={path => {
       if (lock.current || working || revoking || textDirty) return;
       setRoot(path);
       if (path !== grant?.root) { setMode("read-only"); setCloud(false); setUpload(false); }
       setError(""); setNotice("路径已填入，工作区尚未更换。点击“应用目录与权限”校验文件夹并授权；不会自动上传。");
     }} onError={message => { setError(message); }}>
-      <div className="ai-workspace-picker"><input aria-label="工作区文件夹路径" value={root} onChange={event => setRoot(event.target.value)} placeholder="粘贴文件夹路径" /><button type="button" disabled={working} onClick={() => void run(async () => { const next = await window.xinying.ai.pickWorkspace(id); if (next) { onChanged(next); setRoot(next.root); setMode(next.mode); setCloud(false); setUpload(false); if (next.root === grant?.root) await list(next.root); } })}>选择文件夹</button></div>
+      <label className="ai-workspace-picker">浏览目录<input aria-label="工作区文件夹路径" value={root} onChange={event => setRoot(event.target.value)} placeholder="粘贴文件夹路径" /></label>
     </AiWorkspaceDropTarget>
-    <details className="ai-file-permissions" open={!grant || undefined}>
-      <summary><ShieldCheck size={15} />{grant ? `${grant.mode === "full-access" ? "完全访问" : grant.mode === "workspace-write" ? "项目读写" : "只读"} · 云端分析${grant.cloudAnalysis ? "已允许" : "未允许"}` : "权限设置"}<ChevronDown size={14} /></summary>
+    <div className="ai-file-permissions">
+      <p className="ai-caption ai-file-grant-status">{grant ? `当前：${grant.mode === "full-access" ? "完全访问" : grant.mode === "workspace-write" ? "项目读写" : "只读"} · 云端分析${grant.cloudAnalysis ? "已允许" : "未允许"}` : "尚未选择本地浏览目录"}</p>
       <label>文件权限<select aria-label="文件权限" value={mode} onChange={event => setMode(event.target.value as AiWorkspaceGrant["mode"])}><option value="read-only">只读</option><option value="workspace-write">项目读写</option><option value="full-access">完全访问</option></select></label>
       <label className="ai-check"><input type="checkbox" checked={cloud} onChange={event => setCloud(event.target.checked)} />允许发送给已配置的云端模型分析</label>
       <label className="ai-check"><input type="checkbox" checked={upload} onChange={event => setUpload(event.target.checked)} />允许按明确生成指令上传心影</label>
       <p className="ai-caption">文件工具仍排除凭据，不绕过系统权限。脚本是另行确认的非沙箱进程，不能靠目录规则限制。更换目录重置为只读。</p>
-    </details>
+    </div>
     <div className="ai-actions ai-file-apply"><button type="button" disabled={working || revoking || !root.trim()} onClick={() => void apply()}>应用目录与权限</button>{grant && <button type="button" disabled={revoking} onClick={() => void revoke()}>撤销授权</button>}</div>
+      </div>
+    </details>
+    {!grant && <p className="ai-caption ai-file-empty">选择文件夹即可浏览、预览和引用文件。这里只是手动找文件的入口，不是 AI 分析的必经步骤。</p>}
     {grant && <>
       <form className="ai-file-search" onSubmit={event => { event.preventDefault(); void run(() => search()); }}><Search size={15} /><select aria-label="文件搜索方式" value={searchKind} disabled={working} onChange={event => { setSearchKind(event.target.value); invalidateSearch(); }}><option value="name">文件名</option><option value="content">内容</option></select><input aria-label="搜索工作区文件" placeholder={searchKind === "content" ? "搜索文本内容" : "搜索文件名"} value={query} onChange={event => { setQuery(event.target.value); invalidateSearch(); }} /><button type="submit" disabled={working || !query.trim()}>搜索</button></form>
       <label className="ai-file-search-scope">搜索范围<select aria-label={searchKind === "name" ? "文件名搜索范围" : "正文搜索范围"} value={searchScope} onChange={event => { setSearchScope(event.target.value); invalidateSearch(); }}><option value="workspace">整个工作区</option><option value="directory">当前文件夹及子目录</option></select></label>
-      <p className="ai-caption ai-file-search-path" title={scopePath}>范围：{scopePath?.split(/[\\/]/).filter(Boolean).at(-1) ?? scopePath}</p>
+      <p className="sr-only ai-file-search-path" title={scopePath}>搜索范围：{scopePath}</p>
       <div className="ai-directory-heading"><button type="button" disabled={working || !history.length} aria-label="返回上级文件夹" onClick={() => void run(async () => { const previous = history.at(-1)!; if (await list(previous)) setHistory(current => current.slice(0, -1)); })}><ArrowLeft size={15} /></button><span title={directory?.path}>{contentResults ? "文件内容搜索结果" : results ? "文件名搜索结果" : directory?.path ?? "正在读取…"}</span></div>
       {results && <section className="ai-file-search-progress" aria-label="文件名搜索进度"><p className="ai-caption" role="status">已检查 {results.totalScannedEntries.toLocaleString()} 项 · 找到 {results.files.length.toLocaleString()} 项{results.nextCursor ? " · 尚未搜完，可继续" : results.truncated ? " · 搜索未完整结束" : " · 搜索完成"}</p>
         {results.skippedDirectories > 0 && <p className="ai-caption">跳过 {results.skippedDirectories} 个不可读目录，结果不是全部。</p>}
@@ -250,8 +268,9 @@ export function AiWorkspacePanel({ conversation, onChanged, onReference }: { con
             {backups?.length === 0 && <p className="ai-caption">此对话尚未修改过该文件。</p>}
           </details>}
         </>}
-        {"data" in preview && <><img src={`data:${preview.mimeType};base64,${preview.data}`} alt="本地图片分析预览" onLoad={revealPreview} /><p className="ai-caption">原图 {preview.originalWidth} × {preview.originalHeight} · 预览 {preview.width} × {preview.height}</p></>}
+        {"data" in preview && <><ImageDetailPreview src={`data:${preview.mimeType};base64,${preview.data}`} name="本地图片分析预览" onLoad={revealPreview} caption={`分析预览 · 原文件 ${preview.originalWidth} × ${preview.originalHeight}`} /><p className="ai-caption">原图 {preview.originalWidth} × {preview.originalHeight} · 预览 {preview.width} × {preview.height}</p></>}
         {"kind" in preview && <>
+          {active && mediaVersion && (preview.kind === "video" || preview.kind === "audio") && <AiLocalMediaPlayer key={`${id}:${preview.path}:${mediaVersion}`} conversationId={id} kind={preview.kind} name={preview.path.split(/[\\/]/).at(-1) ?? preview.path} source={{ source: "workspace", path: preview.path, sourceVersion: mediaVersion }} />}
           {preview.hasAudio && <AiAudioTranscript key={`${id}:${preview.path}`} conversationId={id} path={preview.path} cloudAllowed={grant.cloudAnalysis} working={working} />}
           <p className="ai-caption">{preview.kind === "video" ? "视频" : preview.kind === "audio" ? "音频" : "图片"} · {preview.format} · {formatBytes(preview.size)}{preview.durationSeconds !== undefined ? ` · ${preview.durationSeconds.toFixed(2)} 秒` : ""}{preview.width && preview.height ? ` · ${preview.width} × ${preview.height}` : ""}{preview.hasAudio ? " · 含音轨" : ""}</p>
           {preview.kind === "video" && <div className="ai-video-frame-picker"><label>抽帧时间（秒）<input aria-label="抽帧时间（秒）" type="number" min="0" max={preview.durationSeconds} step="0.1" value={frameSeconds} onChange={event => setFrameSeconds(event.target.value)} /></label><button type="button" disabled={working || !frameSeconds.trim()} onClick={() => void run(async () => { const request = revision.current; const next = await window.xinying.ai.videoFrame(id, preview.path, Number(frameSeconds)); if (request === revision.current) setFrame(next); })}>查看此刻画面</button></div>}
@@ -292,6 +311,7 @@ export function AiWorkspacePanel({ conversation, onChanged, onReference }: { con
     }}>停止本地处理</button></div>}
     {notice && <p className="ai-caption" role="status">{notice}</p>}
     {failure && <p ref={errorElement} className="ai-error" role="alert">{failure.message}</p>}
+    <p className="ai-caption ai-file-help">本地查看不发送给 AI。自动分析可开启输入框下方“完全访问”，直接提供路径。</p>
   </aside>;
 }
 

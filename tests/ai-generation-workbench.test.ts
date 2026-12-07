@@ -78,7 +78,9 @@ describe("local immutable workbench backup / human restore", () => {
     const second = plans.workbench.restore(id, first.backupId, plans.workbench.preview(id, first.backupId).token, true);
     expect(projectDraft(second.project)).toEqual(after); expect(core.listJobs()).toHaveLength(0);
     const saved = plans.save(id, { prompt: result.plan.manifest.prompt, count: 3, materials: [], settings: { mode: "text-to-video" } }, second.plan.revision);
-    expect(saved.workbenchRestoredAt).toBeUndefined(); expect(plans.assertCurrent(id, saved.revision)).toEqual(saved);
+    expect(saved.workbenchRestoredAt).toBeUndefined(); expect(saved.referenceReview).toBeDefined();
+    expect(() => plans.assertCurrent(id, saved.revision)).toThrow("引用");
+    const reviewed = plans.confirmReferences(id, saved.revision); expect(plans.assertCurrent(id, reviewed.revision)).toEqual(reviewed);
   });
   it("commits ordered handoff receipts with draft changes and rejects a delayed save from an older editor", () => {
     const result = applied();

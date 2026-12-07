@@ -16,6 +16,7 @@ function fixture(kind: "video" | "image" = "video") {
       params: { aspect: { options: ["16:9"] }, resolution: { options: ["2K"] }, image_generation_numbers: { supported: true, options: [1] } },
     };
     directory.function_list[0].inner_task_type = "txt2img";
+    delete directory.function_list[0].outputConfig.auto_portrait_audit;
     fields.image_generation_numbers = {};
   }
   const output = directory.function_list[0].outputConfig;
@@ -106,6 +107,9 @@ describe("official boolean settings keep the selected intent", () => {
         });
         it(`${name}: permits an unexpressible setting only when its declared default agrees`, () => {
           const f = fixture(kind); setting(f, { supported: true, default: false });
+          // Keep this test about unverified models. Exact Seedance 2.5 video
+          // now has a separately live-proven explicit tools:[] mapping.
+          if (kind === "video" && name === "web_search") f.directory.model_variant = "unverified:reference2video";
           const result = f.plan(); expect(result.supported).toBe(true);
           if (result.supported) expect(result.body).not.toHaveProperty(name);
           setting(f, { supported: true, default: true });
@@ -129,7 +133,9 @@ describe("official boolean settings keep the selected intent", () => {
         const f = fixture(kind); f.task.references = [reference("checked")]; f.task.parameters.autoPortraitAudit = false;
         f.output.auto_portrait_audit = { supported: true, default: true };
         const before = structuredClone(f.task);
-        expect(f.plan(new Set(["checked"]))).toMatchObject({ supported: false, reason: expect.stringContaining("审核") });
+        expect(f.plan(new Set(["checked"]))).toMatchObject(kind === "video"
+          ? { supported: true, body: { auto_portrait_audit: false } }
+          : { supported: false, reason: expect.stringContaining("审核") });
         expect(f.task).toEqual(before);
       });
       it("sends disabled portrait review explicitly when supported, preserving checked material order", () => {
@@ -140,9 +146,12 @@ describe("official boolean settings keep the selected intent", () => {
         expect(result).toMatchObject({ supported: true, body: { auto_portrait_audit: false } });
         if (result.supported) expect(result.materials.map(item => item.reference?.id)).toEqual(["two", "one"]);
       });
-      it("still requires an explicit audit field when review is enabled, even if model default is true", () => {
+      it("sends the live-verified video audit field explicitly rather than relying on model defaults", () => {
         const f = fixture(kind); f.task.references = [reference("unknown")]; f.output.auto_portrait_audit = { supported: true, default: true };
-        expect(f.plan()).toMatchObject({ supported: false, reason: expect.stringContaining("审核") });
+        expect(f.plan()).toMatchObject(kind === "video"
+          ? { supported: true, body: { auto_portrait_audit: true } }
+          : { supported: true }); // Image-specific declared default is already true.
+        if (kind === "image") { const plan = f.plan(); if (plan.supported) expect(plan.body).not.toHaveProperty("auto_portrait_audit"); }
       });
     });
   }

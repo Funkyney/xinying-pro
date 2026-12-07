@@ -10,9 +10,16 @@ import { assertFileHashes, createAttemptArchive, fileHashes } from "./lib/verifi
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), require = createRequire(import.meta.url);
 const temporary = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "xinying-upload-content-runtime-"));
-const archive = createAttemptArchive(repo, "official-upload-content", { attemptId: randomUUID(), startedAt: new Date().toISOString(), temporary });
+// A fresh, empty sibling fixture only: never use an installed app's profile.
+// On MSIX Windows this logical path exercises the real AppData -> LocalCache
+// mapping that an ordinary canonical temporary directory would miss.
+const mappedDirectory = process.platform === "win32" && process.env.APPDATA
+  ? fs.mkdtempSync(path.join(process.env.APPDATA, "xinying-portrait-directory-check-")) : undefined;
+const archive = createAttemptArchive(repo, "official-upload-content", { attemptId: randomUUID(), startedAt: new Date().toISOString(), temporary, mappedDirectory });
 archive.attempt({ status: "running" });
 const inputs = ["src/main/official-mcp/service.ts", "src/main/official-mcp/plan.ts", "src/main/official-mcp/request-contract.ts", "src/main/official-mcp/create-receipt.ts",
+  "src/main/official-mcp/upload-snapshot.ts", "src/main/official-mcp/portrait-image-upload.ts",
+  "dist-electron/main/official-mcp/upload-snapshot.js", "dist-electron/main/official-mcp/portrait-image-upload.js",
   "src/shared/generation-receipt-target.ts", "dist-electron/shared/generation-receipt-target.js",
   "src/main/job-worker.ts", "src/core/service.ts", "src/core/database.ts", "src/core/paths.ts", "tests/official-mcp-service.test.ts",
   "dist-electron/main/official-mcp/service.js", "dist-electron/main/official-mcp/plan.js", "dist-electron/main/official-mcp/request-contract.js", "dist-electron/main/official-mcp/create-receipt.js",
@@ -22,7 +29,7 @@ const before = fileHashes(repo, inputs), env = { PATH: "", ELECTRON_RUN_AS_NODE:
 for (const name of ["SystemRoot", "WINDIR", "TEMP", "TMP"]) if (process.env[name]) env[name] = process.env[name];
 let output = "", errors = "", timedOut = false;
 try {
-  const child = spawn(require("electron"), [path.join(repo, "scripts/fixtures/official-upload-content.cjs"), repo, temporary], { cwd: temporary, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(require("electron"), [path.join(repo, "scripts/fixtures/official-upload-content.cjs"), repo, temporary, ...(mappedDirectory ? [mappedDirectory] : [])], { cwd: temporary, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   const timeout = setTimeout(() => { timedOut = true; child.kill(); }, 55_000);
   let exit;
   try {
@@ -36,7 +43,8 @@ try {
     scope: "Compiled production official service/shared worker/real synthetic filesystem/SQLite, reopened after each case. Runtime, OAuth, API contracts and receipts are synthetic. Not native Runtime Core, installed EXE, live official upload, paid generation or final acceptance." };
   const reportSha256 = archive.report(report);
   assertFileHashes(repo, before); assert.equal(timedOut, false); assert.equal(exit.code, 0, errors); assert.equal(result?.ok, true);
-  assert.equal(result.results.length, 6); assert.ok(result.runtime.electron);
+  assert.equal(result.results.length, mappedDirectory ? 8 : 7); assert.ok(result.runtime.electron);
+  if (mappedDirectory) assert.equal(result.results.find(value => value.variant === "portrait-directory-mapping")?.originalUnchanged, true);
   for (const name of ["networkCalls", "processStarts", "webCalls", "advisorCalls", "liveModelCalls", "livePlatformDispatches"]) assert.equal(result[name], 0);
   archive.attempt({ status: "passed", finishedAt: new Date().toISOString(), reportSha256 });
   process.stdout.write(`${JSON.stringify({ report: path.join(archive.directory, "report.json"), reportSha256, exit, timedOut, result, inputsUnchanged }, null, 2)}\n`);

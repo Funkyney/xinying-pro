@@ -58,8 +58,7 @@ try {
     const topbar = document.querySelector(".topbar");
     const tabbar = document.querySelector(".global-tabbar");
     const hero = document.querySelector(".dashboard-feature");
-    const featureGlass = document.querySelector(".featured-project-glass");
-    if (!(topbar instanceof HTMLElement) || !(tabbar instanceof HTMLElement) || !(hero instanceof HTMLElement) || !(featureGlass instanceof HTMLElement)) {
+    if (!(topbar instanceof HTMLElement) || !(tabbar instanceof HTMLElement) || !(hero instanceof HTMLElement)) {
       throw new Error("总览 Liquid Glass 关键结构缺失");
     }
     const style = (element) => {
@@ -75,8 +74,10 @@ try {
       topbar: style(topbar),
       tabbar: style(tabbar),
       hero: style(hero),
-      featureGlass: style(featureGlass),
+      hasFeaturedProject: Boolean(document.querySelector(".featured-project-glass, .featured-progress, .featured-continue")),
+      coverGrid: Boolean(document.querySelector(".dashboard-cover-grid")),
       primaryTabs: tabbar.querySelectorAll(".global-tab-item").length,
+      directorEntries: tabbar.querySelectorAll(".global-director-button").length,
       topbarButtons: topbar.querySelectorAll(".topbar-actions > button").length,
       topbarSelects: topbar.querySelectorAll("select").length,
       hasLogo: Boolean(topbar.querySelector(".app-logo")),
@@ -95,11 +96,11 @@ try {
   });
 
   if (surface.hasShader) throw new Error("正式 APP 中仍存在 WebGL/折射跟踪层");
-  if (surface.primaryTabs !== 5) throw new Error(`底栏必须恰好 5 个一级入口：${JSON.stringify(surface)}`);
+  if (surface.primaryTabs !== 5 || surface.directorEntries !== 1) throw new Error(`底栏必须保留 5 个原入口和 1 个居中 AI 导演按钮：${JSON.stringify(surface)}`);
   if (surface.topbarButtons !== 2 || surface.topbarSelects !== 0 || !surface.hasLogo || !surface.hasPath) throw new Error(`顶栏未精简为 Logo、路径、项目、连接：${JSON.stringify(surface)}`);
   if (!surface.topbar.blur.includes("blur(6px)") || surface.topbar.radius !== "34px") throw new Error(`顶栏材质 Token 异常：${JSON.stringify(surface.topbar)}`);
   if (!surface.tabbar.blur.includes("blur(6px)") || surface.tabbar.radius !== "34px") throw new Error(`底栏材质 Token 异常：${JSON.stringify(surface.tabbar)}`);
-  if (!surface.featureGlass.blur.includes("blur(6px)") || surface.featureGlass.radius !== "34px") throw new Error(`英雄下沿玻璃条异常：${JSON.stringify(surface.featureGlass)}`);
+  if (surface.hasFeaturedProject || !surface.coverGrid) throw new Error(`总览仍含已移除的继续创作条或缺少封面网格：${JSON.stringify(surface)}`);
   if (surface.hero.blur !== "none" || surface.hasMetrics || surface.hasRecentTasks || surface.coverCount < 1) throw new Error(`总览仍像后台卡片布局：${JSON.stringify(surface)}`);
   if (surface.heroImageFit !== "contain") throw new Error(`英雄人物可能被裁切：${surface.heroImageFit}`);
   if (surface.heroImageCount !== 3 || surface.lightHeroOpacity !== "1" || surface.ceoHeroOpacity !== "0" || surface.darkHeroOpacity !== "0" || !surface.heroImageTransition.includes("opacity 0.28s")) throw new Error(`英雄图初始状态或交叉淡化异常：${JSON.stringify(surface)}`);

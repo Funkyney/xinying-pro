@@ -67,7 +67,7 @@ try {
   const web = { submitGeneration: async () => { throw Error("NO WEB SUBMISSION"); }, inspectGenerationJobs: async () => { throw Error("NO WEB RESULTS"); } };
   database = new XinyingDatabase(paths.databasePath);
   let core = new XinyingService(database, paths), official = new OfficialMcpService(core, oauth, runtime, transport);
-  worker = new JobWorker(core, web, undefined, undefined, null, official);
+  worker = new JobWorker(core, official);
   const url = context => `https://blueaivideo.com/avpAgent?projectId=${context.project_id}&sessionId=${context.avp_session_id}`;
   const first = core.createProject({ name: "原视频项目", prompt: "固定镜头，保留原文。", modelName: video.model_name, mode: "text-to-video", platformWorkspaceId: "space", platformProjectId: "catalog-a", platformUrl: url(a),
     aspectRatio: "9:16", resolution: "720p", duration: 5, smartBalance: true, networkEnabled: false, videoFormat: "mp4" });
@@ -91,7 +91,7 @@ try {
   // Actual SQLite reopen, not just another in-memory service instance.
   database = new XinyingDatabase(paths.databasePath); core = new XinyingService(database, paths);
   official = new OfficialMcpService(core, oauth, runtime, transport);
-  worker = new JobWorker(core, web, undefined, undefined, null, official);
+  worker = new JobWorker(core, official);
   for (const job of core.listJobsByKindAndStatus("generation", "running")) core.updateJob(job.id, { lastCheckedAt: new Date(Date.now() - 20_000).toISOString() });
   await worker.monitorRunning(); assert.equal(core.listResults().length, 2);
   await worker.monitorRunning(); assert.equal(core.listResults().length, 4);

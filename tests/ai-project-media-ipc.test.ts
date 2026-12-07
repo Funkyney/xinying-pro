@@ -40,6 +40,33 @@ describe("project media trusted IPC and native destination selection", () => {
   const list = (sender = event) => electron.handlers.get(IPC.aiProjectMedia)!(sender, id, "workbench", "", 1);
   const selected = async () => { const item = (await list()).items[0]; return [{ kind: item.kind, id: item.id, token: item.token }]; };
   const copy = (items: unknown, sender = event) => electron.handlers.get(IPC.aiProjectMediaReference)!(sender, id, items);
+  it("reads the complete conversation-media index and a bounded historical window without a native dialog or model", async () => {
+    const messageId = randomUUID(); ai.store.saveMessage({ id: messageId, conversationId: id, role: "assistant", text: "旧的生成结果", status: "completed", createdAt: "2026-12-01T00:00:00Z", operation: "generation-delivery",
+      generationDelivery: { submissionId: messageId, revision: 1, mediaKind: "image", status: "completed", jobs: [], results: [{ id: "old-result", name: "原图.png", mediaKind: "image" }] } });
+    const lookup = vi.fn().mockReturnValue({ id: "old-result", name: "原图.png", mediaKind: "image", previewUrl: "https://media.bluemediacdn.com/image.png", canDownload: true, canReedit: true });
+    ai.chatGenerations = { result: lookup, close: vi.fn() } as any;
+    const before = ai.store.getConversation(id);
+    const media = await electron.handlers.get(IPC.aiConversationMedia)!(event, id, {});
+    const messages = await electron.handlers.get(IPC.aiConversationMessages)!(event, id, { messageId, direction: "around" });
+    expect(media.items).toHaveLength(1); expect(media.items[0].messageId).toBe(messageId); expect(messages.messages.map((item: any) => item.id)).toEqual([messageId]);
+    expect(lookup).toHaveBeenCalledExactlyOnceWith(id, messageId, "old-result"); expect(ai.store.getConversation(id)).toEqual(before);
+    expect(electron.message).not.toHaveBeenCalled(); expect(electron.open).not.toHaveBeenCalled();
+  });
+  it("rejects foreign frames for gallery, location, media import and chat-owned full editor before dispatch", async () => {
+    const foreign = { ...event, sender: { id: 999 } }, submission = randomUUID();
+    const methods = [IPC.aiConversationMedia, IPC.aiConversationMessages, IPC.aiChatMediaReference, IPC.aiChatGenerationReuse, IPC.aiChatGenerationReuseState];
+    const reference = vi.spyOn(ai, "referenceChatMedia");
+    for (const channel of methods) await expect(electron.handlers.get(channel)!(foreign, id, submission, "result", [])).rejects.toThrow("无权");
+    expect(reference).not.toHaveBeenCalled(); expect(electron.message).not.toHaveBeenCalled();
+  });
+  it("validates index filters, location identity and ID-only media references before the host service", async () => {
+    const submission = randomUUID(), reference = vi.spyOn(ai, "referenceChatMedia").mockResolvedValue(null);
+    for (const extra of [{ url: "https://evil.invalid/file.png" }, { path: db.db.name }, { projectId: randomUUID() }, { cloudAnalysis: true }]) await expect(electron.handlers.get(IPC.aiConversationMedia)!(event, id, extra)).rejects.toThrow();
+    await expect(electron.handlers.get(IPC.aiConversationMessages)!(event, id, { messageId: submission, direction: "around", confirm: true })).rejects.toThrow();
+    await expect(electron.handlers.get(IPC.aiChatMediaReference)!(event, id, submission, "result", ["https://evil.invalid"])).rejects.toThrow();
+    await electron.handlers.get(IPC.aiChatMediaReference)!(event, id, submission, "result", []);
+    expect(reference).toHaveBeenCalledExactlyOnceWith(id, submission, "result", [], expect.any(Function));
+  });
   it("uses a separate cancel-default native confirmation for AI copying, without touching the composer", async () => {
     ai.workspace.grant(id, { root: content, mode: "workspace-write", cloudAnalysis: true, platformUpload: false });
     const request = { requestId: randomUUID(), action: "copy", selection: await selected() }, before = ai.store.getConversation(id);

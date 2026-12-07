@@ -1,0 +1,43 @@
+import type { Job, PortraitAsset } from "./contracts";
+
+/** Queue membership is not official acceptance. Also project legacy stale
+ * cards from their exact latest local job; names never establish identity. */
+export function portraitReviewStatus(portrait: PortraitAsset, jobs: Job[]) {
+  const job = jobs.filter(item => item.kind === "portrait-review" && item.portraitId === portrait.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))[0];
+  const labels = { local: "待提交", queued: "排队中", reviewing: "官方审核中", approved: "已授权", rejected: "审核未通过", "needs-human": "审核已暂停" };
+  let status = portrait.platformStatus;
+  let label = labels[status];
+  let message = portrait.reviewNote;
+  // Dashboard job summaries intentionally omit parameters. The durable pending
+  // marker still distinguishes a sent registration from an accepted audit.
+  const pendingRegistration = Boolean(job && !job.parameters.officialPortraitReceipt &&
+    (job.parameters.officialPortraitAttempt || job.platformTaskId?.startsWith("official-portrait-pending:")));
+  const pendingUpload = Boolean(job?.parameters.officialUploadPending);
+  if (job && portrait.platformStatus !== "approved") {
+    if (job.status === "queued") { status = "queued"; label = "排队中"; }
+    if (job.status === "submitting") { status = "queued"; label = "上传提交中"; }
+    if (job.status === "running") {
+      const accepted = Boolean(job.parameters.officialPortraitReceipt || /^official-portrait:[1-9]\d*(?:,[1-9]\d*)?$/.test(job.platformTaskId ?? ""));
+      status = accepted ? "reviewing" : "queued";
+      label = accepted ? "官方审核中" : "提交待核实";
+    }
+    if (job.status === "needs-human" || job.status === "needs-login") {
+      status = "needs-human";
+      label = job.status === "needs-login" ? "连接需恢复"
+        : pendingRegistration ? "提交待核实" : pendingUpload ? "上传待核实" : "审核已暂停";
+      message = job.errorMessage || job.requiresHumanReason || job.progressLabel || message;
+    }
+    if (["failed", "cancelled"].includes(job.status)) {
+      status = pendingRegistration || pendingUpload ? "needs-human"
+        : job.errorCode === "OFFICIAL_PORTRAIT_REVIEW_REJECTED" ? "rejected" : "local";
+      label = pendingRegistration ? "提交待核实" : pendingUpload ? "上传待核实"
+        : job.errorCode === "OFFICIAL_PORTRAIT_REVIEW_REJECTED" ? "审核未通过" : job.status === "cancelled" ? "已取消" : "提交未完成";
+      message = job.errorMessage || job.requiresHumanReason || message;
+    }
+    if (job.status === "completed") { status = "needs-human"; label = "授权待核实"; }
+    if (pendingRegistration) message = `${message || "官方注册回执尚未完整确认"}；原上传与提交记录已保留，不会重复注册。`;
+  }
+  return { status, label, message, jobId: job?.id ?? null, locked: ["queued", "reviewing", "needs-human"].includes(status),
+    attention: status !== "approved" && (status === "needs-human" || status === "rejected" || job?.status === "failed") };
+}

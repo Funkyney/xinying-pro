@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { Parser } from "tar";
+import { entries as tarEntries } from "tar";
+import { readTarEntry, validateGzipIntegrity } from "./read-tar-entry";
 import { DARWIN_PYTHON_RECIPE, type DarwinPythonTarget } from "./darwin-python-archive";
 import { DARWIN_PYTHON_SOURCES, inspectDarwinSourceCatalog, inspectDarwinPythonProvenance, readPinnedDarwinBuild } from "./darwin-python-provenance";
 
@@ -24,30 +25,20 @@ function pinned(file: string, source: { archiveBytes: number; archiveSha256: str
   return bytes;
 }
 async function sourceNotices(bytes: Buffer): Promise<{ names: string[]; notices: Array<{ name: string; bytes: Buffer }> }> {
+  await validateGzipIntegrity(bytes, 512 * 1024 * 1024 + 100_000 * 2048 + 1024);
   const names: string[] = [], notices: Array<{ name: string; bytes: Buffer }> = [];
   let expanded = 0, selectedBytes = 0;
-  await new Promise<void>((resolve, reject) => {
-    const parser = new Parser({ strict: true, maxMetaEntrySize: 4096, maxDecompressionRatio: 1000, onReadEntry(entry) {
-      try {
+  for await (const entry of tarEntries(bytes, { strict: true, maxMetaEntrySize: 4096, maxDecompressionRatio: 1000 })) {
         expanded += entry.size;
         if (expanded > 512 * 1024 * 1024 || names.length >= 100_000) throw Error("Source notice inspection limits exceeded");
         names.push(entry.path);
         if (!/\/(?:LICEN[CS]E(?:\.[^/]+)?|COPYING(?:\.[^/]+)?|NOTICE(?:\.[^/]+)?|copyright)$/i.test(entry.path)
-          || entry.type !== "File") { entry.resume(); return; }
+          || entry.type !== "File") continue;
         if (entry.path !== entry.header.path || entry.size > 8 * 1024 * 1024) throw Error("Invalid source notice");
         selectedBytes += entry.size;
         if (selectedBytes > 32 * 1024 * 1024) throw Error("Source notice total exceeded");
-        const chunks: Buffer[] = []; let received = 0;
-        entry.on("data", (chunk: Buffer) => { received += chunk.length; chunks.push(chunk); });
-        entry.on("end", () => {
-          if (received !== entry.size) { parser.abort(Error("Truncated source notice")); return; }
-          notices.push({ name: entry.path, bytes: Buffer.concat(chunks) });
-        });
-        entry.resume();
-      } catch (error) { parser.abort(error instanceof Error ? error : Error(String(error))); }
-    } });
-    parser.once("error", reject); parser.once("end", resolve); parser.end(bytes);
-  });
+        notices.push({ name: entry.path, bytes: await readTarEntry(entry) });
+  }
   return { names, notices };
 }
 /** All delivery bytes derive from immutable upstream originals, not a

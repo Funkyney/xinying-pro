@@ -44,6 +44,32 @@ describe("AI generation plan → existing workbench (local fixtures, no platform
     expect(core.getProject(projectId)).toEqual(original); expect(core.listReferences(projectId)).toEqual([]); expect(core.listJobs()).toEqual([]);
     expect(new AiStore(db, codec).get(conversationId).generationPlan).toEqual(plan);
   });
+  it("persists unresolved reference associations across manual/AI saves and requires a version-bound human review", () => {
+    const first = plans.save(conversationId, proposal(), 0);
+    const changed = { ...first.manifest, materials: [...first.manifest.materials].reverse() };
+    const input = { prompt: changed.prompt, materials: changed.materials, count: changed.count, settings: changed.settings };
+    const saved = plans.save(conversationId, input, first.revision);
+    expect(saved.referenceReview?.materials).toEqual(first.manifest.materials);
+    expect(() => plans.assertCurrent(conversationId, saved.revision)).toThrow("引用");
+    const again = plans.save(conversationId, input, saved.revision, true);
+    expect(new AiStore(db, codec).generationPlan(conversationId)?.referenceReview).toEqual(saved.referenceReview);
+    expect(again.referenceReview).toEqual(saved.referenceReview);
+    expect(() => plans.apply(conversationId, again.revision, true)).toThrow("引用");
+    expect(() => plans.confirmReferences(conversationId, saved.revision)).toThrow("变化");
+    const confirmed = plans.confirmReferences(conversationId, again.revision);
+    expect(confirmed.referenceReview).toBeUndefined(); expect(confirmed.revision).toBe(again.revision + 1);
+    expect(plans.assertCurrent(conversationId, confirmed.revision)).toEqual(confirmed);
+    expect(core.listJobs()).toEqual([]);
+  });
+  it("accepts only an exact mechanically verified prompt remap, not arbitrary AI prose edits", () => {
+    const first = plans.save(conversationId, proposal(), 0);
+    const { prompt: _prompt, ...input } = { ...first.manifest, materials: [...first.manifest.materials].reverse() };
+    const second = plans.save(conversationId, { count: input.count, materials: input.materials, settings: input.settings, prompt: "@图1 改写了整段" }, 1, true);
+    expect(second.referenceReview).toBeDefined();
+    const synced = first.manifest.prompt.replace("@图1", "@TEMP").replace("@图2", "@图1").replace("@TEMP", "@图2");
+    const third = plans.save(conversationId, { count: input.count, materials: input.materials, settings: input.settings, prompt: synced }, 2);
+    expect(third.referenceReview).toBeUndefined();
+  });
   it("tells the model the local draft name is not the official project name without changing its target", () => {
     const before = core.getProject(projectId), context = plans.context(conversationId);
     const result = generationContextForModel(context, undefined, false, false);

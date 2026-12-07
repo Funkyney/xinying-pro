@@ -13,7 +13,7 @@ const evidence = path.join(repo, "test-results"), screenshotDirectory = path.joi
 const reportPath = path.join(evidence, "ai-attachment-order.json"), attemptPath = path.join(evidence, "ai-attachment-order-attempt.json");
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const attempt = (status, extra = {}) => { const record = JSON.stringify({ attemptId, startedAt, status, temporary, ...extra }, null, 2); fs.writeFileSync(attemptPath, record); fs.writeFileSync(path.join(screenshotDirectory, "attempt.json"), record); };
-const files = ["scripts/fixtures/ai-attachment-order.cjs", "scripts/verify-ai-attachment-order.mjs", "src/main/ai/attachments.ts", "src/main/ai/ipc.ts", "src/main/ai/service.ts", "src/main/ai/store.ts", "src/main/preload.ts", "src/shared/ai-contracts.ts", "src/shared/ipc.ts", "src/renderer/AiChatAttachments.tsx", "src/renderer/AiDirectorPage.tsx", "src/renderer/ai-director.css", "tests/ai-attachments.test.ts", "tests/ai-attachment-order-ipc.test.ts", "tests/ai-director-ui.test.ts", "dist/index.html", "dist-electron/main/ai/attachments.js", "dist-electron/main/ai/ipc.js", "dist-electron/main/preload.js", "dist-electron/shared/ipc.js",
+const files = ["scripts/fixtures/ai-attachment-order.cjs", "scripts/verify-ai-attachment-order.mjs", "src/main/ai/attachments.ts", "src/main/ai/ipc.ts", "src/main/ai/service.ts", "src/main/ai/store.ts", "src/main/preload.ts", "src/shared/ai-contracts.ts", "src/shared/ipc.ts", "src/renderer/AiChatAttachments.tsx", "src/renderer/AiChatPromptInput.tsx", "src/renderer/AiChatAttachmentThumbnail.tsx", "src/renderer/ai-attachment-mentions.ts", "src/renderer/AiDirectorPage.tsx", "src/renderer/ai-director.css", "tests/ai-attachment-mentions.test.ts", "tests/ai-attachments.test.ts", "tests/ai-attachment-order-ipc.test.ts", "tests/ai-director-ui.test.ts", "dist/index.html", "dist-electron/main/ai/attachments.js", "dist-electron/main/ai/ipc.js", "dist-electron/main/preload.js", "dist-electron/shared/ipc.js",
   ...fs.readdirSync(path.join(repo, "dist/assets")).filter(name => /\.(js|css)$/.test(name)).map(name => `dist/assets/${name}`)];
 const bindings = () => Object.fromEntries(files.map(file => [file, hash(fs.readFileSync(path.join(repo, file)))]));
 const before = bindings(), originalHashes = {}, checks = [], screenshots = [];
@@ -41,6 +41,22 @@ try {
   const waitMotion = () => page.waitForFunction(() => { const node = document.querySelector(".ai-attachment-chip.is-dragging"); return node && Math.abs(new DOMMatrixReadOnly(getComputedStyle(node).transform).m41) > 10; });
   const paint = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.deepEqual(await order(), ids); assert.equal(await page.getByLabel("消息附件", { exact: true }).getByRole("button", { name: /^(拖动|前移|后移)附件/ }).count(), 0);
+  const prompt = page.getByRole("textbox", { name: "给 AI 导演的消息", exact: true });
+  await page.waitForFunction(() => document.querySelectorAll('[aria-label="待发送附件"] .ai-attachment-thumbnail img').length === 2);
+  assert.equal(await page.locator(".ai-attachment-scope, .ai-attachment-permission, .ai-attachment-sort-note").count(), 0);
+  assert.deepEqual(await pending.locator(".ai-attachment-reference").allTextContents(), ["@图1", "@图2"]);
+  await prompt.fill("使用 @"); await page.getByRole("listbox", { name: "引用已添加素材" }).waitFor();
+  await page.keyboard.press("ArrowDown"); assert.match(await page.getByRole("listbox").getByRole("option", { selected: true }).innerText(), /@图2/);
+  await page.keyboard.press("Enter"); assert.equal(await prompt.inputValue(), "使用 @图2 "); assert.equal(await prompt.evaluate(node => document.activeElement === node && node.selectionStart === node.value.length), true);
+  assert.equal(await page.getByRole("listbox").count(), 0);
+  await prompt.fill("保留 @ 后面的字"); await page.keyboard.press("Home"); await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowRight");
+  await page.getByRole("listbox").waitFor();
+  await page.keyboard.press("ArrowUp"); assert.match(await page.getByRole("listbox").getByRole("option", { selected: true }).innerText(), /@content/);
+  await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); assert.equal(await prompt.inputValue(), "保留 @图1 后面的字");
+  await prompt.fill("@script"); await page.getByRole("listbox").getByRole("option").click(); assert.equal(await prompt.inputValue(), "@script.txt ");
+  await prompt.fill("@"); await page.keyboard.press("Escape"); assert.equal(await page.getByRole("listbox").count(), 0); assert.equal(await prompt.inputValue(), "@");
+  await prompt.fill(initial.draft ?? "保留提示词与素材身份，不调用模型。");
+  checks.push("local image thumbnails use source-version checks; square labeled shelf has no permanent hints; actual up/down/Enter/Escape and filename completion preserve the prompt and caret without sending");
   await page.getByRole("button", { name: "后移附件 first.png", exact: true }).click(); await waitOrder([ids[1], ids[0], ids[2], ids[3]]);
   checks.push("arrow control commits exact native IPC/SQLite permutation; sent-message attachments have no reorder controls");
   const handle = page.getByRole("button", { name: "拖动附件 first.png", exact: true }); await handle.focus();
@@ -59,7 +75,7 @@ try {
   await application.evaluate(() => globalThis.fixture.holdNext()); await page.getByRole("button", { name: "后移附件 first.png", exact: true }).click();
   assert.equal((await application.evaluate(() => globalThis.fixture.stats())).holding, true);
   assert.equal(await page.getByRole("button", { name: "移除附件 first.png", exact: true }).isDisabled(), true);
-  const prompt = page.getByRole("textbox", { name: "给 AI 导演的消息", exact: true }), nextText = "  排序等待时继续写的提示词\n不能被旧回执覆盖。  "; await prompt.fill(nextText);
+  const nextText = "  排序等待时继续写的提示词\n不能被旧回执覆盖。  "; await prompt.fill(nextText);
   await application.evaluate(() => globalThis.fixture.release()); await waitOrder([ids[1], ids[2], ids[0], ids[3]]); assert.equal(await prompt.inputValue(), nextText);
   checks.push("Escape cancels sorting; pending receipt disables duplicate edits but never overwrites newly typed text");
   const beforeDrift = await order(), drifted = await application.evaluate(() => globalThis.fixture.drift());
@@ -84,13 +100,22 @@ try {
         return { x: box.x, y: box.y, width: box.width, height: box.height, viewport: innerWidth, composerBottom: composer.bottom, tabTop: tab.top, scrollWidth: node.scrollWidth, clientWidth: node.clientWidth, visible: node.checkVisibility({ checkOpacity: true }), topmostHandle: hit === handle || handle.contains(hit), theme: document.documentElement.dataset.theme, colorScheme: document.documentElement.style.colorScheme };
       });
       assert.ok(geometry.visible && geometry.topmostHandle && geometry.theme === theme && geometry.x >= 0 && geometry.x + geometry.width <= width + 1 && geometry.composerBottom <= geometry.tabTop + 1, JSON.stringify(geometry));
+      const tiles = await pending.locator(".ai-attachment-tile").evaluateAll(nodes => nodes.map(node => ({ width: node.clientWidth, height: node.clientHeight })));
+      assert.equal(tiles.length, 2); assert.ok(tiles.every(tile => tile.width === tile.height && tile.width >= 72 && tile.width <= 88), JSON.stringify(tiles));
+      await prompt.fill("参考 @"); await page.getByRole("listbox").waitFor();
+      await page.keyboard.press("ArrowDown");
+      const picker = await page.getByRole("listbox").boundingBox(); assert.ok(picker && picker.x >= 0 && picker.y >= 0 && picker.x + picker.width <= width + 1);
+      await prompt.hover();
+      assert.ok(await pending.locator(".ai-attachment-tile > button:not(.ai-attachment-open)").evaluateAll(nodes => nodes.every(node => getComputedStyle(node).opacity === "0")));
+      await paint();
       const screenshot = path.join(screenshotDirectory, `${width}-${theme}.png`), pixels = await application.evaluate(async ({ BrowserWindow }) => (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString("base64"));
       fs.writeFileSync(screenshot, Buffer.from(pixels, "base64")); screenshots.push({ file: path.relative(repo, screenshot).replaceAll("\\", "/"), sha256: hash(fs.readFileSync(screenshot)), geometry });
+      await page.keyboard.press("Escape"); await prompt.fill(nextText);
     }
   }
   const final = await application.evaluate(() => globalThis.fixture.stats());
   assert.equal(final.jobs, 0); assert.equal(final.network, 0); assert.equal(final.subprocesses, 0); assert.equal(final.confirmations, 0); assert.deepEqual(errors, []);
-  assert.deepEqual(final.plan, initial.plan); assert.deepEqual(final.project, initial.project); assert.deepEqual(final.messages[0].attachments, initial.attachments);
+  assert.deepEqual(final.plan, JSON.parse(JSON.stringify(initial.plan))); assert.deepEqual(final.project, initial.project); assert.deepEqual(final.messages[0].attachments, initial.attachments);
   assert.equal(final.conversation.workspace.cloudAnalysis, false); assert.equal(final.conversation.workspace.platformUpload, false);
   for (const [name, digest] of Object.entries(originalHashes)) assert.equal(hash(fs.readFileSync(path.join(content, name))), digest);
   const reopened = await application.evaluate(() => globalThis.fixture.shutdown()); shutdown = true;

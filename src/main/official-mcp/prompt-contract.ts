@@ -1,14 +1,12 @@
 import type { JsonObject } from "./transport";
 
-/** Official TEXT2VIDEO supplemental contract: generation uses prompt, while
- * history displays text. Both must carry the identical approved string.
- * A permissive additionalProperties rule or a nested-only text property
- * is not a declaration of this root API field. Never invent an entrance. */
+/** The live create API normalizes prompt for both generation and history.
+ * Optional frontend aliases must not become mandatory agent fields. */
 export function officialPromptHistoryContractFailure(properties: JsonObject): string | null {
   const declared = (name: string) => Object.hasOwn(properties, name) && (properties[name] === true
     || properties[name] && typeof properties[name] === "object" && !Array.isArray(properties[name]));
-  return declared("prompt") && declared("text") ? null
-    : "官方生成接口未同时明确声明 prompt/text 提示词入口；保留原文，未发送缺少历史回显的请求";
+  return declared("prompt") ? null
+    : "官方生成接口未明确声明 prompt 提示词入口；保留原文，未猜测字段或发送生成请求";
 }
 
 /** Model input limits supplement, never replace, the complete request-schema

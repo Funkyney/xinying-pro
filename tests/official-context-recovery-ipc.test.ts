@@ -22,7 +22,7 @@ beforeEach(() => {
   window = { isDestroyed: () => false, webContents: contents }; event = { sender: { id: 45 }, senderFrame: frame };
   activity = new AppActivityGate(); status = vi.fn().mockResolvedValue(original); restore = vi.fn().mockResolvedValue(original);
   prepare = vi.fn(() => ({ projectName: original.projectName, projectId: original.remoteProjectId, sessionId: original.sessionId, restore }));
-  registerIpcHandlers(window, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, { status, prepareContextRecovery: prepare } as any, activity);
+  registerIpcHandlers(window, {} as any, {} as any, {} as any, {} as any, {} as any, { status, prepareContextRecovery: prepare } as any, activity);
 });
 afterEach(() => vi.restoreAllMocks());
 

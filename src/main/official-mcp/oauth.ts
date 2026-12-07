@@ -19,10 +19,39 @@ export interface OfficialCredentialStore {
 }
 export const OFFICIAL_SCOPES = "ideaswork.api.read ideaswork.api.execute";
 
+function discardOAuthBody(body: { cancel(): Promise<void> } | null | undefined): void {
+  // Teardown is not an acknowledgement. A stalled cancel must not hide a
+  // known error or keep the shared refresh promise occupied indefinitely.
+  try { void body?.cancel().catch(() => undefined); } catch { /* Best effort. */ }
+}
+
+async function readOAuthObject(response: Response): Promise<JsonObject> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new AppError("OFFICIAL_OAUTH_INVALID_RESPONSE", "官方授权服务响应为空，未更新已保存的授权");
+  const chunks: Uint8Array[] = []; let size = 0;
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      size += next.value.byteLength;
+      if (size > 64 * 1024) throw new AppError("OFFICIAL_OAUTH_RESPONSE_TOO_LARGE", "官方授权服务响应超过安全大小限制，未更新已保存的授权");
+      chunks.push(next.value);
+    }
+  } finally { discardOAuthBody(reader); }
+  let value: unknown;
+  try { value = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+  catch { throw new AppError("OFFICIAL_OAUTH_INVALID_RESPONSE", "官方授权服务响应不是有效 JSON，未更新已保存的授权"); }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new AppError("OFFICIAL_OAUTH_INVALID_RESPONSE", "官方授权服务响应格式无效，未更新已保存的授权");
+  return value as JsonObject;
+}
+
 export function trustedOfficialUrl(value: unknown): string {
-  const url = new URL(String(value));
-  if (url.origin !== OFFICIAL_ORIGIN || url.username || url.password || url.hash) throw new AppError("OFFICIAL_OAUTH_METADATA_INVALID", "官方授权服务地址校验失败");
-  return url.toString();
+  try {
+    if (typeof value !== "string") throw Error();
+    const url = new URL(value);
+    if (url.origin !== OFFICIAL_ORIGIN || url.username || url.password || url.hash) throw Error();
+    return url.toString();
+  } catch { throw new AppError("OFFICIAL_OAUTH_METADATA_INVALID", "官方授权服务地址校验失败"); }
 }
 
 export class OfficialOAuth {
@@ -97,7 +126,7 @@ export class OfficialOAuth {
       this.refresh = this.metadata().then(metadata => this.json(trustedOfficialUrl(metadata.token_endpoint), {
         method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "refresh_token", client_id: credential.clientId,
           refresh_token: credential.refreshToken!, resource: OFFICIAL_MCP_URL }),
-      })).then(tokens => {
+      }, true)).then(tokens => {
         if (epoch !== this.epoch) throw new AppError("OFFICIAL_AUTH_REQUIRED", "官方心影已断开连接");
         const updated = this.credential(credential.clientId, { ...tokens, refresh_token: tokens.refresh_token ?? credential.refreshToken, scope: tokens.scope ?? credential.scope });
         this.store.write(updated); return updated.accessToken;
@@ -116,19 +145,35 @@ export class OfficialOAuth {
 
   private async metadata(): Promise<JsonObject> {
     const metadata = await this.json(`${OFFICIAL_ORIGIN}/.well-known/oauth-authorization-server`);
-    if (metadata.issuer !== OFFICIAL_ORIGIN || !metadata.code_challenge_methods_supported?.includes("S256")) throw new AppError("OFFICIAL_OAUTH_METADATA_INVALID", "官方授权服务不支持所需的安全登录流程");
+    if (metadata.issuer !== OFFICIAL_ORIGIN || !Array.isArray(metadata.code_challenge_methods_supported)
+      || !metadata.code_challenge_methods_supported.includes("S256")) throw new AppError("OFFICIAL_OAUTH_METADATA_INVALID", "官方授权服务不支持所需的安全登录流程");
     for (const key of ["registration_endpoint", "authorization_endpoint", "token_endpoint"]) trustedOfficialUrl(metadata[key]);
     return metadata;
   }
 
-  private async json(url: string, init: RequestInit = {}): Promise<JsonObject> {
-    let response: Response;
-    try { response = await this.request(url, { ...init, redirect: "error", signal: this.pending ? AbortSignal.any([this.pending.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000) }); }
-    catch {
-      if (this.pending?.signal.aborted) throw new AppError("OFFICIAL_OAUTH_CANCELLED", "官方心影授权已取消或超时");
+  private async json(url: string, init: RequestInit = {}, refreshGrant = false): Promise<JsonObject> {
+    const pending = this.pending; let response: Response | undefined;
+    try {
+      response = await this.request(url, { ...init, redirect: "error", signal: pending ? AbortSignal.any([pending.signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000) });
+      if (!response.ok) {
+        // RFC 6749 refresh invalid_grant is explicit evidence that this grant
+        // cannot continue. Do not infer it from messages, another endpoint,
+        // nested payloads, 429/5xx, or an unparseable error body. Keep the old
+        // encrypted grant and target for deliberate user reconnect/recovery.
+        if (refreshGrant && response.status === 400) {
+          let error: JsonObject | undefined;
+          try { error = await readOAuthObject(response); } catch { /* Unknown rejection. */ }
+          if (error?.error === "invalid_grant") throw new AppError("OFFICIAL_AUTH_REQUIRED", "官方刷新授权已失效，请在设置中重新连接官方心影；原任务已保留，未自动重投");
+        }
+        throw new AppError("OFFICIAL_OAUTH_REJECTED", `官方授权服务拒绝请求（HTTP ${response.status}），未使用其他身份兜底`);
+      }
+      return await readOAuthObject(response);
+    } catch (error) {
+      if (pending?.signal.aborted) throw new AppError("OFFICIAL_OAUTH_CANCELLED", "官方心影授权已取消或超时");
+      if (error instanceof AppError) throw error;
+      // fetch/JSON/stream exceptions can contain response text or internal
+      // URLs. Neither credentials nor upstream details may reach job logs.
       throw new AppError("OFFICIAL_OAUTH_NETWORK_ERROR", "连接官方授权服务失败，请检查网络后重新连接");
-    }
-    if (!response.ok) throw new AppError("OFFICIAL_OAUTH_REJECTED", `官方授权服务拒绝请求（HTTP ${response.status}），未使用其他身份兜底`);
-    return await response.json() as JsonObject;
+    } finally { discardOAuthBody(response?.body); }
   }
 }

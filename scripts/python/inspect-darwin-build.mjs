@@ -39,18 +39,15 @@ for (const [target, { fullBuild: source }] of Object.entries(recipe.targets)) {
   }
   readPinned(file, source);
   const selected = new Map(); let expanded = 0, entries = 0;
-  await list({ file, strict: true, maxDecompressionRatio: 1000, onReadEntry(entry) {
+  await list({ file, strict: true, maxMetaEntrySize: 4096, maxDecompressionRatio: 1000, async onEntry(entry) {
     expanded += entry.size; entries++;
     if (expanded > 1024 * 1024 * 1024 || entries > 100_000) throw Error("Full build inspection limits exceeded");
     if (entry.type !== "File" || !(entry.path === "python/PYTHON.json" || /^python\/licenses\/[^/]+$/.test(entry.path))) return;
     if (selected.has(entry.path) || entry.size > 4 * 1024 * 1024) throw Error("Invalid build metadata entry");
     selected.set(entry.path, null);
-    const chunks = []; let size = 0;
-    entry.on("data", chunk => { size += chunk.length; chunks.push(chunk); });
-    entry.on("end", () => {
-      if (size !== entry.size) throw Error("Incomplete build metadata");
-      selected.set(entry.path, Buffer.concat(chunks));
-    });
+    const bytes = Buffer.from(await entry.bytes());
+    if (bytes.length !== entry.size) throw Error("Incomplete build metadata");
+    selected.set(entry.path, bytes);
   } });
   const metadataBytes = selected.get("python/PYTHON.json");
   if (!metadataBytes) throw Error("Full build lacks PYTHON.json");

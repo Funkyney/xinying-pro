@@ -1,8 +1,18 @@
-import type { AiConversation, AiConversationDetail, AiEvent, AiMessage } from "../shared/ai-contracts";
+import type { AiConversation, AiConversationDetail, AiEvent, AiGenerationSubmission, AiMessage } from "../shared/ai-contracts";
 import { mergeExecutions } from "./AiExecutionDetails";
 
 export function aiEventConversation(event: AiEvent): string | null {
   return event.type === "message" ? event.message.conversationId : "conversationId" in event ? event.conversationId : null;
+}
+
+/** Old batches can finish or be inspected later. Their newer observation time
+ * must never replace the currently selected batch or re-enable the wrong action. */
+export function mergeAiGenerationSubmission(current: AiGenerationSubmission | null | undefined, incoming: AiGenerationSubmission | null | undefined,
+  preferCurrentOnEqual = true): AiGenerationSubmission | null | undefined {
+  if (!current) return incoming;
+  if (!incoming || current.conversationId !== incoming.conversationId) return current;
+  if (current.planId === incoming.planId && current.planRevision !== incoming.planRevision) return current.planRevision > incoming.planRevision ? current : incoming;
+  return current.updatedAt > incoming.updatedAt || preferCurrentOnEqual && current.updatedAt === incoming.updatedAt ? current : incoming;
 }
 
 /** Only lives for one local read. Adjacent append-only deltas are compacted,
@@ -30,7 +40,9 @@ export function mergeAiMessages(current: AiMessage[], incoming: AiMessage[]): Ai
   const messages = new Map(current.map(message => [message.id, message]));
   for (const message of incoming) {
     const previous = messages.get(message.id);
-    if (!previous || previous.status === "streaming" && (message.status !== "streaming" || !previous.text.startsWith(message.text))) messages.set(message.id, message);
+    if (!previous || message.generationDelivery && (message.generationDelivery.revision > (previous.generationDelivery?.revision ?? 0)) || previous.status === "streaming" && (message.status !== "streaming" || !previous.text.startsWith(message.text))) messages.set(message.id, message);
+    else if (message.planDelivery && message.planDelivery.revision > (previous.planDelivery?.revision ?? 0)) messages.set(message.id, { ...previous, planDelivery: message.planDelivery });
+    else if (message.quickGeneration && (message.quickGeneration.revision ?? 0) > (previous.quickGeneration?.revision ?? 0)) messages.set(message.id, { ...previous, quickGeneration: message.quickGeneration });
   }
   return [...messages.values()];
 }
@@ -40,7 +52,7 @@ export function applyAiConversationEvent(detail: AiConversationDetail, event: Ai
   let next = detail;
   if (event.type === "message") {
     next = { ...detail, messages: mergeAiMessages(detail.messages, [event.message]) };
-    if (event.message.role === "assistant") next.activity = { error: detail.activity?.error ?? "", stage: event.message.status === "streaming" ? "正在回复" : event.message.status === "completed" ? "回复完成" : event.message.status === "interrupted" ? "已停止" : "回复失败" };
+    if (event.message.role === "assistant" && !event.message.generationDelivery) next.activity = { error: detail.activity?.error ?? "", stage: event.message.status === "streaming" ? "正在回复" : event.message.status === "completed" ? "回复完成" : event.message.status === "interrupted" ? "已停止" : "回复失败" };
   } else if (event.type === "delta") {
     next = { ...detail, messages: detail.messages.map(message => {
       if (message.id !== event.messageId || message.status !== "streaming") return message;
@@ -52,7 +64,7 @@ export function applyAiConversationEvent(detail: AiConversationDetail, event: Ai
     }) };
   } else if (event.type === "generation-plan") {
     if (!detail.generationPlan || detail.generationPlan.revision < event.plan.revision) next = { ...detail, generationPlan: event.plan };
-  } else if (event.type === "generation-submission") next = { ...detail, generationSubmission: event.submission };
+  } else if (event.type === "generation-submission") next = { ...detail, generationSubmission: mergeAiGenerationSubmission(detail.generationSubmission, event.submission, false) };
   else if (event.type === "execution") next = { ...detail, executions: mergeExecutions(detail.executions, [event.execution]),
     ...(event.execution.revision === 1 && event.execution.status === "running" ? { activity: { stage: "", error: "" } } : {}) };
   else if (event.type === "stage") next = { ...detail, activity: { error: detail.activity?.error ?? "", stage: event.label } };
@@ -78,7 +90,7 @@ export function mergeAiConversationRead(current: AiConversationDetail | null, re
     messages: mergeAiMessages(current.messages, received.messages),
     executions: mergeExecutions(current.executions, received.executions), olderCursor: current.olderCursor,
     generationPlan: current.generationPlan && (!received.generationPlan || current.generationPlan.revision >= received.generationPlan.revision) ? current.generationPlan : received.generationPlan,
-    generationSubmission: previous && (!incoming || previous.updatedAt > incoming.updatedAt || previous.updatedAt === incoming.updatedAt && newerEvents) ? previous : incoming,
+    generationSubmission: mergeAiGenerationSubmission(previous, incoming, newerEvents),
     eventSequence: Math.max(current.eventSequence ?? -1, received.eventSequence ?? -1), activity: newerEvents ? current.activity : received.activity,
   };
 }

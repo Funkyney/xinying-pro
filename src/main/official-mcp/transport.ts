@@ -4,6 +4,14 @@ import { officialRejection } from "./rejection";
 export const OFFICIAL_ORIGIN = "https://www.blueaivideo.com";
 export const OFFICIAL_MCP_URL = `${OFFICIAL_ORIGIN}/mcp`;
 export type JsonObject = Record<string, any>;
+const responseTooLarge = () => new AppError("OFFICIAL_MCP_RESPONSE_TOO_LARGE", "官方 MCP 响应超过安全大小限制");
+
+// The proof is process-local and cannot be forged by an upstream JSON error,
+// persisted details, or a generic HTTP/authentication error after dispatch.
+class OfficialToolNotDispatched extends AppError {}
+export function officialToolWasNotDispatched(error: unknown): error is AppError {
+  return error instanceof OfficialToolNotDispatched;
+}
 
 /** Cancellation is resource cleanup, not an extra completion acknowledgement.
  * A stalled network teardown must not hide an already received receipt/error
@@ -37,7 +45,7 @@ async function readRpc(response: Response, id: number): Promise<JsonObject> {
       while (true) {
         const next = await reader.read(); if (next.done) break;
         size += next.value.byteLength;
-        if (size > 8 * 1024 * 1024) throw new AppError("OFFICIAL_MCP_INVALID_RESPONSE", "官方 MCP 响应超过安全大小限制");
+        if (size > 8 * 1024 * 1024) throw responseTooLarge();
         chunks.push(next.value);
       }
     } finally { discardBody(reader); }
@@ -57,7 +65,7 @@ async function readRpc(response: Response, id: number): Promise<JsonObject> {
       const next = await reader.read();
       if (next.done) break;
       size += next.value.byteLength;
-      if (size > 8 * 1024 * 1024) throw new AppError("OFFICIAL_MCP_INVALID_RESPONSE", "官方 MCP 响应超过安全大小限制");
+      if (size > 8 * 1024 * 1024) throw responseTooLarge();
       buffer = (buffer + decoder.decode(next.value, { stream: true })).replace(/\r\n/g, "\n");
       let boundary: number;
       while ((boundary = buffer.indexOf("\n\n")) >= 0) {
@@ -95,9 +103,20 @@ export class OfficialMcpTransport {
   }
 
   callTool(name: string, args: JsonObject = {}): Promise<JsonObject> {
+    return this.queued("tools/call", { name, arguments: args }, result => toolData(result, name));
+  }
+
+  /** MCP protocol discovery, not a tool invocation or business API. Cursors
+   * stay in the main process and every page uses the same connection queue. */
+  listTools(cursor?: string): Promise<JsonObject> {
+    return this.queued("tools/list", cursor === undefined ? {} : { cursor }, result => result);
+  }
+
+  private queued(method: "tools/call" | "tools/list", params: JsonObject, decode: (result: JsonObject) => JsonObject): Promise<JsonObject> {
     // Bind at enqueue time, not when a queued operation eventually starts.
     // Reset never turns an old read or paid request into work for a new login.
     const connection = this.connection;
+    let dispatched = false;
     const pending = this.chain.then(async () => {
       this.assertConnection(connection);
       if (!this.initialized) {
@@ -109,21 +128,26 @@ export class OfficialMcpTransport {
         this.assertConnection(connection);
         this.initialized = true;
       }
-      const result = await this.rpc("tools/call", { name, arguments: args }, false, connection);
+      const result = await this.rpc(method, params, false, connection, () => { dispatched = true; });
       this.assertConnection(connection);
-      return toolData(result, name);
+      return decode(result);
+    }).catch(error => {
+      if (dispatched) throw error;
+      const safe = error instanceof AppError ? error : new AppError("OFFICIAL_MCP_BEFORE_DISPATCH", "官方请求发送前失败；本次业务调用尚未发出，未自动重试");
+      throw new OfficialToolNotDispatched(safe.code, safe.message, safe.details);
     });
     this.chain = pending.catch(() => undefined);
     return pending;
   }
 
-  private async rpc(method: string, params: JsonObject, notification: boolean, connection: AbortController): Promise<JsonObject> {
+  private async rpc(method: string, params: JsonObject, notification: boolean, connection: AbortController, onDispatch?: () => void): Promise<JsonObject> {
     this.assertConnection(connection);
     const accessToken = await this.token();
     this.assertConnection(connection);
     const id = this.nextId++;
     let response: Response;
     try {
+      onDispatch?.();
       response = await this.request(OFFICIAL_MCP_URL, {
         method: "POST", redirect: "error", signal: AbortSignal.any([connection.signal, AbortSignal.timeout(60_000)]),
         headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream",
@@ -142,7 +166,13 @@ export class OfficialMcpTransport {
       this.assertConnection(connection);
       if (response.status === 401 || response.status === 403) throw new AppError("OFFICIAL_AUTH_REQUIRED", "官方 MCP 授权已失效或权限不足，请在设置中重新连接官方心影");
       if (response.status === 404) this.reset();
-      if (!response.ok) throw new AppError("OFFICIAL_MCP_HTTP_ERROR", `官方 MCP 请求失败（HTTP ${response.status}），未自动重放`);
+      if (!response.ok) {
+        const retryAfter = response.headers.get("retry-after");
+        const retryAfterMs = retryAfter === null ? undefined : /^\d+(?:\.\d+)?$/.test(retryAfter) ? Number(retryAfter) * 1000
+          : Number.isFinite(Date.parse(retryAfter)) ? Math.max(0, Date.parse(retryAfter) - Date.now()) : Infinity;
+        throw new AppError("OFFICIAL_MCP_HTTP_ERROR", `官方 MCP 请求失败（HTTP ${response.status}），未自动重放`,
+          { httpStatus: response.status, ...(retryAfterMs !== undefined ? { retryAfterMs } : {}) });
+      }
       const session = response.headers.get("mcp-session-id");
       if (session) this.sessionId = session;
       if (notification) return {};
