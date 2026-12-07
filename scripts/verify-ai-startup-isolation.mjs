@@ -91,6 +91,8 @@ async function verify(mode) {
   class Director {
     generationSubmissions = { configureReceipts() {} };
     generationTargets = { configure() {} };
+    chatGenerations = { configureImageEditPreflight() {} };
+    configureGenerationCapabilities() {}
     configureGenerationExecution() {}
   }
   const stubs = {
@@ -105,7 +107,7 @@ async function verify(mode) {
     "./playwright-adapter": { PlaywrightXinyingAdapter: class {} },
     "./web-submission-recovery": { recordWebSubmissionCheckpoint() { throw Error("unexpected submission checkpoint at startup"); } },
     "./job-worker": { JobWorker: class { start() { calls.workerStarts++; } } }, "./typesafe-service": { TypeSafeService: TypeSafe },
-    "./ipc-handlers": { registerIpcHandlers: (...args) => { calls.registered++; assert.equal(args[4], manager); } },
+    "./ipc-handlers": { registerIpcHandlers: (...args) => { calls.registered++; assert.equal(args[3], manager); } },
     "./app-updater": { registerAppUpdater(_window, _handoff, options) { assert.equal(options.localPreview, preview); } }, "../shared/ipc": { IPC: {} },
     "../shared/automation-port": { reserveAutomationPort: () => 0 },
     "./codex-extension": { CodexExtensionManager: FixtureExtensionManager }, "./output-pipe": { guardClosedOutputPipe() {} },
@@ -125,6 +127,7 @@ async function verify(mode) {
     "./managed-backup-ipc": { ManagedBackupExitError: class extends Error {}, registerManagedBackupIpc() {} },
     "./ai/generation-target": { projectGenerationTarget: () => { throw Error("unexpected target selection"); } },
     "../shared/local-preview-profile": require(path.join(root, "dist-electron/shared/local-preview-profile.js")),
+    "../shared/production-profile": require(path.join(root, "dist-electron/shared/production-profile.js")),
   };
   const exports = {};
   vm.runInNewContext(await fs.promises.readFile(entry, "utf8"), {

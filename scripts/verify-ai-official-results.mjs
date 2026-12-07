@@ -22,10 +22,10 @@ let database, worker;
 const originalFetch = globalThis.fetch;
 try {
   const bodies = new Map([
-    ["https://media.example/portrait-original.mp4", Buffer.from(media.portraitAudio1, "base64")],
-    ["https://media.example/landscape-original.mp4", Buffer.from(media.landscape4, "base64")],
-    ["https://media.example/image-original-one.png", await sharp({ create: { width: 48, height: 64, channels: 3, background: "#2d5b89" } }).png().toBuffer()],
-    ["https://media.example/image-original-two.png", await sharp({ create: { width: 64, height: 48, channels: 3, background: "#9f793c" } }).png().toBuffer()],
+    ["https://test.bluemediacdn.com/portrait-original.mp4", Buffer.from(media.portraitAudio1, "base64")],
+    ["https://test.bluemediacdn.com/landscape-original.mp4", Buffer.from(media.landscape4, "base64")],
+    ["https://test.bluemediacdn.com/image-original-one.png", await sharp({ create: { width: 48, height: 64, channels: 3, background: "#2d5b89" } }).png().toBuffer()],
+    ["https://test.bluemediacdn.com/image-original-two.png", await sharp({ create: { width: 64, height: 48, channels: 3, background: "#9f793c" } }).png().toBuffer()],
   ]);
   let downloads = 0;
   globalThis.fetch = async () => { throw Error("No automatic or external download in fixture"); };
@@ -73,7 +73,7 @@ try {
     aspectRatio: "9:16", resolution: "720p", duration: 5, smartBalance: true, networkEnabled: false, videoFormat: "mp4" });
   const videoJob = core.submitGeneration(first.id); await worker.processQueue();
   assert.equal(core.getJob(videoJob.id).status, "running"); assert.equal(queries, 0);
-  const second = core.createProject({ name: "原图片项目", prompt: "完整提示词。", modelName: image.model_name, mode: "image-generation", platformWorkspaceId: "space", platformProjectId: "catalog-b", platformUrl: url(b),
+  const second = core.createProject({ name: "原图片项目", prompt: "完整提示词。", modelName: image.model_name, mode: "image-generation", platformWorkspaceId: "space", platformProjectId: "catalog-b", platformUrl: url(scope("b", "previous-session")),
     aspectRatio: "16:9", resolution: "2K", smartBalance: false, networkEnabled: false });
   await official.createConversation(second.id); // Explicit isolated fixture selection; no live switch.
   const imageJob = core.submitGeneration(second.id); await worker.processQueue();
