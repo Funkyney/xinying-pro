@@ -3,6 +3,9 @@ const { execFile } = require("node:child_process"), { promisify } = require("nod
 (async () => {
   assert.equal(process.platform, "darwin"); assert.ok(process.versions.electron);
   const [resources, temporary, sourceVersion] = process.argv.slice(2), modules = path.join(resources, "app.asar/dist-electron");
+  const archive = path.join(resources, "app.asar");
+  const allowedRoots = new Set(["dist", "dist-electron", "config", "node_modules", "package.json"]);
+  for (const name of fs.readdirSync(archive)) assert.ok(allowedRoots.has(name), `Unexpected development payload in production ASAR: ${name}`);
   assert.equal(require(path.join(resources, "app.asar/package.json")).version, sourceVersion);
   const canvas = require(path.join(resources, "app.asar/node_modules/@napi-rs/canvas"));
   const documentSurface = canvas.createCanvas(8, 8), drawing = documentSurface.getContext("2d");

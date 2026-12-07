@@ -50,4 +50,15 @@ describe("composed packaging integrity gates", () => {
     expect(mac).toContain("npm run build:python-darwin-sources"); expect(mac).toContain("npm run verify:python-darwin-bundle");
     expect(mac).toContain("npm run prepare:ai-engine-mac");
   });
+  it("keeps the explicit production allowlist when Mac platform options override common files", () => {
+    const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+    // A negative-only platform files list causes electron-builder to insert
+    // **/*, accidentally shipping source trees, build caches and vendor twice.
+    const positive = (patterns: string[]) => patterns.filter(pattern => !pattern.startsWith("!"));
+    expect(positive(pkg.build.mac.files)).toEqual(positive(pkg.build.files));
+    expect(positive(pkg.build.mac.files)).toEqual(["dist/**/*", "dist-electron/**/*", "config/**/*", "package.json"]);
+    const probe = fs.readFileSync("scripts/macos/probe-packaged.cjs", "utf8");
+    expect(probe).toContain("Unexpected development payload in production ASAR");
+    expect(probe).toContain("fs.readdirSync(archive)");
+  });
 });

@@ -265,6 +265,10 @@
     },
     "mac": {
       "files": [
+        "dist/**/*",
+        "dist-electron/**/*",
+        "config/**/*",
+        "package.json",
         "!node_modules/@openai/codex-darwin-{x64,arm64}{,/**/*}"
       ],
       "extraResources": [
