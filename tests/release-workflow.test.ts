@@ -7,6 +7,14 @@ const { load } = require("js-yaml") as { load(source: string): any };
 const workflow = load(fs.readFileSync(".github/workflows/release.yml", "utf8"));
 
 describe("Verified dual-platform release", () => {
+  it("prevents delayed older pushes from cancelling or publishing over current main", () => {
+    expect(workflow.concurrency.group).toBe("xinying-pro-release-${{ github.sha }}");
+    const guard = workflow.jobs.prepare.steps.find((step: any) => step.name === "Reject delayed or obsolete source events");
+    expect(guard.run).toContain("git ls-remote origin refs/heads/main");
+    expect(guard.run).toContain('test "$CURRENT_MAIN" = "$GITHUB_SHA"');
+    const publish = workflow.jobs.release.steps.at(-1).run;
+    expect(publish.indexOf('test "$CURRENT_MAIN" = "$GITHUB_SHA"')).toBeLessThan(publish.indexOf("gh release create"));
+  });
   it("uses the exact committed semantic version instead of turning 1.0.0 into a workflow-run-number version", () => {
     const prepare = workflow.jobs.prepare.steps.find((step: any) => step.id === "version").run;
     expect(prepare).toContain("require('./package.json').version");

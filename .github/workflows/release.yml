@@ -18,7 +18,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: xinying-pro-release
+  # Delayed push events for an older SHA must not cancel a newer release.
+  group: xinying-pro-release-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -28,6 +29,12 @@ jobs:
       version: ${{ steps.version.outputs.value }}
     steps:
       - uses: actions/checkout@v6
+      - name: Reject delayed or obsolete source events
+        shell: bash
+        run: |
+          set -euo pipefail
+          CURRENT_MAIN=$(git ls-remote origin refs/heads/main | cut -f1)
+          test "$CURRENT_MAIN" = "$GITHUB_SHA"
       - id: version
         shell: bash
         run: |
@@ -258,6 +265,8 @@ jobs:
       - shell: bash
         run: |
           set -euo pipefail
+          CURRENT_MAIN=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')
+          test "$CURRENT_MAIN" = "$GITHUB_SHA"
           gh release create "v${RELEASE_VERSION}" artifacts/* \
             --repo "${GITHUB_REPOSITORY}" \
             --target "${GITHUB_SHA}" \
