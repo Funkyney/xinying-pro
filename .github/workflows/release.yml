@@ -20,7 +20,8 @@ permissions:
 concurrency:
   # Delayed push events for an older SHA must not cancel a newer release.
   group: xinying-pro-release-${{ github.sha }}
-  cancel-in-progress: true
+  # A duplicate delayed push for the SAME SHA must not restart native builds.
+  cancel-in-progress: false
 
 jobs:
   prepare:

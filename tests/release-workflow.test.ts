@@ -9,6 +9,7 @@ const workflow = load(fs.readFileSync(".github/workflows/release.yml", "utf8"));
 describe("Verified dual-platform release", () => {
   it("prevents delayed older pushes from cancelling or publishing over current main", () => {
     expect(workflow.concurrency.group).toBe("xinying-pro-release-${{ github.sha }}");
+    expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
     const guard = workflow.jobs.prepare.steps.find((step: any) => step.name === "Reject delayed or obsolete source events");
     expect(guard.run).toContain("git ls-remote origin refs/heads/main");
     expect(guard.run).toContain('test "$CURRENT_MAIN" = "$GITHUB_SHA"');
