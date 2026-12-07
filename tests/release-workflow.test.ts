@@ -6,7 +6,7 @@ const require = createRequire(import.meta.url);
 const { load } = require("js-yaml") as { load(source: string): any };
 const workflow = load(fs.readFileSync(".github/workflows/release.yml", "utf8"));
 
-describe("Windows-first release", () => {
+describe("Verified dual-platform release", () => {
   it("uses the exact committed semantic version instead of turning 1.0.0 into a workflow-run-number version", () => {
     const prepare = workflow.jobs.prepare.steps.find((step: any) => step.id === "version").run;
     expect(prepare).toContain("require('./package.json').version");
@@ -14,11 +14,11 @@ describe("Windows-first release", () => {
     expect(prepare).not.toContain("split('.').slice");
     for (const platform of ["windows", "macos"]) expect(workflow.jobs[platform].steps.find((step: any) => step.run?.startsWith("npm version")).run).toContain("--allow-same-version");
   });
-  it("defaults both push and manual releases to Windows, leaving Mac explicitly opt-in", () => {
+  it("defaults push and manual releases to both platforms, with an explicit Windows-only option", () => {
     expect(workflow.on.push.branches).toEqual(["main"]);
-    expect(workflow.on.workflow_dispatch.inputs.platforms.default).toBe("windows");
+    expect(workflow.on.workflow_dispatch.inputs.platforms.default).toBe("all");
     expect(workflow.on.workflow_dispatch.inputs.platforms.options).toEqual(["windows", "all"]);
-    expect(workflow.jobs.macos.if).toBe("github.event_name == 'workflow_dispatch' && inputs.platforms == 'all'");
+    expect(workflow.jobs.macos.if).toBe("github.event_name == 'push' || inputs.platforms == 'all'");
   });
 
   it("never publishes after a failed/cancelled build, but allows an intentionally skipped Mac build", () => {
@@ -27,9 +27,10 @@ describe("Windows-first release", () => {
     expect(gate).toContain("needs.prepare.result == 'success'");
     expect(gate).toContain("needs.verify.result == 'success'");
     expect(gate).toContain("needs.windows.result == 'success'");
-    expect(gate).toContain("needs.macos.result == 'success' || needs.macos.result == 'skipped'");
+    expect(gate).toContain("needs.macos.result == 'success' && needs.macos-apple-silicon.result == 'success'");
+    expect(gate).toContain("needs.macos.result == 'skipped' && needs.macos-apple-silicon.result == 'skipped'");
     expect(workflow.jobs.windows.needs).toBe("prepare");
-    expect(workflow.jobs.release.needs).toEqual(["prepare", "verify", "windows", "macos"]);
+    expect(workflow.jobs.release.needs).toEqual(["prepare", "verify", "windows", "macos", "macos-apple-silicon"]);
   });
 
   it("requires the real Chromium out-of-order upload fixture before publishing", () => {
@@ -51,9 +52,9 @@ describe("Windows-first release", () => {
   it("uploads the complete draft before making the stable update visible", () => {
     const publish = workflow.jobs.release.steps.at(-1).run as string;
     expect(publish).toContain("--draft");
-    expect(publish).toContain("--notes-file docs/releases/windows-ai-client.md");
+    expect(publish).toContain("--notes-file docs/releases/v1.0.1.md");
     expect(publish).toContain("--draft=false --latest");
     expect(publish.indexOf("gh release edit")).toBeGreaterThan(publish.indexOf("gh release create"));
-    expect(fs.existsSync("docs/releases/windows-ai-client.md")).toBe(true);
+    expect(fs.existsSync("docs/releases/v1.0.1.md")).toBe(true);
   });
 });
