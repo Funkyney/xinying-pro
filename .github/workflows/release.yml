@@ -209,6 +209,10 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
+          cache: npm
+      # Verification tools read ASAR metadata; app runtime components still
+      # execute from the identical downloaded package, never a local rebuild.
+      - run: npm ci --ignore-scripts
       - uses: actions/download-artifact@v4
         with:
           name: macos-${{ needs.prepare.outputs.version }}

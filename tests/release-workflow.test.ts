@@ -47,6 +47,17 @@ describe("Verified dual-platform release", () => {
     expect(workflow.jobs.verify.steps.some((step: any) => step.run === "node scripts/verify-web-material-order.mjs")).toBe(true);
   });
 
+  it("installs verifier dependencies on Apple Silicon without rebuilding the downloaded app", () => {
+    const steps = workflow.jobs["macos-apple-silicon"].steps;
+    const install = steps.findIndex((step: any) => step.run === "npm ci --ignore-scripts");
+    const download = steps.findIndex((step: any) => step.uses === "actions/download-artifact@v4");
+    const verify = steps.findIndex((step: any) => step.name === "Execute the same release artifact on native Apple Silicon");
+    expect(install).toBeGreaterThan(-1); expect(download).toBeGreaterThan(install); expect(verify).toBeGreaterThan(download);
+    expect(steps[verify].run).toContain("codesign --verify --deep --strict");
+    expect(steps[verify].run).toContain("scripts/macos/verify-packaged.mjs");
+    expect(steps.some((step: any) => /electron-builder|npm run build/.test(step.run ?? ""))).toBe(false);
+  });
+
   it("preserves old Mac binaries and their metadata together, not a dangling latest-mac.yml", () => {
     const carry = workflow.jobs.release.steps.find((step: any) => step.name === "Preserve the existing Mac update channel unchanged");
     expect(carry.if).toBe("needs.macos.result == 'skipped'");
