@@ -37,21 +37,41 @@ describe("official project directory consumed-field validation", () => {
     expect(() => parseOfficialProjectDirectory(directoryPage([{ ...value, [key]: ` ${value[key as keyof typeof value]} ` }]), 1, 200)).toThrow();
   });
   it.each([
-    { project_name: "  \u3000" }, { project_name: "\n项目" }, { project_name: "项目\t" },
-    { group_name: "\r组织 " }, { team_name: " 团队\u007f" }, { project_name: " ".repeat(512) + "项目" },
+    { project_name: "  \u3000" }, { project_name: "\u0000项目" }, { project_name: "项目\u000b" },
+    { group_name: "\u0008组织 " }, { team_name: " 团队\u007f" }, { project_name: " ".repeat(512) + "项目" },
   ])("does not trim away unsafe or malformed display data: %j", patch => {
     expect(() => parseOfficialProjectDirectory(directoryPage([{ ...directoryItem(), ...patch }]), 1, 200)).toThrow();
   });
   it.each([
-    { page: 2 }, { page_size: 25 }, { total: -1 }, { total: 0 }, { total: 100001 }, { has_more: "true" },
+    { page: 2 }, { page_size: 0 }, { page_size: 201 }, { page_size: "25" }, { total: -1 }, { total: 0 }, { total: 100001 }, { has_more: "true" },
     { has_more: true }, { items: [directoryItem(), directoryItem()] }, { items: [{ ...directoryItem(), context_ref: "" }] },
     { items: [{ ...directoryItem(), project_id: "a&sessionId=wrong" }] }, { items: [{ ...directoryItem(), team_id: {} }] },
-    { items: [{ ...directoryItem(), project_name: "untrusted\nname" }] },
+    { items: [{ ...directoryItem(), project_name: "untrusted\u0000name" }] },
   ])("rejects malformed or contradictory pages %j", patch => {
     expect(() => parseOfficialProjectDirectory({ ...directoryPage(), ...patch }, 1, 200)).toThrow();
   });
   it("does not manufacture records from nested responses", () => {
     expect(() => parseOfficialProjectDirectory({ data: directoryPage() }, 1, 200)).toThrow();
+  });
+  it("accepts an explicitly capped page size and validates offsets using that exact size", () => {
+    const first = directoryPage(Array.from({ length: 25 }, (_, i) => directoryItem(`p${i}`)), 1, 25, 26, true);
+    expect(parseOfficialProjectDirectory(first, 1, 200)).toMatchObject({ pageSize: 25, hasMore: true, total: 26 });
+    expect(parseOfficialProjectDirectory(directoryPage([directoryItem("last")], 2, 25, 26), 2, 25)).toMatchObject({ pageSize: 25, hasMore: false });
+    expect(() => parseOfficialProjectDirectory({ ...first, items: first.items.slice(0, 24) }, 1, 200)).toThrow("DIR_PAGE_COUNTS");
+    expect(() => parseOfficialProjectDirectory({ ...first, page_size: 24 }, 1, 200)).toThrow("DIR_PAGE_LENGTH");
+  });
+  it("normalizes multiline display labels only, retaining exact references and IDs", () => {
+    const item = { ...directoryItem(), project_name: "\n 项目\r\n名称\t ", team_name: " 团队\n名称", group_name: "\t组织\r" };
+    expect(parseOfficialProjectDirectory(directoryPage([item]), 1, 200).items[0]).toMatchObject({ projectName: "项目 名称", teamName: "团队 名称", groupName: "组织", projectId: item.project_id, contextRef: item.context_ref });
+  });
+  it("reports bounded diagnostic metadata, never private names or references", () => {
+    const item = { ...directoryItem(), project_name: "private-name\u0000", context_ref: "private-reference" };
+    try { parseOfficialProjectDirectory(directoryPage([item]), 1, 200); throw Error("Expected validation failure"); }
+    catch (error: any) {
+      expect(error.code).toBe("OFFICIAL_DIRECTORY_INVALID");
+      expect(error.details).toEqual({ reason: "DISPLAY_NAME", stage: "page", page: 1, requestedPageSize: 200, returnedPageSize: 200, index: 0, field: "project_name" });
+      expect(JSON.stringify(error) + error.message).not.toMatch(/private-name|private-reference/);
+    }
   });
   it("does not substitute the first project when the real service ignores project_id", () => {
     const target = { project_id: "exact", project_name: "正确项目", app_domain: "VIDEO_PRODUCER", group_id: "group", team_id: "team", private: "not-exposed" };
@@ -85,7 +105,7 @@ describe("official catalog projection preserves stable local identity", () => {
   });
   it("does not collapse different local catalog bindings into one remote project", () => {
     const local = (id: string) => ({ platformProjectId: id, platformWorkspaceId: "team", platformUrl: "https://blueaivideo.com/agentlab?projectId=remote-project&sessionId=kept" }) as Project;
-    expect(() => officialProjectCatalog([parsed()], empty(), [local("a"), local("b")], "remote-project", "now")).toThrow();
+    expect(() => officialProjectCatalog([parsed()], empty(), [local("a"), local("b")], "remote-project", "now")).toThrow("DIR_DRAFT_ALIASES");
   });
   it("rejects a reused catalog ID whose established remote identity differs", () => {
     const previous = officialProjectCatalog([parsed("foreign")], empty(), [], "foreign", "before");

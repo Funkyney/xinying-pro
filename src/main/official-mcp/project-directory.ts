@@ -5,16 +5,22 @@ import { generationRequestIdentity } from "../../shared/generation-receipt-targe
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown, limit: number, empty = false): value is string => typeof value === "string"
   && (empty || value.length > 0) && value.length <= limit && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
-const invalid = () => new AppError("OFFICIAL_DIRECTORY_INVALID", "官方项目目录或分页无法核实，未保存不完整目录或更改项目绑定");
+type DirectoryDiagnostic = { stage?: "page" | "catalog"; page?: number; requestedPageSize?: number; returnedPageSize?: number; index?: number; field?: string };
+const invalid = (reason = "METADATA_INVALID", description = "官方项目资料无法核实", diagnostic: DirectoryDiagnostic = {}) => new AppError(
+  "OFFICIAL_DIRECTORY_INVALID", `目录同步未完成：${description}（DIR_${reason}）。原目录和会话绑定保留`,
+  { reason, ...diagnostic });
 
 // Display labels are not identity fields. Official project names can contain
 // surrounding spaces; normalize those only, checking the ORIGINAL input so
 // trim cannot conceal control characters or an oversized response field.
-function displayName(value: unknown, optional = false): string {
+function displayName(value: unknown, optional = false, diagnostic: DirectoryDiagnostic = {}): string {
   if (optional && (value === undefined || value === null)) return "";
-  if (typeof value !== "string" || value.length > 512 || /[\u0000-\u001f\u007f]/.test(value)) throw invalid();
-  const normalized = value.trim();
-  if (!optional && !normalized) throw invalid();
+  // A display label may contain user-entered tabs/newlines. They carry no
+  // identity: render them as spaces, never reject an entire team directory.
+  // All other controls and oversized ORIGINAL values remain invalid.
+  if (typeof value !== "string" || value.length > 512 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) throw invalid("DISPLAY_NAME", "官方目录中的显示名称无效", diagnostic);
+  const normalized = value.replace(/[\t\r\n]+/g, " ").trim();
+  if (!optional && !normalized) throw invalid("DISPLAY_NAME", "官方目录中有空的项目名称", diagnostic);
   return normalized;
 }
 
@@ -43,27 +49,37 @@ export function officialCustomerId(result: unknown, choice: OfficialMcpProject, 
 /** browse_contexts is a workspace catalog, NOT a website session index. Keep
  * only declared identity/display fields; never recursively search metadata. */
 export function parseOfficialProjectDirectory(result: unknown, page: number, pageSize: number): OfficialMcpProjectPage {
-  if (!object(result) || !Array.isArray(result.items) || result.items.length > pageSize
-    || !Number.isSafeInteger(result.total) || Number(result.total) < 0 || Number(result.total) > 100_000
-    || result.page !== page || typeof result.has_more !== "boolean"
-    || result.page_size !== undefined && result.page_size !== pageSize) throw invalid();
+  const diagnostic: DirectoryDiagnostic = { stage: "page", page, requestedPageSize: pageSize };
+  if (!object(result) || !Array.isArray(result.items)) throw invalid("PAGE_SHAPE", "官方目录分页格式不兼容", diagnostic);
+  // Servers may explicitly clamp a requested page size. Use the returned
+  // size for offsets and future requests; do not mistake it for missing data.
+  const actualSize = result.page_size === undefined ? pageSize : result.page_size;
+  if (!Number.isSafeInteger(actualSize) || Number(actualSize) < 1 || Number(actualSize) > pageSize) throw invalid("PAGE_SIZE", "官方返回的分页大小无效", diagnostic);
+  diagnostic.returnedPageSize = Number(actualSize);
+  if (result.items.length > Number(actualSize)) throw invalid("PAGE_LENGTH", "官方返回的项目数超过分页大小", diagnostic);
+  if (!Number.isSafeInteger(result.total) || Number(result.total) < 0 || Number(result.total) > 100_000) throw invalid("TOTAL", "官方目录总数无效", diagnostic);
+  if (result.page !== page || typeof result.has_more !== "boolean") throw invalid("PAGE_POSITION", "官方返回的页码或后续页标识不一致", diagnostic);
   const seen = new Set<string>(), projects = new Set<string>();
-  const items = result.items.map(value => {
-    if (!object(value) || !text(value.context_ref, 8192) || !text(value.project_id, 512) || !/^[A-Za-z0-9_-]+$/.test(value.project_id)) throw invalid();
+  const items = result.items.map((value, index) => {
+    const row = { ...diagnostic, index };
+    if (!object(value)) throw invalid("PROJECT_SHAPE", "官方目录中有无效的项目条目", row);
+    if (!text(value.context_ref, 8192)) throw invalid("CONTEXT_REF", "官方目录中的项目引用无效", { ...row, field: "context_ref" });
+    if (!text(value.project_id, 512) || !/^[A-Za-z0-9_-]+$/.test(value.project_id)) throw invalid("PROJECT_ID", "官方目录中的项目编号无效", { ...row, field: "project_id" });
     const optional = (key: string, limit = 512) => {
       if (value[key] === undefined || value[key] === null) return "";
-      if (!text(value[key], limit, true)) throw invalid();
+      if (!text(value[key], limit, true)) throw invalid("IDENTITY_FIELD", "官方目录中的空间标识无效", { ...row, field: key });
       return value[key] as string;
     };
-    const item: OfficialMcpProject = { contextRef: value.context_ref, projectId: value.project_id, projectName: displayName(value.project_name),
-      groupId: optional("group_id"), groupName: displayName(value.group_name, true), teamId: optional("team_id"), teamName: displayName(value.team_name, true), spaceType: optional("space_type", 64) };
-    if (seen.has(item.contextRef) || projects.has(item.projectId)) throw invalid();
+    const item: OfficialMcpProject = { contextRef: value.context_ref, projectId: value.project_id, projectName: displayName(value.project_name, false, { ...row, field: "project_name" }),
+      groupId: optional("group_id"), groupName: displayName(value.group_name, true, { ...row, field: "group_name" }), teamId: optional("team_id"), teamName: displayName(value.team_name, true, { ...row, field: "team_name" }), spaceType: optional("space_type", 64) };
+    if (seen.has(item.contextRef) || projects.has(item.projectId)) throw invalid("DUPLICATE_PROJECT", "官方目录分页内存在重复项目", row);
     seen.add(item.contextRef); projects.add(item.projectId);
     return item;
   });
-  if (Number(result.total) < (page - 1) * pageSize + items.length || result.has_more && !items.length
-    || result.has_more && page * pageSize >= Number(result.total)) throw invalid();
-  return { items, total: Number(result.total), page, pageSize, hasMore: result.has_more };
+  if (Number(result.total) < (page - 1) * Number(actualSize) + items.length || result.has_more && !items.length
+    || result.has_more && page * Number(actualSize) >= Number(result.total)
+    || result.has_more && items.length !== Number(actualSize)) throw invalid("PAGE_COUNTS", "官方目录分页数量不一致", diagnostic);
+  return { items, total: Number(result.total), page, pageSize: Number(actualSize), hasMore: result.has_more };
 }
 
 /** A full directory read can add/refresh catalog metadata, never rewrite local
@@ -76,25 +92,28 @@ export function officialProjectCatalog(items: OfficialMcpProject[], previous: Pl
   const seen = new Set<string>();
   const workspaceOwners = new Map<string, string>();
   for (const [index, item] of items.entries()) {
-    if (seen.has(item.projectId)) throw invalid(); seen.add(item.projectId);
+    const diagnostic: DirectoryDiagnostic = { stage: "catalog", index };
+    if (seen.has(item.projectId)) throw invalid("REMOTE_DUPLICATE", "官方目录存在重复项目编号", diagnostic); seen.add(item.projectId);
     const matches = previous.projects.filter(old => old.remoteId === item.projectId
       || generationRequestIdentity(old.homeUrl)?.projectId === item.projectId);
     const bound = locals.filter(local => generationRequestIdentity(local.platformUrl)?.projectId === item.projectId);
     const localIds = new Set(bound.map(local => local.platformProjectId).filter(Boolean));
     const localWorkspaceIds = new Set(bound.map(local => local.platformWorkspaceId).filter(id => id && id !== "legacy"));
-    if (matches.length > 1 || localIds.size > 1 || localWorkspaceIds.size > 1) throw invalid();
+    if (matches.length > 1) throw invalid("CATALOG_ALIASES", "同一官方项目对应多个旧目录条目，需要核对映射", diagnostic);
+    if (localIds.size > 1 || localWorkspaceIds.size > 1) throw invalid("DRAFT_ALIASES", "同一官方项目的本地草稿存在不同目录绑定，需要核对映射", diagnostic);
     const old = matches[0] ?? previous.projects.find(value => localIds.has(value.id));
     const projectId = old?.id || [...localIds][0] || item.projectId;
     if (old && localIds.size && !localIds.has(old.id) || old?.remoteId && old.remoteId !== item.projectId
-      || projects.some(value => value.id === projectId && value.id !== old?.id)) throw invalid();
+      || projects.some(value => value.id === projectId && value.id !== old?.id)) throw invalid("PROJECT_MAPPING", "本地项目编号与官方项目映射冲突", diagnostic);
     const workspaceId = old?.workspaceId || [...localWorkspaceIds][0] || item.teamId || `official-private:${item.groupId}`;
-    if (!item.teamId && !item.groupId || old && localWorkspaceIds.size && !localWorkspaceIds.has(old.workspaceId)) throw invalid();
+    if (!item.teamId && !item.groupId) throw invalid("WORKSPACE_MISSING", "官方项目缺少所属空间标识", diagnostic);
+    if (old && localWorkspaceIds.size && !localWorkspaceIds.has(old.workspaceId)) throw invalid("WORKSPACE_MAPPING", "本地草稿与旧目录的空间映射冲突", diagnostic);
     const owner = JSON.stringify([item.groupId, item.teamId]);
-    if (workspaceOwners.has(workspaceId) && workspaceOwners.get(workspaceId) !== owner) throw invalid();
+    if (workspaceOwners.has(workspaceId) && workspaceOwners.get(workspaceId) !== owner) throw invalid("WORKSPACE_OWNER", "同一本地空间对应不同官方团队或组织", diagnostic);
     workspaceOwners.set(workspaceId, owner);
     const workspace = workspaces.find(value => value.id === workspaceId);
     const kind = item.teamId ? "team" as const : "personal" as const;
-    if (workspace?.available && workspace.kind !== kind) throw invalid();
+    if (workspace?.available && workspace.kind !== kind) throw invalid("WORKSPACE_KIND", "目录中的个人空间与团队空间类型冲突", diagnostic);
     const nextWorkspace = { id: workspaceId, name: item.teamName || (kind === "personal" ? "个人空间" : item.teamId), kind,
       description: item.groupName, available: true, isCurrent: false, sortOrder: workspace?.sortOrder ?? workspaces.length, lastSeenAt: checkedAt };
     if (workspace) Object.assign(workspace, nextWorkspace); else workspaces.push(nextWorkspace);

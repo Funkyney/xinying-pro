@@ -168,6 +168,30 @@ describe("pure official project directory and conversation entry points", () => 
     expect(core.getPlatformCatalog()).toEqual(failure === "late-local-change" ? { ...original, syncedAt: "newer-local-value" } : original);
     expect((await h.official.status()).busy).toBe(false); expect(h.runtime.upload).not.toHaveBeenCalled();
   });
+  it("follows a server-capped page size across all pages and commits exactly once", async () => {
+    const p = local(), h = harness(), binding = saved(), original = core.getPlatformCatalog();
+    const commit = vi.spyOn(core, "syncPlatformCatalog"), items = Array.from({ length: 126 }, (_, i) => item(i ? `p-${i}` : "remote-project"));
+    items[35].project_name = "项目\n第二行\t";
+    h.state.directory = args => {
+      expect(core.getPlatformCatalog()).toEqual(original);
+      expect(args.page_size).toBe(args.page === 1 ? 200 : 25);
+      return page(items.slice((args.page - 1) * 25, args.page * 25), args.page, 25, 126, args.page < 6);
+    };
+    const result = await h.official.syncProjectCatalog();
+    expect(result.projects).toHaveLength(126); expect(result.projects[35].name).toBe("项目 第二行");
+    expect(commit).toHaveBeenCalledTimes(1); expect(h.callTool).toHaveBeenCalledTimes(6);
+    expect(h.callTool.mock.calls.every(([name]) => name === "browse_contexts")).toBe(true);
+    expect(core.getProject(p.id)).toEqual(p); expect(saved()).toEqual(binding); expect(h.runtime.upload).not.toHaveBeenCalled();
+  });
+  it.each(["size-changed", "short-page", "invalid-name", "duplicate"])("keeps the complete old catalog after a capped directory failure: %s", async failure => {
+    const p = local(), h = harness(), original = core.getPlatformCatalog(), binding = saved();
+    const items = Array.from({ length: 25 }, (_, i) => item(`p-${i}`));
+    h.state.directory = args => args.page === 1 ? page(items, 1, 25, 26, true)
+      : page(failure === "short-page" ? [] : [failure === "duplicate" ? items[0] : failure === "invalid-name" ? { ...item("last"), project_name: "private\u0000name" } : item("last")], 2, failure === "size-changed" ? 20 : 25, 26, false);
+    await expect(h.official.syncProjectCatalog()).rejects.toThrow();
+    expect(core.getPlatformCatalog()).toEqual(original); expect(core.getProject(p.id)).toEqual(p); expect(saved()).toEqual(binding);
+    expect((await h.official.status()).busy).toBe(false); expect(h.runtime.upload).not.toHaveBeenCalled(); expect(core.listJobs()).toEqual([]);
+  });
   it("retains new server-issued contexts across database reopen, scoped to OAuth identity", async () => {
     const p = local(), h = harness(); await h.official.createConversation(p.id);
     expect(h.official.knownConversations(p.platformProjectId, p.id).map(item => item.id)).toContain("new-session");

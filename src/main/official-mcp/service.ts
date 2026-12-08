@@ -721,12 +721,14 @@ export class OfficialMcpService {
     };
     try {
       const items: OfficialMcpProject[] = [], seen = new Set<string>();
-      let total: number | undefined;
+      let total: number | undefined, pageSize = 200;
       for (let page = 1; page <= 500; page++) {
         assertCurrent();
-        const result = await this.transport.callTool("browse_contexts", { query: "", page, page_size: 200 });
+        const result = await this.transport.callTool("browse_contexts", { query: "", page, page_size: pageSize });
         assertCurrent();
-        const parsed = parseOfficialProjectDirectory(result, page, 200);
+        const parsed = parseOfficialProjectDirectory(result, page, pageSize);
+        if (page > 1 && parsed.pageSize !== pageSize) throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "官方目录在同步期间改变分页大小，请重新同步；原目录和会话绑定保留（DIR_PAGE_SIZE_CHANGED）");
+        pageSize = parsed.pageSize;
         if (total !== undefined && total !== parsed.total) throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "官方目录在分页期间发生变化，请重新同步；未保存部分结果");
         total = parsed.total;
         for (const item of parsed.items) {

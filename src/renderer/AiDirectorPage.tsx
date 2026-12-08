@@ -11,6 +11,7 @@ import { AiGenerationPlanPanel } from "./AiGenerationPlanPanel";
 import { AiGenerationTargetPicker } from "./AiGenerationTargetPicker";
 import { AiChatAttachments, AiChatAttachmentPreview } from "./AiChatAttachments";
 import { AiChatPromptInput } from "./AiChatPromptInput";
+import { pasteComposerFiles } from "./ai-composer-paste";
 import { AiExecutionDetails, mergeExecutions } from "./AiExecutionDetails";
 import { AiCreativeContextPanel } from "./AiCreativeContextPanel";
 import { AiConversationRename } from "./AiConversationRename";
@@ -547,7 +548,13 @@ export function AiDirectorPage({ projectId, projectName, onSettings, onPlanAppli
         </div>
         {(newMessages || visibleWindow) && <button type="button" className="ai-jump-latest" onClick={latestMessages}>回到最新消息 ↓</button>}
         </div>
-        <form className={`ai-composer${dragging ? " ai-composer-dragging" : ""}`} onSubmit={event => { event.preventDefault(); void send(); }} onDragOver={event => {
+        <form className={`ai-composer${dragging ? " ai-composer-dragging" : ""}`} onSubmit={event => { event.preventDefault(); void send(); }}
+        onPaste={event => {
+          if (!(event.target instanceof HTMLTextAreaElement) && event.target !== event.currentTarget) return;
+          pasteComposerFiles(event, { disabled: !detail || busy || attaching || accessPending || modelChanging,
+            filePath: file => window.xinying.ai.droppedFilePath(file), add: paths => { void changeAttachments(id => window.xinying.ai.addAttachments(id, paths)); },
+            native: () => { void changeAttachments(id => window.xinying.ai.pasteAttachments(id)); }, error: cause => setError(userFacingError(cause)) });
+        }} onDragOver={event => {
           if (event.dataTransfer.types.includes("Files") || event.dataTransfer.types.includes(AI_CHAT_RESULT_MIME)) { event.preventDefault(); event.stopPropagation(); const blocked = !detail || busy || attaching || accessPending; event.dataTransfer.dropEffect = blocked ? "none" : "copy"; setDragging(!blocked); }
         }} onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={event => {
           const internal = event.dataTransfer.types?.includes(AI_CHAT_RESULT_MIME);
@@ -570,6 +577,7 @@ export function AiDirectorPage({ projectId, projectName, onSettings, onPlanAppli
           <div className="ai-composer-toolbar"><div className="ai-composer-options">
             <details ref={attachmentPicker} className="ai-attachment-picker"><summary aria-label="添加对话附件" aria-disabled={!detail || busy || attaching} title="添加文件或目录，也可拖入已授权文件" onClick={event => { if (!detail || busy || attaching) event.preventDefault(); }}><Paperclip size={17} /></summary><div>
               <button type="button" disabled={!detail || busy || attaching} onClick={event => { event.currentTarget.closest("details")!.open = false; void changeAttachments(id => window.xinying.ai.pickAttachments(id, "files")); }}>添加文件／图片</button>
+              <button type="button" disabled={!detail || busy || attaching || accessPending || modelChanging} onClick={event => { event.currentTarget.closest("details")!.open = false; void changeAttachments(id => window.xinying.ai.pasteAttachments(id)); }}>粘贴本机文件（Ctrl / ⌘ + V）</button>
               <button type="button" disabled={!detail || busy || attaching} onClick={event => { event.currentTarget.closest("details")!.open = false; void changeAttachments(id => window.xinying.ai.pickAttachments(id, "directory")); }}>引用目录</button>
               <button type="button" disabled={!detail} title="查看本对话生成的全部素材" onClick={event => { event.currentTarget.closest("details")!.open = false; setMediaOpen(true); }}>对话素材</button>
               <p className="ai-caption">只添加本机引用，不上传心影</p>

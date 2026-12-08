@@ -1,5 +1,5 @@
 import path from "node:path";
-import { BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
+import { BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
 import { aiFileSearchInputSchema } from "./file-search";
 import { aiContentSearchInputSchema } from "./content-search";
@@ -28,6 +28,7 @@ import { aiQuickGenerationSchema } from "./quick-generation";
 import { hasAiFullAccess } from "../../shared/ai-access";
 import { aiConversationMediaInputSchema, aiConversationMessagesInputSchema, conversationMedia, conversationMessages } from "./conversation-media";
 import { aiChatResultReuseSchema } from "./chat-generation-results";
+import { readClipboardFiles } from "./clipboard-files";
 
 export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, activity?: import("../app-activity").AppActivityGate): () => void {
   let disposed = false;
@@ -280,6 +281,17 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
   }, assertTranscriptionWindow));
   handle(IPC.aiProjectMediaCancel, value => ai.cancelProjectMedia(id.parse(value)));
   handle(IPC.aiAttachmentRemove, (value, attachmentId) => ai.attachments.remove(id.parse(value), id.parse(attachmentId)));
+  handle(IPC.aiAttachmentsPaste, async value => {
+    const conversationId = id.parse(value);
+    const before = ai.store.getConversation(conversationId), epoch = quickWindowEpoch;
+    if (!before.workspace) throw Error("请先开启完全访问或选择已授权的工作区；粘贴不会扩大文件权限");
+    const paths = await readClipboardFiles(clipboard);
+    assertTranscriptionWindow();
+    const current = ai.store.getConversation(conversationId);
+    if (epoch !== quickWindowEpoch || JSON.stringify(current.workspace) !== JSON.stringify(before.workspace)
+      || JSON.stringify(current.draftAttachments) !== JSON.stringify(before.draftAttachments)) throw Error("粘贴期间窗口、权限或附件已变化，请重新粘贴");
+    return paths.length ? ai.attachments.add(conversationId, paths) : null;
+  });
   handle(IPC.aiAttachmentsReorder, (value, input) => ai.attachments.reorder(id.parse(value), z.object({ expectedIds: z.array(id).max(50), attachmentIds: z.array(id).max(50) }).strict().parse(input)));
   handle(IPC.aiAttachmentArchivePreview, (value, messageId, attachmentId) => ai.attachments.archive.preview(id.parse(value), id.parse(messageId), id.parse(attachmentId)));
   handle(IPC.aiAttachmentStorage, before => ai.attachmentStorage.list(before === undefined ? undefined : z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).parse(before)));

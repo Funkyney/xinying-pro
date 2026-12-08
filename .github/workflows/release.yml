@@ -75,6 +75,7 @@ jobs:
       - run: node scripts/verify-web-material-order.mjs
       - run: node scripts/verify-ai-startup-isolation.mjs
       - run: node scripts/verify-ai-official-results.mjs
+      - run: node scripts/verify-ai-clipboard.mjs
 
   windows:
     needs: prepare

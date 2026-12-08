@@ -600,6 +600,7 @@ export interface AiApi {
   generationConversations(conversationId: string): Promise<import("./contracts").PlatformConversation[]>;
   selectGenerationConversation(conversationId: string, input: AiGenerationConversationInput): Promise<AiGenerationTargetState>;
   addAttachments(conversationId: string, paths: string[]): Promise<AiConversation>;
+  pasteAttachments(conversationId: string): Promise<AiConversation | null>;
   removeAttachment(conversationId: string, attachmentId: string): Promise<AiConversation>;
   reorderAttachments(conversationId: string, input: AiAttachmentOrder): Promise<AiConversation>;
   pickAttachments(conversationId: string, kind: "files" | "directory"): Promise<AiConversation | null>;

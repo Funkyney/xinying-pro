@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path"), Module = require("node:module"), { randomUUID } = require("node:crypto");
 const { app, BrowserWindow, dialog, ipcMain, session } = require("electron");
 const [repo, temporary, mode] = process.argv.slice(2), originalLoad = Module._load;
-assert.ok(mode === undefined || mode === "send", "Unknown isolated fixture mode");
+assert.ok(mode === undefined || mode === "send" || mode === "clipboard", "Unknown isolated fixture mode");
 Module._load = function (request, parent, isMain) {
   if (Module._resolveFilename(request, parent, isMain) === path.join(repo, "dist-electron/main/main.js")) throw Error("Production main is forbidden");
   return originalLoad.call(this, request, parent, isMain);
@@ -102,6 +102,10 @@ app.whenReady().then(async () => {
   registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, {},
     { kick() { generationAttempts++; throw Error("No generation"); } }, {});
   const disposeAi = registerAiIpc(window, ai);
+  // Clipboard verifier supplies only synthetic local paths; never touch the
+  // developer's system clipboard or start the native helper in this host.
+  let clipboardFiles = [], clipboardReads = 0;
+  if (mode === "clipboard") load("main/ai/clipboard-files.js").readClipboardFiles = async () => { clipboardReads++; return [...clipboardFiles]; };
   ipcMain.handle(IPC.updateState, () => ({ status: "unsupported", currentVersion: "fixture", message: "isolated" }));
   ipcMain.handle(IPC.managedBackupState, () => ({ phase: "idle", message: "" }));
   ipcMain.on(IPC.appQuitReply, (event, reply) => { assert.equal(event.sender.id, window.webContents.id); flushes.set(reply.id, reply); });
@@ -110,6 +114,7 @@ app.whenReady().then(async () => {
     ...(mode === "send" ? { sendAttempts, sendReceipts, sendFailures, retryAttempts, retryReceipts, retryFailures, rpcTurns, statusReads, readProbes, messages: allMessages(first) } : {}),
     holding: [...held].filter(([, value]) => value.active).map(([kind]) => kind), runtime: { electron: process.versions.electron, node: process.versions.node } });
   globalThis.fixture = {
+    clipboard: files => { assert.equal(mode, "clipboard"); if (files) clipboardFiles = files; return { reads: clipboardReads }; },
     initial: () => ({ first, second, file: path.join(content, "script.txt"), targetProject: targetProject?.id }), stats,
     hold: (kind, id, before = false) => {
       assert.ok(!held.has(kind)); let resolve, reject;

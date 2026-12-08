@@ -61,6 +61,7 @@ export const IPC = {
   aiReplyRetry: "ai:reply-retry",
   aiCompactContext: "ai:compact-context",
   aiAttachmentsAdd: "ai:attachments-add",
+  aiAttachmentsPaste: "ai:attachments-paste",
   aiAttachmentRemove: "ai:attachment-remove",
   aiAttachmentsReorder: "ai:attachments-reorder",
   aiAttachmentsPick: "ai:attachments-pick",
