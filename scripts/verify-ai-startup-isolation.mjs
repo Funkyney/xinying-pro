@@ -34,6 +34,7 @@ async function snapshot(directory) {
 
 async function verify(mode) {
   const preview = mode === "pure-mcp-preview";
+  const packaged = preview || mode === "packaged-formal";
   const fixtureRoot = path.join(temporary, mode), codexHome = path.join(fixtureRoot, "external-codex");
   const bundle = path.join(fixtureRoot, "bundled", "xinying-pro-generate");
   await fs.promises.mkdir(bundle, { recursive: true });
@@ -55,12 +56,13 @@ async function verify(mode) {
   const before = await snapshot(codexHome);
   const environment = preview ? { XINYING_DATA_DIR: path.join(fixtureRoot, "stable-do-not-use"), XINYING_CDP_PORT: "9333", VITE_DEV_SERVER_URL: "http://127.0.0.1:5173" } : {};
   const appData = path.join(fixtureRoot, "app-data"), electronPaths = {}, switches = {};
-  if (preview) {
+  if (packaged) {
     fs.mkdirSync(appData, { recursive: true });
-    fs.writeFileSync(path.join(fixtureRoot, "package.json"), JSON.stringify({ xinyingLocalPreview: "pure-mcp-local-v1" }));
+    fs.writeFileSync(path.join(fixtureRoot, "package.json"), JSON.stringify(preview ? { xinyingLocalPreview: "pure-mcp-local-v1" } : { version }));
   }
-  const calls = { constructors: 0, status: 0, install: 0, update: 0, registered: 0, workerStarts: 0, quitRegistrations: 0 };
-  const pending = [], errors = [], windows = [];
+  const calls = { constructors: 0, status: 0, install: 0, update: 0, registered: 0, workerStarts: 0, quitRegistrations: 0,
+    bundledSkills: 0, runtimePreparation: 0, windowShows: 0 };
+  const pending = [], errors = [], windows = [], startupOrder = [], skillManager = {};
   let manager, quitActions, activity; let rendererQuitCancels = 0;
   class FixtureExtensionManager extends CodexExtensionManager {
     constructor(options) { super({ ...options, codexHome, bundledSkillPath: bundle }); calls.constructors++; manager = this; }
@@ -75,20 +77,21 @@ async function verify(mode) {
     commandLine: { appendSwitch(name, value) { switches[name] = value; } }, whenReady: () => {
       if (preview) { assert.equal(switches["remote-debugging-port"], "0"); fs.writeFileSync(path.join(electronPaths.userData, "DevToolsActivePort"), "23456\n/devtools/browser/synthetic-owned-browser\n"); }
       return Promise.resolve();
-    }, isPackaged: preview, getAppPath: () => fixtureRoot, getVersion: () => preview ? "1.0.0" : version });
+    }, isPackaged: packaged, getAppPath: () => fixtureRoot, getVersion: () => preview ? "1.0.0" : version });
   class Window extends EventEmitter {
     static getAllWindows() { return windows; }
     constructor() { super(); windows.push(this); this.webContents = Object.assign(new EventEmitter(), {
       isDestroyed: () => false, send() {}, setWindowOpenHandler() {},
     }); }
     isDestroyed() { return false; }
-    show() {}
-    loadFile() { return Promise.resolve(); }
-    loadURL() { return Promise.resolve(); }
+    show() { calls.windowShows++; }
+    loadFile() { startupOrder.push("renderer-load"); return Promise.resolve(); }
+    loadURL() { startupOrder.push("renderer-load"); return Promise.resolve(); }
   }
   class CoreService { recoverInterruptedJobs() {} }
   class TypeSafe { pageRecoveryAdvisor() {} recoveryAdvisor() {} }
   class Director {
+    skillManager = skillManager;
     generationSubmissions = { configureReceipts() {} };
     generationTargets = { configure() {} };
     chatGenerations = { configureImageEditPreflight() {} };
@@ -113,7 +116,19 @@ async function verify(mode) {
     "./codex-extension": { CodexExtensionManager: FixtureExtensionManager }, "./output-pipe": { guardClosedOutputPipe() {} },
     "./local-video-response": { localVideoResponse() { throw Error("unexpected media access"); } },
     "./official-mcp/oauth": { OfficialOAuth: class {} }, "./official-mcp/credential-store": { officialCredentialStore: () => ({}) },
-    "./official-mcp/service": { OfficialMcpService: class {} }, "./ai/service": { AiDirectorService: Director },
+    "./official-mcp/service": { OfficialMcpService: class {
+      prepareRuntime() {
+        calls.runtimePreparation++; startupOrder.push("runtime-setup");
+        // Never settle: the compiled startup must still load/show its window
+        // and start its worker without awaiting component preparation.
+        return new Promise(() => {});
+      }
+    } }, "./ai/service": { AiDirectorService: Director },
+    "./ai/bundled-skills": { prepareBundledSkills(manager, resources) {
+      assert.equal(manager, skillManager);
+      assert.equal(resources, path.join(fixtureRoot, "resources"));
+      calls.bundledSkills++; startupOrder.push("bundled-skills");
+    } },
     "./ai/runtime": { AiRuntime: class {} }, "./ai/store": { AiStore: class {} },
     "./ai/ipc": { registerAiIpc: () => () => {} }, "./app-quit": { AppQuitCoordinator: class { waiting = false; constructor(actions) { quitActions = actions; } } },
     "./app-activity": { AppActivityGate: class { frozen = false; constructor() { activity = this; } } },
@@ -145,6 +160,10 @@ async function verify(mode) {
   assert.deepEqual(errors, []);
   assert.equal(windows.length, 1); assert.equal(calls.registered, 1); assert.equal(calls.workerStarts, 1); assert.equal(calls.constructors, 1);
   assert.equal(calls.quitRegistrations, 1);
+  assert.equal(calls.windowShows, 1);
+  assert.equal(calls.bundledSkills, packaged ? 1 : 0);
+  assert.equal(calls.runtimePreparation, packaged ? 1 : 0);
+  assert.deepEqual(startupOrder, packaged ? ["bundled-skills", "runtime-setup", "renderer-load"] : ["renderer-load"]);
   assert.deepEqual({ status: calls.status, install: calls.install, update: calls.update }, { status: 0, install: 0, update: 0 });
   assert.deepEqual(await snapshot(codexHome), before, "ordinary startup changed external files");
   // Exercise the compiled composition root's real failure callback: backup
@@ -167,9 +186,10 @@ async function verify(mode) {
     assert.equal(environment.XINYING_DISABLE_AUTO_UPDATE, "1"); assert.equal(environment.XINYING_CDP_PORT, undefined); assert.equal(environment.VITE_DEV_SERVER_URL, undefined);
     assert.equal(fs.existsSync(path.join(fixtureRoot, "stable-do-not-use")), false);
     return { mode, startupCalls, embeddedPreviewProfileBeforeLockAndDatabase: true, dynamicPortAndNoInheritedDevServer: true,
-      previewUpdaterPolicyWired: true, externalExtensionDisabled: true, externalEntriesUnchanged: before.length, electronAndPortReceiptAreSynthetic: true };
+      previewUpdaterPolicyWired: true, externalExtensionDisabled: true, externalEntriesUnchanged: before.length, electronAndPortReceiptAreSynthetic: true,
+      bundledSkillsUseOnlyAppResources: true, pendingRuntimePreparationDoesNotBlockWindowOrWorker: true };
   }
-  assert.equal(status.state, mode === "managed-old" ? "update-available" : mode === "absent" ? "not-installed" : "conflict");
+  assert.equal(status.state, mode === "managed-old" ? "update-available" : ["absent", "packaged-formal"].includes(mode) ? "not-installed" : "conflict");
   assert.deepEqual(await snapshot(codexHome), before, "read-only status changed external files");
   if (mode === "unmanaged") {
     await assert.rejects(manager.install(), /请确认备份/);
@@ -184,12 +204,13 @@ async function verify(mode) {
   }
   return { mode, startupCalls, externalEntriesUnchanged: before.length, explicitStatus: status.state, explicitInstall: installed.state,
     unmanagedBackupVerified: mode === "unmanaged", accountAndHistoryAreSynthetic: true,
+    ...(packaged ? { bundledSkillsUseOnlyAppResources: true, pendingRuntimePreparationDoesNotBlockWindowOrWorker: true } : {}),
     backupFailureFeedback: { preFreezeInteractionRestored: true, pausedQueuesNotRestarted: true, noDuplicateModal: true, ordinaryQuitFailureStillShown: true } };
 }
 
 try {
   const outcomes = [];
-  for (const mode of ["absent", "managed-old", "unmanaged", "pure-mcp-preview"]) outcomes.push(await verify(mode));
+  for (const mode of ["absent", "managed-old", "unmanaged", "packaged-formal", "pure-mcp-preview"]) outcomes.push(await verify(mode));
   const report = { verifiedAt: new Date().toISOString(), outcomes,
     buildHashes: Object.fromEntries(["main", "codex-extension", "ipc-handlers"].map(name => [name, createHash("sha256").update(fs.readFileSync(path.join(path.dirname(entry), `${name}.js`))).digest("hex")])),
     verifierSha256: createHash("sha256").update(fs.readFileSync(fileURLToPath(import.meta.url))).digest("hex"),
