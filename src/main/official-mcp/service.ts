@@ -46,6 +46,7 @@ import { readOfficialToolCatalog } from "./tool-catalog";
 import type { OfficialMcpToolCatalog } from "../../shared/contracts";
 import { planDraftUpgrade, validateDraftUpgradeInput } from "./draft-upgrade";
 import type { DraftUpgradeInput } from "../../shared/draft-upgrade";
+import type { OfficialRuntimeSetup } from "../../shared/contracts";
 
 type Transport = Pick<OfficialMcpTransport, "callTool" | "reset"> & Partial<Pick<OfficialMcpTransport, "listTools">>;
 type OAuth = Pick<OfficialOAuth, "store" | "connecting" | "connect" | "disconnect" | "accessToken">;
@@ -68,6 +69,8 @@ export class OfficialMcpService {
   private modelInspectionSource: string | undefined;
   private contextMismatch: OfficialMcpContextMismatch | undefined;
   private busy = false;
+  private runtimePreparing: Promise<void> | null = null;
+  private runtimeSetup: OfficialRuntimeSetup | undefined;
   private accountLabel = "";
   private verifiedUserId = "";
   private lastRoute = "尚未使用官方通道";
@@ -177,7 +180,8 @@ export class OfficialMcpService {
       if (current !== this.modelInspectionSource) delete this.contractInspection.model;
     }
     return { connected, connecting: this.oauth.connecting, enabled: this.read(ENABLED_KEY, true),
-      secureStorageAvailable: this.oauth.store.available(), runtimeAvailable: await this.runtime.available(), busy: this.busy,
+      secureStorageAvailable: this.oauth.store.available(), runtimeAvailable: this.runtimeSetup ? this.runtimeSetup.phase === "ready" : await this.runtime.available(), busy: this.busy,
+      ...(this.runtimeSetup ? { runtimeSetup: { ...this.runtimeSetup } } : {}),
       accountLabel: this.accountLabel, projectName: context?.project_name ?? "", remoteProjectId: context?.project_id ?? "", sessionId: context?.avp_session_id ?? "", lastRoute: this.lastRoute,
       ...(connected && !this.oauth.connecting && this.contextMismatch && context?.project_id === this.contextMismatch.expected.projectId
         && context?.avp_session_id === this.contextMismatch.expected.sessionId && (context?.mode ?? null) === this.contextMismatch.expected.mode
@@ -355,12 +359,38 @@ export class OfficialMcpService {
     this.write(ENABLED_KEY, enabled); return this.status();
   }
   async installRuntime(): Promise<OfficialMcpStatus> {
-    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，请稍后安装");
-    this.busy = true;
-    try { await this.runtime.install(); } finally { this.busy = false; }
+    if (this.busy && !this.runtimePreparing) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，请稍后准备上传组件");
+    await this.prepareRuntime();
     return this.status();
   }
-  async drain(): Promise<void> { await this.runtime.drain?.(); }
+  /** Startup owns one local-only setup attempt, independently of OAuth and
+   * business operations. Never acquire a lease, switch context or generate.
+   * Status remains responsive during a download; failure needs explicit retry. */
+  prepareRuntime(): Promise<void> {
+    if (this.runtimePreparing) return this.runtimePreparing;
+    this.runtimeSetup = { phase: "checking" };
+    this.runtimePreparing = (async () => {
+      if (!await this.runtime.available()) await this.runtime.install(progress => { this.runtimeSetup = { ...progress }; });
+      this.runtimeSetup = { phase: "ready" };
+    })().catch(error => {
+      const code = error instanceof AppError ? error.code : "";
+      const message = code === "OFFICIAL_RUNTIME_DISK_FULL" ? "磁盘空间不足，请腾出至少 4 GiB 后重试"
+        : code === "OFFICIAL_RUNTIME_UNSUPPORTED" ? "当前系统架构暂无匹配的官方上传组件"
+        : code === "OFFICIAL_RUNTIME_INSTALL_BUSY" ? "另一项组件安装尚未结束，请稍后重试"
+        : code === "OFFICIAL_RUNTIME_INVALID" ? "上传组件未通过完整性或运行校验，原文件已保留；请联系管理员检查组件"
+        : "上传组件准备失败，请检查网络后重试；现有授权与数据不受影响";
+      this.runtimeSetup = { phase: "failed", message };
+      throw new AppError("OFFICIAL_RUNTIME_SETUP_FAILED", message);
+    }).finally(() => { this.runtimePreparing = null; });
+    return this.runtimePreparing;
+  }
+  async drain(): Promise<void> { await this.runtimePreparing?.catch(() => undefined); await this.runtime.drain?.(); }
+  private async uploadRuntimeAvailable(): Promise<boolean> {
+    // A user may submit during first-run setup. Wait for that same bounded
+    // attempt, never fail a valid task just because its download is in flight.
+    if (this.runtimePreparing) await this.runtimePreparing.catch(() => undefined);
+    return this.runtime.available();
+  }
   private capabilityStamp(context: OfficialContext | null): string {
     return JSON.stringify([context?.context_ref, context?.project_id, context?.avp_session_id, context?.mode, this.oauth.store.read()?.clientId, this.recoveryRevision]);
   }
@@ -1503,7 +1533,7 @@ export class OfficialMcpService {
       const prepared = await this.preparePortraitUpload(job, reference, assertCurrent), uploadReference = prepared.upload;
       const cacheKey = `official_upload:${actor}:${context.project_id}:${uploadReference.sha256}`;
       let materialId = this.confirmedUploadId(cacheKey);
-      if (materialId === null && !await this.runtime.available()) throw new AppError("OFFICIAL_RUNTIME_REQUIRED", "官方上传组件尚未就绪，请先在设置中安装");
+      if (materialId === null && !await this.uploadRuntimeAvailable()) throw new AppError("OFFICIAL_RUNTIME_REQUIRED", "官方上传组件尚未就绪，请在设置中重试准备组件");
       assertCurrent(); await assertPreparedPortraitUpload(reference, prepared); assertCurrent();
       this.patch(job.id, { executionEngine: "official-mcp" });
       timing.start("portrait-materials");
@@ -1891,7 +1921,7 @@ export class OfficialMcpService {
         if (materialIds.has(key)) continue;
         materialIds.set(key, this.confirmedUploadId(key));
       }
-      if ([...materialIds.values()].some(id => id === null) && !await this.runtime.available()) return this.decline(job, "官方上传组件尚未安装或未就绪，请在心影Pro设置中安装组件");
+      if ([...materialIds.values()].some(id => id === null) && !await this.uploadRuntimeAvailable()) return this.decline(job, "官方上传组件尚未就绪，请在心影Pro设置中重试准备组件");
       // Pin the channel before any upload or task creation. Resume never changes it.
       this.patch(job.id, { executionEngine: "official-mcp" }, { progressLabel: "官方通道：正在准备有序素材和参数" });
       this.service.addJobEvent(job.id, "info", "OFFICIAL_ROUTE_SELECTED", "已通过官方接口能力检查，本次不操作网页表单");

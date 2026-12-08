@@ -1,0 +1,2 @@
+# Preserve byte-for-byte upstream content, including its original formatting.
+bundled-skills/** -text -whitespace

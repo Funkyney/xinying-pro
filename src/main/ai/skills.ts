@@ -243,6 +243,31 @@ export class AiSkillManager {
   importDirectory(source: string): AiSkill {
     return this.installDirectory(source);
   }
+  /** Once per profile/name. Preserve existing, disabled, edited and broken
+   * packages; a deliberate later removal must not trigger reinstallation.
+   * The normal transactional importer retains its backup/rollback behavior. */
+  initializeBundled(name: string, install: () => void): void {
+    this.assertRoots(); validateName(name);
+    const receipt = path.join(this.stateRoot, "bundled-skills-v1.json");
+    const stat = optionalStat(receipt);
+    let initialized: string[] = [];
+    if (stat) {
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 64 * 1024) throw Error("内置技能初始化记录无法核验");
+      const record = JSON.parse(fs.readFileSync(receipt, "utf8"));
+      if (record.schema !== 1 || !Array.isArray(record.initialized) || record.initialized.length > 100
+        || record.initialized.some((item: unknown) => typeof item !== "string" || !slug.test(item))) throw Error("内置技能初始化记录无效");
+      initialized = record.initialized;
+    }
+    if (initialized.includes(name)) return;
+    if (!optionalStat(path.join(this.skillRoot, name))) install();
+    // An interrupted publication leaves a complete installed package. A
+    // restart preserves it and retries only this small local receipt.
+    const temporary = path.join(this.stateRoot, `bundled-skills-${randomUUID()}.tmp`);
+    try {
+      fs.writeFileSync(temporary, JSON.stringify({ schema: 1, initialized: [...initialized, name] }), { flag: "wx", mode: 0o600 });
+      fs.renameSync(temporary, receipt);
+    } finally { if (optionalStat(temporary)) fs.unlinkSync(temporary); }
+  }
   private installDirectory(source: string, provenance?: string): AiSkill {
     const stage = this.stageDirectory(source, provenance);
     try { return this.activate(stage.directory, stage.name); }

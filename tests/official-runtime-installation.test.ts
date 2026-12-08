@@ -59,6 +59,12 @@ describe("pinned official Runtime artifacts", () => {
 });
 
 describe("bounded exclusive upstream download", () => {
+  it("reports real transferred bytes with a fixed total, followed by validation", async () => {
+    const h = fixture(), progress = vi.fn(); network();
+    await h.installation.install(async () => undefined, progress);
+    expect(progress.mock.calls[0][0]).toEqual({ phase: "downloading", downloadedBytes: 0, totalBytes: bytes.length });
+    expect(progress.mock.calls.at(-1)?.[0]).toEqual({ phase: "verifying", downloadedBytes: bytes.length, totalBytes: bytes.length });
+  });
   it("writes exact declared bytes and verifies SHA-256 before success", async () => {
     const h = fixture(), open = vi.fn(async () => Readable.from([bytes.subarray(0, 5), bytes.subarray(5)]));
     await downloadOfficialRuntime(h.installation.artifact, h.destination, open);

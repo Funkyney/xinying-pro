@@ -75,6 +75,7 @@ export function OfficialMcpSettings({ projects, selectedProjectId, onChanged }: 
   const [metadataRevision, setMetadataRevision] = useState(0);
   const operationId = useRef(0);
   const inFlight = useRef<{ id: number; name: SettingsAction } | null>(null);
+  const setupPending = status?.runtimeSetup && ["checking", "downloading", "verifying"].includes(status.runtimeSetup.phase);
   useEffect(() => {
     let active = true;
     const id = operationId.current;
@@ -82,6 +83,18 @@ export function OfficialMcpSettings({ projects, selectedProjectId, onChanged }: 
       .catch(() => { if (active && id === operationId.current) setError("暂时无法读取官方通道状态"); });
     return () => { active = false; operationId.current++; };
   }, []);
+  useEffect(() => {
+    if (!setupPending) return;
+    let active = true, reading = false;
+    const timer = window.setInterval(() => {
+      if (reading || inFlight.current && inFlight.current.name !== "runtime") return;
+      reading = true; const id = operationId.current;
+      void window.xinying.officialMcp.status().then(next => {
+        if (active && id === operationId.current) setStatus(next);
+      }).catch(() => undefined).finally(() => { reading = false; });
+    }, 800);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [setupPending]);
   const action = async <T extends OfficialMcpStatus,>(name: SettingsAction, operation: () => Promise<T>, success: string | ((result: T) => string)) => {
     // React's disabled state is not committed until the next render. Guard the
     // dispatch synchronously, but still allow cancelling a pending OAuth flow.
@@ -91,6 +104,7 @@ export function OfficialMcpSettings({ projects, selectedProjectId, onChanged }: 
     setMetadataRevision(value => value + 1);
     inFlight.current = { id, name };
     setWorking(name); setError(""); setMessage(""); setWarning("");
+    if (name === "runtime") setStatus(current => current ? { ...current, runtimeSetup: { phase: "checking" } } : current);
     setFeedbackLocation(name === "runtime" || name === "conversation" ? name : "connection");
     try {
       const next = await operation();
@@ -178,8 +192,15 @@ export function OfficialMcpSettings({ projects, selectedProjectId, onChanged }: 
       </div>
     </section>
     <section className="panel official-mcp-panel">
-      <div className="official-mcp-copy"><h2>上传组件与对话</h2><p>本地素材通过官方 Runtime Core 上传，不受浏览器单次 50 MB 传输限制，仍遵守模型的单文件、数量和时长限制。由 Pro 按需下载并校验，无需另装 Node.js 或 npm，不覆盖外部 IdeasWork 组件。</p>
-        <button className="button secondary" disabled={disabled || status?.runtimeAvailable} onClick={() => void action("runtime", () => window.xinying.officialMcp.installRuntime(), "上传组件检查结束")}>{working === "runtime" ? "正在安装并校验…" : status?.runtimeAvailable ? "上传组件已就绪" : "安装官方上传组件"}</button>
+      <div className="official-mcp-copy"><h2>上传组件与对话</h2><p>首次启动会自动准备官方上传组件，无需另装 Node.js 或 npm。仅从官方地址下载固定版本并校验，不覆盖外部组件。安装不代替本人授权，也不会上传素材或发起生成。</p>
+        {setupPending && <div role="status" aria-live="polite">
+          <p>{status?.runtimeSetup?.phase === "checking" ? "正在检查上传组件…" : status?.runtimeSetup?.phase === "verifying" ? "正在校验上传组件…" : "正在下载上传组件…"}</p>
+          <progress aria-label="上传组件准备进度" max={status?.runtimeSetup?.totalBytes || 1}
+            value={status?.runtimeSetup?.phase === "downloading" ? status.runtimeSetup.downloadedBytes : undefined} />
+          {status?.runtimeSetup?.phase === "downloading" && Boolean(status.runtimeSetup.totalBytes) && <small> {Math.floor(100 * (status.runtimeSetup.downloadedBytes ?? 0) / status.runtimeSetup.totalBytes!)}%</small>}
+        </div>}
+        {status?.runtimeSetup?.phase === "failed" && <p role="status">{status.runtimeSetup.message}</p>}
+        <button className="button secondary" disabled={disabled || Boolean(setupPending) || status?.runtimeAvailable} onClick={() => void action("runtime", () => window.xinying.officialMcp.installRuntime(), "上传组件检查结束")}>{working === "runtime" || setupPending ? "正在准备上传组件…" : status?.runtimeAvailable ? "上传组件已就绪" : status?.runtimeSetup?.phase === "failed" ? "重试准备上传组件" : "安装官方上传组件"}</button>
         {feedback("runtime")}
       </div>
       <div className="official-mcp-options">

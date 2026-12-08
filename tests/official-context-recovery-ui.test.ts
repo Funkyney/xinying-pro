@@ -24,6 +24,27 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe("explicit original context recovery settings action", () => {
+  it("shows automatic setup progress while leaving independent official authorization available", async () => {
+    vi.useFakeTimers();
+    try {
+      status = { ...status, connected: false, runtimeAvailable: false, runtimeSetup: { phase: "downloading", downloadedBytes: 40, totalBytes: 100 } };
+      await render();
+      expect(host.querySelector('progress')?.value).toBe(40); expect(host.textContent).toContain("40%");
+      expect(namedButton("正在准备上传组件…").disabled).toBe(true); expect(namedButton("连接官方心影").disabled).toBe(false);
+      status = { ...status, runtimeAvailable: true, runtimeSetup: { phase: "ready" } };
+      await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+      expect(namedButton("上传组件已就绪").disabled).toBe(true); expect(host.querySelector('progress')).toBeNull();
+      expect(connect).not.toHaveBeenCalled(); expect(test).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+  it("offers a calm explicit retry after background setup failed, without automatic writes", async () => {
+    status = { ...status, runtimeAvailable: false, runtimeSetup: { phase: "failed", message: "网络不可用，请重试" } };
+    const install = vi.fn(async () => ({ ...status, runtimeAvailable: true, runtimeSetup: { phase: "ready" as const } }));
+    window.xinying.officialMcp.installRuntime = install; await render();
+    expect(host.textContent).toContain("网络不可用，请重试"); expect(namedButton("重试准备上传组件").disabled).toBe(false);
+    expect(install).not.toHaveBeenCalled(); expect(host.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => namedButton("重试准备上传组件").click()); expect(install).toHaveBeenCalledOnce();
+  });
   it("describes an official-only channel without promising webpage fallback", async () => {
     await render();
     expect(host.textContent).toContain("生成只通过官方 MCP 与官方 Runtime 执行");

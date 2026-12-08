@@ -2,7 +2,7 @@ import path from "node:path";
 import { AppError } from "../../core/errors";
 import { OFFICIAL_ORIGIN, type JsonObject } from "./transport";
 import { runOfficialRuntimeProcess } from "./runtime-process";
-import { OfficialRuntimeInstallation, OFFICIAL_RUNTIME_VERSION } from "./runtime-installation";
+import { OfficialRuntimeInstallation, OFFICIAL_RUNTIME_VERSION, type RuntimeProgress } from "./runtime-installation";
 
 export { OFFICIAL_RUNTIME_VERSION } from "./runtime-installation";
 
@@ -46,7 +46,7 @@ export class OfficialRuntime {
     if (!help.includes("--runtime-lease-stdin") || !help.includes("--runtime-endpoint")) throw new AppError("OFFICIAL_RUNTIME_INVALID", "官方上传组件未声明所需的临时授权上传能力");
   }
 
-  install(): Promise<void> {
+  install(progress?: RuntimeProgress): Promise<void> {
     if (this.ownershipUnknown) return Promise.reject(new AppError("OFFICIAL_RUNTIME_OWNERSHIP_UNKNOWN", "此前官方上传进程的关闭状态无法确认，未继续安装"));
     if (!this.installing) {
       this.ready = false;
@@ -56,7 +56,7 @@ export class OfficialRuntime {
         await this.readiness;
         this.ready = false;
         if (this.ownershipUnknown) throw new AppError("OFFICIAL_RUNTIME_OWNERSHIP_UNKNOWN", "此前官方上传进程的关闭状态无法确认，未继续安装");
-        await this.installation.install(binary => this.probe(binary));
+        await this.installation.install(binary => this.probe(binary), progress);
         this.ready = true;
       })().catch(error => {
         this.ready = false;

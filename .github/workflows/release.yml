@@ -113,6 +113,7 @@ jobs:
       - run: npx electron-builder --win nsis --x64 --publish never
       - run: npm run verify:media-packaged -- release/win-unpacked
       - run: npm run verify:python-packaged -- release/win-unpacked
+      - run: node scripts/verify-first-run.mjs release/win-unpacked
       - run: npm run verify:codex-e2e
       - uses: actions/upload-artifact@v4
         with:
@@ -187,6 +188,7 @@ jobs:
         run: |
           codesign --verify --deep --strict "release/mac-universal/心影Pro.app"
           node scripts/macos/verify-packaged.mjs "release/mac-universal/心影Pro.app"
+          node scripts/verify-first-run.mjs "release/mac-universal/心影Pro.app"
       - run: npm run verify:media-packaged -- "release/mac-universal/心影Pro.app"
       - run: npm run verify:codex-e2e
       - uses: actions/upload-artifact@v4
@@ -226,6 +228,7 @@ jobs:
           codesign --verify --deep --strict "release/mac-universal/心影Pro.app"
           node scripts/media/verify-packaged.mjs "release/mac-universal/心影Pro.app"
           node scripts/macos/verify-packaged.mjs "release/mac-universal/心影Pro.app"
+          node scripts/verify-first-run.mjs "release/mac-universal/心影Pro.app"
 
   release:
     needs: [prepare, verify, windows, macos, macos-apple-silicon]
@@ -277,6 +280,6 @@ jobs:
             --target "${GITHUB_SHA}" \
             --title "心影Pro ${RELEASE_VERSION}" \
             --draft \
-            --notes-file docs/releases/v1.0.1.md \
+            --notes-file "docs/releases/v${RELEASE_VERSION}.md" \
             --generate-notes
           gh release edit "v${RELEASE_VERSION}" --repo "$GITHUB_REPOSITORY" --draft=false --latest

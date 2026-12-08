@@ -801,12 +801,20 @@ export interface OfficialMcpContextMismatch {
   differences: Array<"project" | "session" | "mode" | "missing">;
 }
 
+export interface OfficialRuntimeSetup {
+  phase: "checking" | "downloading" | "verifying" | "ready" | "failed";
+  downloadedBytes?: number;
+  totalBytes?: number;
+  message?: string;
+}
+
 export interface OfficialMcpStatus {
   connected: boolean;
   connecting: boolean;
   enabled: boolean;
   secureStorageAvailable: boolean;
   runtimeAvailable: boolean;
+  runtimeSetup?: OfficialRuntimeSetup;
   busy: boolean;
   accountLabel: string;
   projectName: string;

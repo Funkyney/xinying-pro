@@ -7,6 +7,11 @@ const { load } = require("js-yaml") as { load(source: string): any };
 const workflow = load(fs.readFileSync(".github/workflows/release.yml", "utf8"));
 
 describe("Verified dual-platform release", () => {
+  it("executes clean-profile bundled skills and actual official Runtime setup on all released architectures", () => {
+    expect(workflow.jobs.windows.steps.some((step: any) => step.run === "node scripts/verify-first-run.mjs release/win-unpacked")).toBe(true);
+    expect(workflow.jobs.macos.steps.find((step: any) => step.name === "Execute actual packaged Intel components").run).toContain("node scripts/verify-first-run.mjs");
+    expect(workflow.jobs["macos-apple-silicon"].steps.find((step: any) => step.name === "Execute the same release artifact on native Apple Silicon").run).toContain("node scripts/verify-first-run.mjs");
+  });
   it("prevents delayed older pushes from cancelling or publishing over current main", () => {
     expect(workflow.concurrency.group).toBe("xinying-pro-release-${{ github.sha }}");
     expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
@@ -72,9 +77,11 @@ describe("Verified dual-platform release", () => {
   it("uploads the complete draft before making the stable update visible", () => {
     const publish = workflow.jobs.release.steps.at(-1).run as string;
     expect(publish).toContain("--draft");
-    expect(publish).toContain("--notes-file docs/releases/v1.0.1.md");
+    expect(publish).toContain('--notes-file "docs/releases/v${RELEASE_VERSION}.md"');
     expect(publish).toContain("--draft=false --latest");
     expect(publish.indexOf("gh release edit")).toBeGreaterThan(publish.indexOf("gh release create"));
     expect(fs.existsSync("docs/releases/v1.0.1.md")).toBe(true);
+    const version = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+    expect(fs.existsSync(`docs/releases/v${version}.md`)).toBe(true);
   });
 });

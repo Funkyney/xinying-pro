@@ -31,6 +31,7 @@ import { projectGenerationTarget } from "./ai/generation-target";
 import { revealAppWindow } from "./app-window-visibility";
 import { configureLocalPreview, prepareLocalPreviewPort, recordLocalPreviewPort } from "../shared/local-preview-profile";
 import { configureProductionProfile } from "../shared/production-profile";
+import { prepareBundledSkills } from "./ai/bundled-skills";
 
 guardClosedOutputPipe(process.stdout);
 guardClosedOutputPipe(process.stderr);
@@ -90,6 +91,13 @@ function createWindow(): void {
     decrypt: (text) => safeStorage.decryptString(Buffer.from(text, "base64")),
   }), new AiRuntime(path.join(paths.dataDir, "ai-director")), undefined, service);
   const typeSafe = new TypeSafeService(database);
+  if (app.isPackaged) {
+    try { prepareBundledSkills(aiDirector.skillManager, process.resourcesPath); }
+    catch {
+      // Invalid shipped resources must not replace existing Skills or stop Pro.
+      dialog.showErrorBox("内置技能暂未准备好", "Seedance20 初始化未完成，现有技能和数据已保留。可在设置的技能库导入完整包，或重新安装正式版本。");
+    }
+  }
   officialOAuth = new OfficialOAuth(officialCredentialStore(database), (url) => shell.openExternal(url));
   const officialMcp = new OfficialMcpService(service, officialOAuth, undefined, undefined, job => aiDirector?.generationSubmissions?.assertJobAllowed(job));
   aiDirector.configureGenerationCapabilities(mode => officialMcp.generationCapabilities(mode));
@@ -171,6 +179,9 @@ function createWindow(): void {
   // explicit action on its settings page. The built-in engine is independent.
   registerIpcHandlers(mainWindow, service, platformManager, codexExtension, worker, typeSafe, officialMcp, appActivity);
   removeAiIpc = registerAiIpc(mainWindow, aiDirector, appActivity);
+  // Begin before renderer status reads. No network wait in window startup;
+  // the service owns progress, failure and its shutdown drain.
+  if (app.isPackaged && !appActivity.frozen) void officialMcp.prepareRuntime().catch(() => undefined);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     try {
@@ -196,7 +207,11 @@ function createWindow(): void {
 
   mainWindow.once("ready-to-show", () => {
     mainWindow?.show();
-    if (!appActivity.frozen) worker?.start();
+    if (!appActivity.frozen) {
+      // Do not delay the renderer, OAuth or remote-only requests on network
+      // setup. One bounded local attempt; settings displays progress/retry.
+      worker?.start();
+    }
   });
   // Preserve the renderer until its final draft writes are acknowledged. On
   // normal window close Electron would otherwise destroy it before before-quit.

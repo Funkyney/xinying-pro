@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "skills": [
+    {
+      "name": "seedance-20",
+      "version": "6.6.0",
+      "license": "MIT",
+      "fileCount": 202,
+      "treeSha256": "78225075414cd8ff09d9c478664d7a7c6ae51af4ba37b0057808237d631b563e"
+    }
+  ]
+}

@@ -6,6 +6,9 @@ import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { AppError } from "../../core/errors";
 import recipe from "../../shared/official-runtime.json";
+import type { OfficialRuntimeSetup } from "../../shared/contracts";
+
+export type RuntimeProgress = (progress: OfficialRuntimeSetup) => void;
 
 export const OFFICIAL_RUNTIME_VERSION = recipe.version;
 const DOWNLOAD_ORIGIN = "https://blueai-avp-agent-skills.tos-cn-beijing.volces.com";
@@ -78,18 +81,19 @@ export function openOfficialRuntimeDownload(url: string, signal: AbortSignal, re
 }
 
 export async function downloadOfficialRuntime(artifact: OfficialRuntimeArtifact, destination: string,
-  open: OpenDownload = openOfficialRuntimeDownload, timeout = 120_000): Promise<void> {
+  open: OpenDownload = openOfficialRuntimeDownload, timeout = 120_000, progress?: RuntimeProgress): Promise<void> {
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeout);
   let handle: fs.promises.FileHandle | undefined;
   try {
     handle = await fs.promises.open(destination, "wx", 0o600);
+    progress?.({ phase: "downloading", downloadedBytes: 0, totalBytes: artifact.size });
     const response = await open(artifact.url, controller.signal);
     let bytes = 0;
     const hash = crypto.createHash("sha256");
     const counter = new Transform({ transform(chunk: Buffer, _encoding, callback) {
       bytes += chunk.length;
       if (bytes > artifact.size) callback(invalid());
-      else { hash.update(chunk); callback(null, chunk); }
+      else { hash.update(chunk); progress?.({ phase: "downloading", downloadedBytes: bytes, totalBytes: artifact.size }); callback(null, chunk); }
     } });
     // pipeline waits for the writable's close as well as finish. Let the
     // FileHandle stream own that close; autoClose:false can deadlock cleanup.
@@ -102,7 +106,7 @@ export async function downloadOfficialRuntime(artifact: OfficialRuntimeArtifact,
   } finally { clearTimeout(timer); await handle?.close().catch(() => undefined); }
 }
 
-/** Downloads the upstream byte-for-byte executable on explicit install. No
+/** Downloads the upstream byte-for-byte executable for application setup. No
  * redistributed CLI package, npm hooks, global install, PATH or OAuth state. */
 export class OfficialRuntimeInstallation {
   readonly directory: string;
@@ -116,7 +120,7 @@ export class OfficialRuntimeInstallation {
   }
   verify(): string { verifyOfficialRuntimeBinary(this.binary, this.artifact); return this.binary; }
 
-  async install(probe: (binary: string) => Promise<void>): Promise<void> {
+  async install(probe: (binary: string) => Promise<void>, progress?: RuntimeProgress): Promise<void> {
     officialRuntimeDirectory(this.directory, true);
     const capacity = fs.statfsSync(this.directory, { bigint: true });
     if (capacity.bavail * capacity.bsize < 4n * 1024n ** 3n + BigInt(this.artifact.size) * 2n) {
@@ -130,10 +134,11 @@ export class OfficialRuntimeInstallation {
     let ownsTemporary = false;
     try {
       officialRuntimeDirectory(this.directory);
-      if (fs.lstatSync(this.binary, { throwIfNoEntry: false })) { this.verify(); await probe(this.binary); this.verify(); return; }
+      if (fs.lstatSync(this.binary, { throwIfNoEntry: false })) { progress?.({ phase: "verifying" }); this.verify(); await probe(this.binary); this.verify(); return; }
       // download owns and cleans an incomplete transfer; do not claim its file
       // until success, and never delete an EEXIST file belonging to another run.
-      await downloadOfficialRuntime(this.artifact, temporary); ownsTemporary = true;
+      await downloadOfficialRuntime(this.artifact, temporary, undefined, undefined, progress); ownsTemporary = true;
+      progress?.({ phase: "verifying", downloadedBytes: this.artifact.size, totalBytes: this.artifact.size });
       verifyOfficialRuntimeBinary(temporary, this.artifact);
       await fs.promises.chmod(temporary, 0o755);
       await probe(temporary);
