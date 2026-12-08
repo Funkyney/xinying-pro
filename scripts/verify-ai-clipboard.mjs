@@ -16,7 +16,9 @@ fs.writeFileSync(files[0], "本机粘贴验收，不发送模型或心影。");
 fs.writeFileSync(files[1], Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZVAAAAABJRU5ErkJggg==", "base64"));
 fs.mkdirSync(files[2]);
 const env = { PATH: "", XINYING_DISABLE_AUTO_UPDATE: "1" };
-for (const name of ["SystemRoot", "WINDIR", "TEMP", "TMP"]) if (process.env[name]) env[name] = process.env[name];
+// Linux CI launches this UI check under Xvfb; retain only its display routing,
+// not the runner's broader environment or any configured model credentials.
+for (const name of ["SystemRoot", "WINDIR", "TEMP", "TMP", "DISPLAY", "XAUTHORITY"]) if (process.env[name]) env[name] = process.env[name];
 let application, shutDown = false;
 try {
   application = await electron.launch({ args: [path.join(repo, "scripts/fixtures/ai-composer-concurrency.cjs"), repo, temporary, "clipboard"], cwd: temporary, env });
