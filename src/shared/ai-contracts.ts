@@ -199,12 +199,23 @@ export interface AiGenerationTargetState {
   conversation: AiConversation;
   target: AiGenerationTarget | null;
   workbenchTarget: AiGenerationTarget | null;
+  /** Current app-header selection, resolved locally by the host. Not adopted implicitly. */
+  selectedTarget?: AiGenerationTarget | null;
+  /** Only present in an explicit rebind receipt. */
+  generationPlan?: AiGenerationPlan | null;
   matchesWorkbench: boolean;
   revision: number;
   projects: Array<{ id: string; name: string; bound: boolean }>;
   pendingCreation: { requestId: string; message: string } | null;
   cachedConversations?: import("./contracts").PlatformConversation[];
   officialDirectoryAvailable?: boolean;
+}
+export interface AiGenerationTargetRebindInput {
+  target: AiGenerationTarget;
+  expectedRevision: number;
+  expectedPlanRevision: number;
+  /** Include unsaved human plan edits when the panel is open. */
+  plan?: AiGenerationPlanInput;
 }
 export type AiGenerationConversationInput = { expectedRevision: number } & (
   | { action: "select"; sessionId: string }
@@ -593,7 +604,8 @@ export interface AiApi {
   updateConversation(id: string, input: { title?: string; draft?: string; skillName?: string | null; generationModels?: import("./ai-generation-models").AiGenerationModels; expectedGenerationModelsRevision?: number }): Promise<AiConversation>;
   creativeContext(conversationId: string): Promise<import("./ai-creative-context").AiCreativeContext>;
   changeCreativeContext(conversationId: string, input: import("./ai-creative-context").AiCreativeContextChange): Promise<import("./ai-creative-context").AiCreativeContext>;
-  generationTarget(conversationId: string): Promise<AiGenerationTargetState>;
+  generationTarget(conversationId: string, selectedProjectId?: string): Promise<AiGenerationTargetState>;
+  rebindGenerationTarget(conversationId: string, input: AiGenerationTargetRebindInput): Promise<AiGenerationTargetState>;
   selectGenerationProject(conversationId: string, projectId: string | null, expectedRevision: number): Promise<AiGenerationTargetState>;
   generationProjects(conversationId: string, query?: string, page?: number): Promise<import("./contracts").OfficialMcpProjectPage>;
   selectOfficialGenerationProject(conversationId: string, contextRef: string, expectedRevision: number): Promise<AiGenerationTargetState>;

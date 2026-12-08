@@ -85,6 +85,37 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+describe("existing Director chat rebinds to the newly selected MCP target", () => {
+  it("moves the same chat and its unsaved plan together without losing the composer or messages", async () => {
+    const plan = { ...planFixture(), conversationId: first.id, targetRevision: 0 };
+    records[0].conversation = { ...first, projectId: plan.target.localProjectId, generationTarget: plan.target, targetRevision: 0 };
+    records[0].generationPlan = plan;
+    records[0].messages = [{ id: "retained-message", conversationId: first.id, role: "user", text: "需要一直保留的聊天记录", status: "completed", createdAt: "" }];
+    const target = { ...plan.target, localProjectId: "new-local", name: "新选的 MCP 项目", remoteProjectId: "new-remote", sessionId: "new-session",
+      platformUrl: "https://blueaivideo.com/agentlab?projectId=new-remote&sessionId=new-session" };
+    api.generationTarget = vi.fn(async () => ({ conversation: structuredClone(records[0].conversation), target: records[0].conversation.generationTarget!,
+      workbenchTarget: records[0].conversation.generationTarget!, selectedTarget: target, matchesWorkbench: true, revision: records[0].conversation.targetRevision ?? 0, projects: [], pendingCreation: null }));
+    api.rebindGenerationTarget = vi.fn(async (_id, request) => {
+      const next = { ...plan, revision: 2, targetRevision: 1, target, manifest: { ...plan.manifest, ...request.plan, projectId: target.localProjectId } };
+      records[0].conversation = { ...records[0].conversation, projectId: target.localProjectId, generationTarget: target, targetRevision: 1 };
+      records[0].generationPlan = next;
+      return { ...await api.generationTarget(first.id, target.localProjectId), generationPlan: next };
+    });
+    await act(async () => root.render(createElement(AiDirectorPage, { projectId: target.localProjectId, projectBinding: target.platformUrl, onSettings: vi.fn() })));
+    await settle();
+    expect(host.textContent).toContain("需要一直保留的聊天记录");
+    act(() => input('[aria-label="生成方案提示词"]', "改绑时带上未保存的提示词"));
+    await act(async () => button("绑定到此对话").click()); await settle();
+    expect(api.rebindGenerationTarget).toHaveBeenCalledExactlyOnceWith(first.id, expect.objectContaining({ target, expectedRevision: 0, expectedPlanRevision: 1,
+      plan: expect.objectContaining({ prompt: "改绑时带上未保存的提示词", materials: plan.manifest.materials }) }));
+    expect(host.textContent).toContain("需要一直保留的聊天记录"); expect(host.textContent).toContain("本地草稿：新选的 MCP 项目");
+    expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe("改绑时带上未保存的提示词");
+    expect(host.querySelector<HTMLTextAreaElement>(".ai-composer textarea")!.value).toBe(first.draft);
+    expect(button("确认生成").disabled).toBe(false);
+    expect(api.selectGenerationConversation).not.toHaveBeenCalled(); expect(api.createConversation).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
+  });
+});
+
 describe("single Agent with human-owned generation model choices", () => {
   const render = async () => { act(() => root.render(createElement(AiDirectorPage, { onSettings: vi.fn() }))); await settle(); };
   const prepare = () => {

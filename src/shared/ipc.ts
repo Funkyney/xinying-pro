@@ -15,6 +15,7 @@ export const IPC = {
   appQuitReply: "app:quit-reply",
   appQuitInitiate: "app:quit-initiate",
   aiGenerationTarget: "ai:generation-target",
+  aiGenerationTargetRebind: "ai:generation-target-rebind",
   aiGenerationProjectSelect: "ai:generation-project-select",
   aiGenerationProjects: "ai:generation-projects",
   aiGenerationOfficialProjectSelect: "ai:generation-official-project-select",

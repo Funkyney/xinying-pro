@@ -24,6 +24,10 @@ import { useImageCapabilities } from "./hooks/use-image-capabilities";
 import { ImageModelLimits } from "./components/ImageModelLimits";
 
 export const aiPlanRecoveryKey = (id: string) => `xinying:ai-plan-draft:v1:${id}`;
+export interface AiPlanTargetDraft {
+  revision: number; input: AiGenerationPlanInput;
+  accept(plan: AiGenerationPlan): void;
+}
 export function generationPlanInput(plan: AiGenerationPlan): AiGenerationPlanInput {
   const { prompt, count, materials, settings } = plan.manifest;
   return { prompt, count, materials, settings };
@@ -50,7 +54,7 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
   generationModels?: AiGenerationModels;
   generationModelsRevision?: number;
   onMaterialPreview?(input: AiPlanPreviewSelection): void;
-  registerForChat?(conversationId: string, flush: () => Promise<void>): () => void;
+  registerForChat?(conversationId: string, flush: () => Promise<void>, forTarget?: () => AiPlanTargetDraft): () => void;
 }) {
   const [initial] = useState(() => recovery(plan));
   const [base, setBase] = useState(plan);
@@ -162,6 +166,17 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
       accept(next); setNotice("已自动保存你的方案编辑，导演将基于此版本继续调整");
     } catch (cause) { if (mounted.current) setError(userFacingError(cause)); throw cause; }
     finally { setOperationWorking(false); }
+  }, () => {
+    const state = chatSave.current;
+    if (operation.current || state.dragging) throw Error("生成方案仍在处理，请稍后绑定");
+    if (state.conflict) throw Error("生成方案有新版本，请先合并后再绑定；原编辑保留");
+    const captured = JSON.stringify(state.value), capturedRevision = state.revision;
+    return { revision: capturedRevision, input: { ...state.value, settings: settingsForSave(state.base, state.value, state.generationModels) },
+      accept: next => {
+        // A delayed binding receipt must not erase edits made while it waited.
+        if (chatSave.current.revision === capturedRevision && JSON.stringify(chatSave.current.value) === captured) accept(next);
+        else onChanged(next);
+      } };
   }), [plan.id, plan.conversationId, registerForChat]);
   const save = async () => {
     if (busy || conflict || !beginOperation()) return;

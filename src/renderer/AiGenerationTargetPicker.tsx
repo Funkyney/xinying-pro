@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Plus, RefreshCw, Search } from "lucide-react";
-import type { AiConversation, AiGenerationTargetState } from "../shared/ai-contracts";
+import type { AiConversation, AiGenerationTarget, AiGenerationTargetState } from "../shared/ai-contracts";
 import type { OfficialMcpProject, OfficialMcpProjectPage, PlatformConversation } from "../shared/contracts";
 import { userFacingError } from "./interaction";
 import { generationTargetDescription, generationTargetShortId } from "../shared/ai-generation-target-label";
@@ -8,8 +8,10 @@ import { AiGenerationBindingIdentity } from "./AiGenerationBindingIdentity";
 
 /** Local binding is cheap to read. Opening this panel does not scan the web,
  * create a remote conversation, upload a file or submit a paid generation. */
-export function AiGenerationTargetPicker({ conversation, busy, beforeChange, onChanged }: {
+export function AiGenerationTargetPicker({ conversation, busy, beforeChange, onChanged, currentProjectId, currentProjectBinding, planTargetRevision, rebind }: {
   conversation: AiConversation; busy: boolean; beforeChange(): Promise<void>; onChanged(conversation: AiConversation): void;
+  currentProjectId?: string; currentProjectBinding?: string; planTargetRevision?: number;
+  rebind?(target: AiGenerationTarget, revision: number): Promise<AiGenerationTargetState>;
 }) {
   const [state, setState] = useState<AiGenerationTargetState | null>(null);
   const [open, setOpen] = useState(false);
@@ -24,12 +26,14 @@ export function AiGenerationTargetPicker({ conversation, busy, beforeChange, onC
   const [selectedProject, setSelectedProject] = useState<OfficialMcpProject | null>(null);
   const request = useRef(0); const mounted = useRef(true); const pending = useRef(false);
   const panel = useRef<HTMLElement>(null); const trigger = useRef<HTMLButtonElement>(null);
+  const readState = () => currentProjectId ? window.xinying.ai.generationTarget(conversation.id, currentProjectId) : window.xinying.ai.generationTarget(conversation.id);
   const accept = (value: AiGenerationTargetState) => { setState(value); setSelectedSession(value.target?.sessionId ?? value.workbenchTarget?.sessionId ?? ""); };
   useEffect(() => {
     mounted.current = true;
-    void window.xinying.ai.generationTarget(conversation.id).then(value => { if (mounted.current) accept(value); }).catch(cause => { if (mounted.current) setError(userFacingError(cause)); });
+    const sequence = ++request.current;
+    void readState().then(value => { if (mounted.current && sequence === request.current) accept(value); }).catch(cause => { if (mounted.current && sequence === request.current) setError(userFacingError(cause)); });
     return () => { mounted.current = false; request.current++; };
-  }, [conversation.id]);
+  }, [conversation.id, conversation.targetRevision, currentProjectId, currentProjectBinding]);
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => { if (event.target instanceof Node && !panel.current?.contains(event.target)) setOpen(false); };
@@ -51,7 +55,7 @@ export function AiGenerationTargetPicker({ conversation, busy, beforeChange, onC
       if (mounted.current && sequence === request.current) {
         setError(userFacingError(cause));
         try {
-          const value = await window.xinying.ai.generationTarget(conversation.id);
+          const value = await readState();
           if (mounted.current && sequence === request.current) {
             // Cancelling a confirmation does not discard the human's pending
             // dropdown choice. A genuinely changed target must refresh it.
@@ -60,18 +64,18 @@ export function AiGenerationTargetPicker({ conversation, busy, beforeChange, onC
           }
         } catch { /* Preserve original action error. */ }
       }
-    } finally { pending.current = false; if (mounted.current && sequence === request.current) setWorking(false); }
+    } finally { pending.current = false; if (mounted.current) setWorking(false); }
   };
   const refresh = async () => {
     if (pending.current) return;
     pending.current = true; setWorking(true); setError(""); const sequence = ++request.current;
     try {
-      const value = await window.xinying.ai.generationTarget(conversation.id);
+      const value = await readState();
       if (!mounted.current || sequence !== request.current) return;
       const rows = await window.xinying.ai.generationConversations(conversation.id);
       if (mounted.current && sequence === request.current) { accept(value); setItems(rows); }
     } catch (cause) { if (mounted.current && sequence === request.current) setError(userFacingError(cause)); }
-    finally { pending.current = false; if (mounted.current && sequence === request.current) setWorking(false); }
+    finally { pending.current = false; if (mounted.current) setWorking(false); }
   };
   const browse = async (search: string, page: number) => {
     if (busy || pending.current) return;
@@ -80,15 +84,22 @@ export function AiGenerationTargetPicker({ conversation, busy, beforeChange, onC
       const value = await window.xinying.ai.generationProjects(conversation.id, search, page);
       if (mounted.current && sequence === request.current) { setDirectory(value); setAppliedQuery(search); }
     } catch (cause) { if (mounted.current && sequence === request.current) { setDirectory(null); setError(userFacingError(cause)); } }
-    finally { pending.current = false; if (mounted.current && sequence === request.current) setWorking(false); }
+    finally { pending.current = false; if (mounted.current) setWorking(false); }
   };
   const rows = new Map([...(state?.cachedConversations ?? []), ...items].map(item => [item.id, { id: item.id, title: item.title }]));
   for (const [target, label] of [[state?.target, "此 AI 对话的会话"], [state?.workbenchTarget, "工作台当前会话"]] as const) if (target?.sessionId && !rows.has(target.sessionId)) rows.set(target.sessionId, { id: target.sessionId, title: label });
   const disabled = busy || working || !state;
+  const destination = currentProjectId ? state?.selectedTarget : state?.workbenchTarget;
+  const bindingNeeded = Boolean(destination?.sessionId && (destination.localProjectId !== state?.target?.localProjectId || destination.platformUrl !== state?.target?.platformUrl
+    || !state?.matchesWorkbench || planTargetRevision !== undefined && planTargetRevision !== state?.revision));
   return <section ref={panel} className="ai-target-picker" aria-label="AI 导演生成目标" aria-busy={working}>
     <button ref={trigger} type="button" className="ai-target-summary" aria-expanded={open} aria-controls="ai-generation-target-controls" title={state?.target ? generationTargetDescription(state.target) : undefined} onClick={() => setOpen(value => !value)}>
       <span><small>{state?.target && !state.matchesWorkbench ? "目标待确认" : "生成目标"}</small><strong>{state?.target ? `本地草稿：${state.target.name}` : "未绑定心影项目"}</strong>{state?.target && <span>心影项目 {generationTargetShortId(state.target.remoteProjectId)}</span>}<span>{state?.target?.sessionId ? `会话 ${generationTargetShortId(state.target.sessionId)}` : "可先创作，生成前选择会话"}</span></span><ChevronDown size={15} className={open ? "expanded" : ""} />
     </button>
+    {rebind && bindingNeeded && destination && <div className="ai-target-rebind" role="status">
+      <span>当前 MCP：{destination.name} · {generationTargetShortId(destination.sessionId)}</span>
+      <button type="button" disabled={disabled} onClick={() => { if (state) void run(() => rebind(destination, state.revision), "已更新本对话的 MCP 绑定，聊天和方案已保留。"); }}>绑定到此对话</button>
+    </div>}
     {open && <div id="ai-generation-target-controls" className="ai-target-controls">
       {state?.officialDirectoryAvailable && <div className="ai-target-sources" role="group" aria-label="AI 导演项目来源">
         <button type="button" aria-pressed={projectSource === "local"} disabled={working} onClick={() => setProjectSource("local")}>本地项目</button>
@@ -122,8 +133,8 @@ export function AiGenerationTargetPicker({ conversation, busy, beforeChange, onC
       {state?.target && !state.matchesWorkbench && <p className="ai-target-warning" role="status">工作台已切换至其他会话。此 AI 对话仍保留原目标；请明确选择会话，再重新保存方案。不会自动改绑。</p>}
       {state?.pendingCreation && <p className="ai-target-warning" role="status">{state.pendingCreation.message}</p>}
       </div><div className="ai-target-actions"><button type="button" disabled={disabled || !selectedSession || !state?.workbenchTarget} onClick={() => { if (state) void run(() => window.xinying.ai.selectGenerationConversation(conversation.id, { action: "select", sessionId: selectedSession, expectedRevision: state.revision }), "已明确选择心影会话。未生成；请重新保存生成方案。"); }}>使用所选会话</button><button type="button" disabled={disabled || !state?.workbenchTarget || Boolean(state?.pendingCreation)} onClick={() => { if (state) { const requestId = crypto.randomUUID(); void run(() => window.xinying.ai.selectGenerationConversation(conversation.id, { action: "new", requestId, expectedRevision: state.revision }), "已新建并绑定空白心影会话，未提交生成。"); } }}><Plus size={15} />新建心影会话</button></div></div>}
-      {notice && <p className="ai-caption" role="status">{notice}</p>}
     </div>}
+    {notice && <p className="ai-caption" role="status">{notice}</p>}
     {error && <p className="ai-error" role="alert">{error}</p>}
   </section>;
 }

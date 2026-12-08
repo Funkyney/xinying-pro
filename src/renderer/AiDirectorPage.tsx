@@ -7,7 +7,7 @@ import { AiFullAccessSwitch } from "./AiFullAccessSwitch";
 import { AiDirectorDock } from "./AiDirectorDock";
 import { directorDockTabAfterClose } from "./ai-director-dock-tabs";
 import { AiGenerationMaterialPreview, type AiPlanPreviewSelection } from "./AiGenerationMaterialPreview";
-import { AiGenerationPlanPanel } from "./AiGenerationPlanPanel";
+import { AiGenerationPlanPanel, type AiPlanTargetDraft } from "./AiGenerationPlanPanel";
 import { AiGenerationTargetPicker } from "./AiGenerationTargetPicker";
 import { AiChatAttachments, AiChatAttachmentPreview } from "./AiChatAttachments";
 import { AiChatPromptInput } from "./AiChatPromptInput";
@@ -28,14 +28,14 @@ import { registerQuitDraft } from "./quit-drafts";
 import { AiPendingConversationEvents, aiEventConversation, applyAiConversationEvent, mergeAiConversationRead, mergeAiGenerationSubmission, mergeAiMessages } from "./ai-conversation-events";
 import "./ai-director.css";
 
-export function AiDirectorPage({ projectId, projectName, onSettings, onPlanApplied, onWorkbenchRestored, onGenerationStarted }: { projectId?: string; projectName?: string; onSettings(): void; onPlanApplied?(result: AiGenerationPlanApplication): void | Promise<void>; onWorkbenchRestored?(result: AiWorkbenchRestoration): void | Promise<void>; onGenerationStarted?(result: AiGenerationSubmission): void | Promise<void> }) {
+export function AiDirectorPage({ projectId, projectName, projectBinding, onSettings, onPlanApplied, onWorkbenchRestored, onGenerationStarted }: { projectId?: string; projectName?: string; projectBinding?: string; onSettings(): void; onPlanApplied?(result: AiGenerationPlanApplication): void | Promise<void>; onWorkbenchRestored?(result: AiWorkbenchRestoration): void | Promise<void>; onGenerationStarted?(result: AiGenerationSubmission): void | Promise<void> }) {
   const history = useAiConversationHistory();
   const historySearch = useRef<HTMLInputElement>(null);
   const workspaceElement = useRef<HTMLDivElement>(null);
   const [columnWidths] = useState(savedDirectorWidths);
-  const planDraft = useRef<{ id: string; flush(): Promise<void> } | null>(null);
-  const registerPlanDraft = useCallback((id: string, flush: () => Promise<void>) => {
-    const entry = { id, flush }; planDraft.current = entry;
+  const planDraft = useRef<{ id: string; flush(): Promise<void>; forTarget?: () => AiPlanTargetDraft } | null>(null);
+  const registerPlanDraft = useCallback((id: string, flush: () => Promise<void>, forTarget?: () => AiPlanTargetDraft) => {
+    const entry = { id, flush, forTarget }; planDraft.current = entry;
     return () => { if (planDraft.current === entry) planDraft.current = null; };
   }, []);
   const [historyFocus, setHistoryFocus] = useState(0);
@@ -517,7 +517,18 @@ export function AiDirectorPage({ projectId, projectName, onSettings, onPlanAppli
           </div></details>
         </div></header>
         {detail && renameOpen && <AiConversationRename key={`rename:${detail.conversation.id}`} title={detail.conversation.title} onSave={title => rename(detail.conversation.id, title)} onClose={() => { setRenameOpen(false); renameTrigger.current?.focus(); }} />}
-        {detail && <AiGenerationTargetPicker key={detail.conversation.id} conversation={detail.conversation} busy={busy || attaching || detail.generationSubmission?.status === "running"} beforeChange={flushDraft} onChanged={conversation => {
+        {detail && <AiGenerationTargetPicker key={detail.conversation.id} conversation={detail.conversation} currentProjectId={projectId} currentProjectBinding={projectBinding}
+          planTargetRevision={detail.generationPlan?.targetRevision ?? (detail.generationPlan ? 0 : undefined)}
+          busy={busy || attaching || detail.generationSubmission?.status === "running"} beforeChange={flushDraft}
+          rebind={async (target, expectedRevision) => {
+            const owner = detailSnapshot.current;
+            if (!owner || owner.conversation.id !== detail.conversation.id) throw Error("当前对话已变化，未改绑");
+            const draft = planDraft.current?.id === owner.conversation.id ? planDraft.current.forTarget?.() : undefined;
+            const value = await window.xinying.ai.rebindGenerationTarget(owner.conversation.id, { target, expectedRevision,
+              expectedPlanRevision: draft?.revision ?? owner.generationPlan?.revision ?? 0, ...(draft ? { plan: draft.input } : {}) });
+            if (value.generationPlan) { draft?.accept(value.generationPlan); setDetail(current => mergeGenerationPlan(current, value.generationPlan!)); }
+            return value;
+          }} onChanged={conversation => {
           // Choosing a target does not own the composer, title, Skill or file
           // grant. Its receipt may have been captured before those changed.
           setDetail(current => current?.conversation.id === conversation.id && (conversation.targetRevision ?? 0) >= (current.conversation.targetRevision ?? 0) ? {

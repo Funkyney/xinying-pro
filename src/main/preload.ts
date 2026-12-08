@@ -21,6 +21,7 @@ const IPC = {
   appQuitReply: "app:quit-reply",
   appQuitInitiate: "app:quit-initiate",
   aiGenerationTarget: "ai:generation-target",
+  aiGenerationTargetRebind: "ai:generation-target-rebind",
   aiGenerationProjectSelect: "ai:generation-project-select",
   aiGenerationProjects: "ai:generation-projects",
   aiGenerationOfficialProjectSelect: "ai:generation-official-project-select",
@@ -300,7 +301,8 @@ const api: XinyingApi = {
     replyToQuit: reply => ipcRenderer.send(IPC.appQuitReply, reply),
   },
   ai: {
-    generationTarget: (id) => ipcRenderer.invoke(IPC.aiGenerationTarget, id),
+    generationTarget: (id, selectedProjectId) => ipcRenderer.invoke(IPC.aiGenerationTarget, id, selectedProjectId),
+    rebindGenerationTarget: (id, input) => ipcRenderer.invoke(IPC.aiGenerationTargetRebind, id, input),
     selectGenerationProject: (id, projectId, revision) => ipcRenderer.invoke(IPC.aiGenerationProjectSelect, id, projectId, revision),
     generationProjects: (id, query, page) => ipcRenderer.invoke(IPC.aiGenerationProjects, id, query, page),
     selectOfficialGenerationProject: (id, contextRef, revision) => ipcRenderer.invoke(IPC.aiGenerationOfficialProjectSelect, id, contextRef, revision),

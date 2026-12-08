@@ -41,6 +41,78 @@ describe("AI conversation project/session binding (isolated local fixtures)", ()
     await targets.shutdown(); db.close();
     if (path.dirname(root) === os.tmpdir() && path.basename(root).startsWith("xinying-ai-target-")) fs.rmSync(root, { recursive: true, force: true });
   });
+  const otherProject = () => core.createProject({ name: "新 MCP 项目", mode: "text-to-video", prompt: "目标项目原草稿",
+    platformWorkspaceId: "other-team", platformProjectId: "other-catalog", platformUrl: "https://blueaivideo.com/avpAgent?projectId=other-remote&sessionId=other-session" });
+  it("offers the newly selected header target without changing an existing chat", () => {
+    targets.state(id); const other = otherProject(), before = store.getConversation(id);
+    expect(targets.state(id, other.id)).toMatchObject({ target: { localProjectId: project.id }, selectedTarget: { localProjectId: other.id, sessionId: "other-session" } });
+    expect(store.getConversation(id)).toEqual(before); expect(core.listJobs()).toEqual([]);
+  });
+  it("rebinds the original chat and its full proposal locally, retaining history, models, permissions and both workbenches", () => {
+    const media = path.join(root, "reference.png"); fs.writeFileSync(media, "fixture-image");
+    const workspace = new AiWorkspaceService(store, db); workspace.grant(id, { root, mode: "read-only", cloudAnalysis: false, platformUpload: false });
+    const draftAttachments = [{ id: randomUUID(), path: media, name: "reference.png", kind: "image" as const, bytes: 13, sourceVersion: "fixture", modifiedAt: "" }];
+    store.update(id, { draft: "还没发送的文字", draftAttachments: draftAttachments as never });
+    store.ensureGenerationModels(id);
+    const sibling = store.create(project.id).conversation.id; targets.state(sibling);
+    const plan = plans.save(id, { prompt: "@图1 不改变原提示词", count: 2, materials: [{ kind: "file", path: media }], settings: { mode: "reference-to-video", duration: 8, aspectRatio: "1:1", resolution: "1080p" } }, 0);
+    const before = store.getConversation(id), siblingBefore = store.getConversation(sibling), other = otherProject();
+    const originals = [core.getProject(project.id), core.getProject(other.id)];
+    const open = vi.fn(); targets.configure({ conversations: async () => [], open });
+    const result = targets.rebindCurrent(id, { target: projectGenerationTarget(other), expectedRevision: 0, expectedPlanRevision: 1 }, plans);
+    expect(result).toMatchObject({ revision: 1, conversation: { id, projectId: other.id }, target: { localProjectId: other.id }, generationPlan: { revision: 2, targetRevision: 1 } });
+    expect(result.generationPlan!.manifest).toEqual({ ...plan.manifest, projectId: other.id });
+    expect(result.generationPlan!.sources).toEqual(plan.sources); expect(result.generationPlan!.materialLabels).toEqual(plan.materialLabels);
+    expect(store.getConversation(id)).toMatchObject({ draft: before.draft, draftAttachments: before.draftAttachments, workspace: before.workspace,
+      generationModels: before.generationModels, generationModelsRevision: before.generationModelsRevision, engineThreadId: before.engineThreadId });
+    expect(store.getConversation(sibling)).toEqual(siblingBefore);
+    expect([core.getProject(project.id), core.getProject(other.id)]).toEqual(originals);
+    expect(open).not.toHaveBeenCalled(); expect(core.listJobs()).toHaveLength(0);
+    expect(() => plans.assertCurrent(id, 1)).toThrow("更新"); expect(plans.assertCurrent(id, 2).target.localProjectId).toBe(other.id);
+  });
+  it("includes unsaved human prompt and settings edits when rebinding", () => {
+    const plan = plans.save(id, input, 0), other = otherProject();
+    const edited = { ...input, prompt: "还未点击保存的修改", count: 3, settings: { ...plan.manifest.settings, duration: 8 } };
+    const result = targets.rebindCurrent(id, { target: projectGenerationTarget(other), expectedRevision: 0, expectedPlanRevision: 1, plan: edited }, plans);
+    expect(result.generationPlan?.manifest).toMatchObject({ prompt: edited.prompt, count: 3, settings: { duration: 8 } });
+    expect(core.listJobs()).toHaveLength(0);
+  });
+  it("locally adopts a changed session in the same project and refreshes the plan without restoring the old session", () => {
+    plans.save(id, input, 0); core.updateProject(project.id, { platformUrl: next(project).platformUrl });
+    const open = vi.fn(); targets.configure({ conversations: async () => [], open });
+    const result = targets.rebindCurrent(id, { target: projectGenerationTarget(core.getProject(project.id)), expectedRevision: 0, expectedPlanRevision: 1 }, plans);
+    expect(result).toMatchObject({ matchesWorkbench: true, target: { sessionId: "session-b" }, generationPlan: { revision: 2, target: { sessionId: "session-b" } } });
+    expect(plans.assertCurrent(id, 2).manifest.prompt).toBe(input.prompt); expect(open).not.toHaveBeenCalled();
+  });
+  it.each(["target", "plan", "session"])("rejects a stale %s snapshot without changing the chat or plan", kind => {
+    const plan = plans.save(id, input, 0), other = otherProject(), target = projectGenerationTarget(other), before = store.getConversation(id);
+    if (kind === "session") core.updateProject(other.id, { platformUrl: next(other, "later-session").platformUrl });
+    expect(() => targets.rebindCurrent(id, { target, expectedRevision: kind === "target" ? 8 : 0, expectedPlanRevision: kind === "plan" ? 8 : 1 }, plans)).toThrow("变化");
+    expect(store.getConversation(id)).toEqual(before); expect(store.generationPlan(id)).toEqual(plan);
+  });
+  it("rolls back a rebind when a source is missing rather than discarding the plan or silently dropping materials", () => {
+    const media = path.join(root, "source.png"); fs.writeFileSync(media, "fixture-image");
+    new AiWorkspaceService(store, db).grant(id, { root, mode: "read-only", cloudAnalysis: false, platformUpload: false });
+    const plan = plans.save(id, { ...input, materials: [{ kind: "file", path: media }], settings: { mode: "reference-to-video" } }, 0);
+    const other = otherProject(), before = store.getConversation(id); fs.unlinkSync(media);
+    expect(() => targets.rebindCurrent(id, { target: projectGenerationTarget(other), expectedRevision: 0, expectedPlanRevision: 1 }, plans)).toThrow();
+    expect(store.getConversation(id)).toEqual(before); expect(store.generationPlan(id)).toEqual(plan); expect(core.listJobs()).toHaveLength(0);
+  });
+  it("does not replay or rewrite paused jobs when rebinding a chat to a different current MCP project", () => {
+    plans.save(id, input, 0); const job = core.submitGeneration(project.id), other = otherProject();
+    db.db.prepare("UPDATE jobs SET status='needs-human' WHERE id=?").run(job.id);
+    const frozen = core.getJob(job.id);
+    const result = targets.rebindCurrent(id, { target: projectGenerationTarget(other), expectedRevision: 0, expectedPlanRevision: 1 }, plans);
+    expect(result.target?.localProjectId).toBe(other.id); expect(core.getJob(job.id)).toEqual(frozen); expect(core.listJobs()).toHaveLength(1);
+  });
+  it("blocks local rebinds during live submissions or an AI turn", () => {
+    plans.save(id, input, 0); const other = otherProject();
+    const choice = { target: projectGenerationTarget(other), expectedRevision: 0, expectedPlanRevision: 1 };
+    idle.mockImplementationOnce(() => { throw Error("停止 AI 回复"); });
+    expect(() => targets.rebindCurrent(id, choice, plans)).toThrow("停止 AI 回复");
+    core.submitGeneration(project.id); expect(() => targets.rebindCurrent(id, choice, plans)).toThrow("正在提交");
+    expect(targets.state(id).target?.localProjectId).toBe(project.id);
+  });
   it("pins local, catalog, remote and session identities independently, without navigating or generating", () => {
     expect(targets.state(id)).toMatchObject({ revision: 0, matchesWorkbench: true, target: { localProjectId: project.id, catalogProjectId: "catalog-not-remote", remoteProjectId: "remote-not-catalog", sessionId: "session-a" } });
     core.updateProject(project.id, { platformUrl: next(project).platformUrl });

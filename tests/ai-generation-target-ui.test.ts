@@ -31,6 +31,55 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
 describe("AI director target selector", () => {
+  it("offers explicit rebinding on the original chat after the header selects another project; opening never binds automatically", async () => {
+    const target = { ...state.target!, localProjectId: "second", name: "新 MCP 项目", remoteProjectId: "new-remote", sessionId: "new-session", platformUrl: "https://blueaivideo.com/agentlab?projectId=new-remote&sessionId=new-session" };
+    state.selectedTarget = target;
+    const rebind = vi.fn(async () => ({ ...structuredClone(state), revision: 1, target, matchesWorkbench: true,
+      conversation: { ...state.conversation, projectId: "second", generationTarget: target, targetRevision: 1 } }));
+    await act(async () => root.render(createElement(AiGenerationTargetPicker, { conversation: state.conversation, busy: false, beforeChange: flush,
+      onChanged: changed, currentProjectId: "second", currentProjectBinding: target.platformUrl, rebind })));
+    expect(api.generationTarget).toHaveBeenCalledExactlyOnceWith(state.conversation.id, "second");
+    expect(host.textContent).toContain("本地草稿：宣传片"); expect(host.textContent).toContain("当前 MCP：新 MCP 项目");
+    expect(rebind).not.toHaveBeenCalled(); expect(api.selectGenerationConversation).not.toHaveBeenCalled();
+    await act(async () => button("绑定到此对话").click());
+    expect(rebind).toHaveBeenCalledExactlyOnceWith(target, 0);
+    expect(flush.mock.invocationCallOrder[0]).toBeLessThan(rebind.mock.invocationCallOrder[0]);
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ id: state.conversation.id, projectId: "second", draft: "保留的提示词" }));
+    expect(host.textContent).toContain("聊天和方案已保留"); expect(api.selectGenerationConversation).not.toHaveBeenCalled();
+  });
+  it("refreshes the header target when its session changes without remounting or changing the chat", async () => {
+    const props = { conversation: state.conversation, busy: false, beforeChange: flush, onChanged: changed, currentProjectId: "local", rebind: vi.fn() };
+    state.selectedTarget = state.target;
+    await act(async () => root.render(createElement(AiGenerationTargetPicker, { ...props, currentProjectBinding: "session-a" })));
+    expect(button("绑定到此对话")).toBeUndefined();
+    state.selectedTarget = { ...state.target!, sessionId: "session-b", platformUrl: state.target!.platformUrl.replace("session-a", "session-b") };
+    await act(async () => root.render(createElement(AiGenerationTargetPicker, { ...props, currentProjectBinding: "session-b" })));
+    expect(api.generationTarget).toHaveBeenCalledTimes(2); expect(button("绑定到此对话").disabled).toBe(false);
+    expect(props.rebind).not.toHaveBeenCalled(); expect(changed).not.toHaveBeenCalled();
+  });
+  it("does not rebind after composer saving fails or while a reply is running", async () => {
+    state.selectedTarget = { ...state.target!, sessionId: "session-b", platformUrl: "https://blueaivideo.com/agentlab?projectId=remote&sessionId=session-b" };
+    const props = { conversation: state.conversation, beforeChange: flush, onChanged: changed, currentProjectId: "local", rebind: vi.fn() };
+    await act(async () => root.render(createElement(AiGenerationTargetPicker, { ...props, busy: true })));
+    expect(button("绑定到此对话").disabled).toBe(true);
+    await act(async () => root.render(createElement(AiGenerationTargetPicker, { ...props, busy: false })));
+    flush.mockRejectedValueOnce(Error("草稿保存失败"));
+    await act(async () => button("绑定到此对话").click());
+    expect(props.rebind).not.toHaveBeenCalled(); expect(changed).not.toHaveBeenCalled(); expect(host.textContent).toContain("草稿保存失败");
+  });
+  it("releases the operation lock if the header changes while the outgoing draft is being saved", async () => {
+    let finish!: () => void;
+    state.selectedTarget = { ...state.target!, sessionId: "session-b", platformUrl: "https://blueaivideo.com/agentlab?projectId=remote&sessionId=session-b" };
+    flush.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    const props = { conversation: state.conversation, busy: false, beforeChange: flush, onChanged: changed, currentProjectId: "local", rebind: vi.fn() };
+    await act(async () => root.render(createElement(AiGenerationTargetPicker, { ...props, currentProjectBinding: "session-b" })));
+    act(() => button("绑定到此对话").click());
+    state.selectedTarget = { ...state.selectedTarget, sessionId: "session-c", platformUrl: "https://blueaivideo.com/agentlab?projectId=remote&sessionId=session-c" };
+    await act(async () => root.render(createElement(AiGenerationTargetPicker, { ...props, currentProjectBinding: "session-c" })));
+    await act(async () => finish());
+    expect(props.rebind).not.toHaveBeenCalled(); expect(changed).not.toHaveBeenCalled();
+    expect(button("绑定到此对话").disabled).toBe(false);
+  });
   it("distinguishes a local draft title from the bound official IDs without looking up or changing the target", async () => {
     state.target = { ...state.target!, name: "Solon 本地草稿", remoteProjectId: "remote-original-project" };
     state.conversation.generationTarget = state.target;

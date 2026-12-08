@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Thumbnail reads have their own tests; isolate the plan editing contracts.
 vi.mock("../src/renderer/AiPlanMaterialThumbnail", () => ({ AiPlanMaterialThumbnail: () => null }));
-import { AiGenerationPlanPanel, aiPlanRecoveryKey } from "../src/renderer/AiGenerationPlanPanel";
+import { AiGenerationPlanPanel, aiPlanRecoveryKey, type AiPlanTargetDraft } from "../src/renderer/AiGenerationPlanPanel";
 import { reconcileStudioHandoffs, rememberStudioGenerationCount, studioGenerationCount } from "../src/renderer/studio-handoff";
 import type { AiApi, AiGenerationPlan, AiGenerationSubmission } from "../src/shared/ai-contracts";
 import type { Project, StudioHandoff, XinyingApi } from "../src/shared/contracts";
@@ -42,6 +42,32 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("editable generation plan and workbench handoff", () => {
+  it("captures unsaved plan edits for rebinding even after the old target became stale", async () => {
+    let capture!: () => AiPlanTargetDraft;
+    const plan = planFixture();
+    await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan, busy: false, onChanged, targetRevision: 1,
+      registerForChat: (_id, _flush, forTarget) => { capture = forTarget!; return () => {}; } })));
+    act(() => input('[aria-label="生成方案提示词"]', "新目标下保留我没保存的提示词"));
+    const draft = capture();
+    expect(draft.revision).toBe(1); expect(draft.input.prompt).toBe("新目标下保留我没保存的提示词");
+    expect(draft.input.materials).toEqual(plan.manifest.materials);
+    const next = { ...planFixture(2), targetRevision: 2, manifest: { ...plan.manifest, ...draft.input } };
+    await act(async () => draft.accept(next));
+    expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe(draft.input.prompt);
+    expect(onChanged).toHaveBeenCalledWith(next); expect(localStorage.getItem(aiPlanRecoveryKey(plan.conversationId))).toBeNull();
+    expect(api.saveGenerationPlan).not.toHaveBeenCalled();
+  });
+  it("does not erase later typing when a rebind receipt arrives after the captured edit", async () => {
+    let capture!: () => AiPlanTargetDraft; const plan = planFixture();
+    await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan, busy: false, onChanged,
+      registerForChat: (_id, _flush, forTarget) => { capture = forTarget!; return () => {}; } })));
+    const draft = capture();
+    act(() => input('[aria-label="生成方案提示词"]', "改绑等待期间刚输入的新文字"));
+    await act(async () => draft.accept({ ...planFixture(2), targetRevision: 1 }));
+    expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe("改绑等待期间刚输入的新文字");
+    expect(localStorage.getItem(aiPlanRecoveryKey(plan.conversationId))).toContain("改绑等待期间刚输入的新文字");
+    expect(onChanged).toHaveBeenCalledOnce();
+  });
   it("retains incompatible image output settings but blocks apply and generation before IPC", async () => {
     const plan = planFixture();
     plan.manifest.settings = { ...plan.manifest.settings, mode: "image-generation", modelName: "GPT Image 2 稳定版", resolution: "4K", networkEnabled: false };

@@ -15,7 +15,6 @@ import { aiEditTextSchema, aiRestoreTextSchema } from "./text-approval";
 import { aiFileOperationSchema } from "./file-operation-schema";
 import { aiGenerationConversationSchema } from "./generation-target";
 import { aiScriptSchema } from "./script-schema";
-import { imageBackgroundLabel } from "../../shared/image-background";
 import { aiTranscriptionInputSchema } from "./audio-transcription";
 import { aiCreativeChangeSchema } from "./creative-context";
 import { aiProjectMediaSelectionSchema, aiProjectResultDownloadSchema } from "./project-media";
@@ -96,17 +95,11 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
     // Reveal only the existing window; this never supplies an approval response.
     if (!revealAppWindow(window)) return false;
     const settings = plan.manifest.settings;
-    const image = (settings?.mode ?? plan.project.mode) === "image-generation";
-    const specifications = image ? `${settings?.aspectRatio ?? plan.project.aspectRatio} · ${settings?.resolution ?? plan.project.resolution} · 图片背景：${imageBackgroundLabel(settings?.imageBackground ?? plan.project.imageBackground)} · 图片生成；数量为独立任务数，单条按模型默认出图（支持张数参数时固定为一张）。`
-      : `${settings?.aspectRatio ?? plan.project.aspectRatio} · ${settings?.duration ?? plan.project.duration} 秒 · ${settings?.resolution ?? plan.project.resolution} · ${settings?.videoFormat ?? plan.project.videoFormat}`;
-    const materials = plan.manifest.materials.map((item, index) => `${plan.materialLabels[index]} ${item.kind === "file" ? path.basename(item.path) : item.portraitId}`).join("\n");
-    const prompt = plan.manifest.prompt;
-    const uploadScope = "上传授权仅覆盖以上当前方案、当前版本和所列素材，不开启当前对话或其他文件的通用上传权限；本地完全访问、云端分析与上传授权仍分别管理。";
-    const portraitNotice = image ? "图片参考按所选图片模型的官方规则处理，不需要提前注册视频角色库；官方内容审核仍生效。"
-      : `自动图片人像审核：${settings?.autoPortraitAudit === false ? "关闭（人物素材需独立授权）" : "开启"}；需要独立授权：${plan.authorizationCount} 项。`;
+    // Only model-initiated requests need an approval here. Human plan-card
+    // clicks submit directly. Never put unbounded prompts/paths in OS alerts.
     const response = await dialog.showMessageBox(window, { type: "warning", title: "确认心影生成（可能扣费）",
-      message: `${repeat ? "沿用当前方案，再生成一批：" : ""}按本地草稿「${plan.target.name}」生成 ${plan.manifest.count} 条\n${repeat ? "这是独立的新批次，不是重试上一批，可能再次扣费。\n" : ""}只通过官方 MCP 提交，不会改走网页或自动新建网页会话，不切换原官方绑定。${plan.manifest.execution ? "记录保存在 Pro。" : ""}`,
-      detail: `方案版本：${plan.revision}\n${generationTargetDescription(plan.target)}\n模型：${settings?.modelName ?? plan.project.modelName}\n素材：${plan.manifest.materials.length} 项，严格按方案顺序。${materials ? `\n${materials}` : ""}\n${specifications}\n${portraitNotice}\n提示词${prompt.length > 2000 ? "（前2000字符，完整原文见生成方案）" : ""}：\n${prompt.slice(0, 2000)}\n\n${uploadScope}\n将保留原工作台快照，自动准备、上传或复用素材并提交。可能产生心影生成费用；本次不调用模型改写提示词。\n获得真实排队／生成中回执后结束，不等待成片、不下载。回执不明时不会自动重提。停止 AI 回复不取消已批准的生成任务。`,
+      message: `AI 导演申请生成 ${plan.manifest.count} 条${repeat ? "（新批次）" : ""}`,
+      detail: `项目：${plan.target.name.slice(0, 80)}\n模型：${(settings?.modelName ?? plan.project.modelName).slice(0, 80)}\n方案 v${plan.revision} · 素材 ${plan.manifest.materials.length} 项\n\n完整提示词、素材和目标见右侧生成方案。确认仅批准本版本通过官方 MCP 上传与生成，可能扣费；不改变通用文件权限，不自动重提。`,
       buttons: ["取消", repeat ? "确认再生成一批" : "确认上传并生成"], defaultId: 0, cancelId: 0, signal });
     return !disposed && !window.isDestroyed() && !signal.aborted && response.response === 1;
   });
@@ -238,7 +231,16 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
     return ai.conversation(conversationId, before === undefined ? undefined : id.parse(before));
   });
   const targets = () => { if (!ai.generationTargets) throw new Error("生成目标服务尚未就绪"); return ai.generationTargets; };
-  handle(IPC.aiGenerationTarget, value => targets().state(id.parse(value)));
+  handle(IPC.aiGenerationTarget, (value, selectedProjectId) => targets().state(id.parse(value), selectedProjectId === undefined ? undefined : id.parse(selectedProjectId)));
+  handle(IPC.aiGenerationTargetRebind, (value, raw) => {
+    const conversationId = id.parse(value), version = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1);
+    const input = z.object({ expectedRevision: version, expectedPlanRevision: version, plan: aiGenerationPlanInputSchema.optional(),
+      target: z.object({ localProjectId: id, name: z.string().min(1).max(512), workspaceId: z.string().min(1).max(512),
+        catalogProjectId: z.string().min(1).max(512), remoteProjectId: z.string().min(1).max(512), sessionId: z.string().min(1).max(512), platformUrl: z.string().min(1).max(8192) }).strict() }).strict().parse(raw);
+    assertTranscriptionWindow();
+    if (!ai.generationPlans) throw Error("生成方案服务尚未就绪");
+    return targets().rebindCurrent(conversationId, input, ai.generationPlans);
+  });
   handle(IPC.aiGenerationProjectSelect, (value, projectId, version) => targets().selectProject(id.parse(value), projectId === null ? null : id.parse(projectId), z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1).parse(version)));
   handle(IPC.aiGenerationProjects, (value, query, page) => targets().projects(id.parse(value), query === undefined ? "" : z.string().max(200).parse(query), page === undefined ? 1 : z.number().int().min(1).max(10000).parse(page)));
   handle(IPC.aiGenerationOfficialProjectSelect, (value, contextRef, version) => targets().selectOfficialProject(id.parse(value), z.string().min(1).max(8192).parse(contextRef), z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1).parse(version)));
@@ -623,15 +625,18 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
   handle(IPC.aiGenerationPlanSubmit, async (value, version, confirm) => {
     const conversationId = id.parse(value); const expectedRevision = revision.parse(version); z.literal(true).parse(confirm);
     if (!ai.generationPlans || !ai.generationSubmissions) throw new Error("心影生成执行器尚未启用");
-    if (disposed || window.isDestroyed()) throw new Error("主窗口已关闭，未上传或提交");
-    return ai.generationSubmissions.request(conversationId, expectedRevision);
+    const epoch = quickWindowEpoch;
+    const assertOwner = () => { assertTranscriptionWindow(); if (quickWindowEpoch !== epoch) throw Error("原页面已变化，未上传或提交"); };
+    assertOwner();
+    return ai.generationSubmissions.submitFromUser(conversationId, expectedRevision, assertOwner);
   });
   handle(IPC.aiGenerationPlanRepeat, async (value, version, previous, confirm) => {
     const conversationId = id.parse(value), expectedRevision = revision.parse(version), previousId = id.parse(previous); z.literal(true).parse(confirm);
     if (!ai.generationSubmissions) throw new Error("心影生成执行器尚未启用");
-    const assertOwner = () => { if (disposed || window.isDestroyed()) throw new Error("主窗口已关闭，未新增生成"); };
+    const epoch = quickWindowEpoch;
+    const assertOwner = () => { assertTranscriptionWindow(); if (quickWindowEpoch !== epoch) throw Error("原页面已变化，未新增生成"); };
     assertOwner();
-    return ai.generationSubmissions.repeat(conversationId, expectedRevision, previousId, assertOwner);
+    return ai.generationSubmissions.repeatFromUser(conversationId, expectedRevision, previousId, assertOwner);
   });
   handle(IPC.aiGenerationMaterialsPick, async (value, singleValue) => {
     const single = z.boolean().optional().parse(singleValue) ?? false;

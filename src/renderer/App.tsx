@@ -481,7 +481,7 @@ export function App() {
                 setSelectedProjectId(project.id); navigate("studio"); setToast("原方案已复制，可修改素材和参数；生成前请选择 MCP 对话");
               }} />}
               {page === "codex" && <CodexExtensionPage />}
-              {page === "director" && <AiDirectorPage projectId={selectedProject?.id} projectName={selectedProject?.name} onSettings={() => navigate("settings")} onPlanApplied={async result => {
+              {page === "director" && <AiDirectorPage projectId={selectedProject?.id} projectName={selectedProject?.name} projectBinding={JSON.stringify([selectedProject?.platformUrl, selectedProject?.platformWorkspaceId, selectedProject?.platformProjectId])} onSettings={() => navigate("settings")} onPlanApplied={async result => {
                 if (!await refresh(false, result.project.id)) throw new Error("生成方案已保存，界面交接尚未完成；请刷新或重启 APP，勿清理本机缓存");
                 setSelectedProjectId(result.project.id); navigate("studio"); setToast("生成方案已填入工作台，尚未上传或提交生成");
               }} onWorkbenchRestored={async result => {

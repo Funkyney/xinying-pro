@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { XinyingService } from "../../core/service";
-import type { AiConversation, AiGenerationConversationInput, AiGenerationTarget, AiGenerationTargetState } from "../../shared/ai-contracts";
+import type { AiConversation, AiGenerationConversationInput, AiGenerationTarget, AiGenerationTargetState, AiGenerationTargetRebindInput } from "../../shared/ai-contracts";
+import type { AiGenerationPlanService } from "./generation-plan";
 import type { OfficialMcpProject, OfficialMcpProjectPage, PlatformConversation, Project } from "../../shared/contracts";
 import { redactAiError } from "./security";
 import { AiStore } from "./store";
@@ -61,20 +62,49 @@ export class AiGenerationTargetService {
   }
   configure(gateway: AiGenerationTargetGateway): void { this.gateway = gateway; }
   isBusy(): boolean { return Boolean(this.operation); }
-  state(id: string): AiGenerationTargetState {
+  state(id: string, selectedProjectId?: string): AiGenerationTargetState {
     const conversation = pinnedGenerationConversation(this.store, this.core, id);
     let workbenchTarget: AiGenerationTarget | null = null;
     if (conversation.projectId) { try { workbenchTarget = maybeTarget(this.core.getProject(conversation.projectId)); } catch { /* Show deleted binding. */ } }
     const pending = conversation.projectId ? this.store.database.db.prepare("SELECT request_id, message FROM ai_generation_target_requests WHERE project_id = ? AND status IN ('running', 'unknown') ORDER BY rowid DESC LIMIT 1").get(conversation.projectId) as { request_id: string; message: string } | undefined : undefined;
     let cachedConversations: PlatformConversation[] = [];
     if (conversation.projectId && workbenchTarget) cachedConversations = (this.gateway?.cachedConversations?.(this.core.getProject(conversation.projectId)) ?? []).filter(item => item.projectId === workbenchTarget.catalogProjectId && item.id);
+    let selectedTarget: AiGenerationTarget | null = null;
+    if (selectedProjectId) { try { selectedTarget = maybeTarget(this.core.getProject(selectedProjectId)); } catch { /* Deleted selection is unavailable. */ } }
     return { conversation, target: conversation.generationTarget ?? null, workbenchTarget,
+      ...(selectedProjectId ? { selectedTarget } : {}),
       matchesWorkbench: sameGenerationTarget(conversation.generationTarget ?? null, workbenchTarget), revision: conversation.targetRevision ?? 0,
       // A selector must not hydrate every project's large prompt/media state.
       projects: (this.store.database.db.prepare("SELECT id, name, platform_url AS platformUrl, platform_project_id AS platformProjectId, platform_workspace_id AS platformWorkspaceId FROM projects ORDER BY updated_at DESC").all() as Array<Parameters<typeof projectGenerationTarget>[0]>)
         .map(project => ({ id: project.id, name: project.name, bound: Boolean(maybeTarget(project)) })),
       pendingCreation: pending ? { requestId: pending.request_id, message: pending.message } : null, cachedConversations,
       officialDirectoryAvailable: Boolean(this.gateway?.directory) };
+  }
+  /** Explicit human adoption of an already-bound local MCP target. No remote
+   * context switch, task mutation, upload, retry or new session. Old batches
+   * retain their immutable target even if their receipts remain unresolved. */
+  rebindCurrent(id: string, input: AiGenerationTargetRebindInput, plans: AiGenerationPlanService): AiGenerationTargetState {
+    if (this.closing || this.operation || this.reads.size) throw Error("项目会话仍在处理中，请稍后绑定");
+    this.assertIdle();
+    const state = this.state(id), previous = this.store.generationPlan(id);
+    if (state.revision !== input.expectedRevision || (previous?.revision ?? 0) !== input.expectedPlanRevision) throw Error("对话绑定或方案已变化，请刷新后再绑定；原内容保留");
+    const project = this.core.getProject(input.target.localProjectId), target = projectGenerationTarget(project);
+    if (!target.sessionId || !sameGenerationTarget(target, input.target)) throw Error("所选 MCP 项目或会话已变化，请重新选择；未改绑");
+    if (this.store.database.db.prepare("SELECT 1 FROM ai_generation_target_requests WHERE project_id = ? AND status IN ('running', 'unknown') LIMIT 1").get(project.id)) throw Error("此项目有新建会话回执待核对，请先核对后再绑定");
+    for (const projectId of new Set([state.conversation.projectId, project.id].filter(Boolean))) {
+      if (this.store.pendingSubmissions(projectId!).some(item => item.status === "running") || this.store.database.db.prepare("SELECT 1 FROM jobs WHERE project_id = ? AND status IN ('queued', 'submitting') LIMIT 1").get(projectId)) throw Error("项目正在提交，请等待提交回执后再绑定；无需等待成片");
+    }
+    if (sameGenerationTarget(state.target, target) && !input.plan && (!previous || previous.targetRevision === state.revision)) return { ...this.state(id, project.id), generationPlan: previous };
+    return this.store.database.transaction(() => {
+      this.store.update(id, { projectId: project.id, generationTarget: target, targetRevision: state.revision + 1 });
+      // Revalidate every source, model and project-scoped portrait before
+      // committing. A failure rolls back BOTH binding and proposal, retaining
+      // the original chat, permissions, pending batches and recovery drafts.
+      const proposal = input.plan ?? (previous ? { prompt: previous.manifest.prompt, count: previous.manifest.count,
+        materials: previous.manifest.materials, settings: previous.manifest.settings } : undefined);
+      const generationPlan = proposal ? plans.save(id, proposal, input.expectedPlanRevision) : null;
+      return { ...this.state(id, project.id), generationPlan };
+    });
   }
   private available(id: string, revision: number, projectId?: string | null, owned = false, localAdoption?: AiGenerationTarget): AiGenerationTargetState {
     if (this.closing) throw new Error("APP 正在退出，未切换目标");

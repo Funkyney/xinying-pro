@@ -747,6 +747,9 @@
 .ai-target-summary strong { font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 .ai-target-summary svg { flex-shrink: 0; transition: transform 150ms ease-out; }
 .ai-target-summary svg.expanded { transform: rotate(180deg); }
+.ai-target-rebind { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 8px; font-size: 11px; }
+.ai-target-rebind > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; }
+.ai-target-rebind > button { flex-shrink: 0; font-size: 11px; padding: 5px 9px; }
 .ai-target-controls { position: absolute; top: calc(100% + 8px); left: 0; width: min(560px, 100%); display: grid; gap: 12px; max-height: min(46vh, 420px); overflow: auto; overscroll-behavior: contain; padding: 16px; border: 1px solid var(--ios27-glass-edge-color, #8884); border-top-color: var(--ios27-glass-specular-color, #fff8); border-radius: 20px; background: light-dark(rgb(249 250 253 / .94), rgb(28 30 36 / .94)); backdrop-filter: blur(24px) saturate(1.15); box-shadow: 0 12px 36px #00000020, inset 0 1px 0 #ffffff30; }
 .ai-target-controls:has(.ai-target-directory) { height: min(46vh, 420px); grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
 .ai-target-controls:has(.ai-target-local) { height: min(46vh, 420px); grid-template-rows: minmax(0, 1fr); overflow: hidden; }

@@ -82,15 +82,25 @@ export class AiGenerationSubmissionService {
   hasConfirmation(): boolean { return Boolean(this.confirmation && !this.confirmation.abort.signal.aborted && !this.closing); }
   isBusy(): boolean { return Boolean(this.active.size || this.pendingApproval || this.recovering.size); }
 
-  /** One cancel-default native dialog, shared by trusted IPC and the model's
-   * narrow request tool. No asynchronous gap between the final guard and start. */
+  /** Model requests require cancel-default human approval. Explicit plan-card
+   * clicks use submitFromUser instead, never a model-supplied approval flag. */
   async request(conversationId: string, revision: number, signal?: AbortSignal, assertOwner: () => void = () => undefined): Promise<AiGenerationSubmission> {
     return this.requestIntent(conversationId, revision, signal, assertOwner);
+  }
+  /** The plan card's explicit human click is the approval. Never expose this
+   * entry point to model tools; retain every revision/source/target guard. */
+  async submitFromUser(conversationId: string, revision: number, assertOwner: () => void): Promise<AiGenerationSubmission> {
+    return this.requestIntent(conversationId, revision, undefined, assertOwner, undefined, true);
   }
   /** Trusted human IPC only; never exposed as an Agent generation tool. The
    * predecessor is a durable intent key, including after IPC loss or restart. */
   async repeat(conversationId: string, revision: number, previous: string, assertOwner: () => void = () => undefined): Promise<{ plan: AiGenerationPlan; submission: AiGenerationSubmission }> {
     const submission = await this.requestIntent(conversationId, revision, undefined, assertOwner, previous);
+    return { plan: this.store.submission(submission.id).plan, submission };
+  }
+  /** Explicit repeat-button intent; retains durable predecessor deduplication. */
+  async repeatFromUser(conversationId: string, revision: number, previous: string, assertOwner: () => void): Promise<{ plan: AiGenerationPlan; submission: AiGenerationSubmission }> {
+    const submission = await this.requestIntent(conversationId, revision, undefined, assertOwner, previous, true);
     return { plan: this.store.submission(submission.id).plan, submission };
   }
   private repeated(conversationId: string, revision: number, previous: string): AiGenerationSubmission | null {
@@ -106,7 +116,7 @@ export class AiGenerationSubmissionService {
       || current.revision !== revision || this.store.latestSubmission(conversationId)?.id !== previous) throw new Error("方案或当前批次已变化，请重新查看后再生成一批");
     if (!canRepeatAiGenerationSubmission(parent) || this.active.has(previous) || this.recovering.size) throw new Error("上一批仍在提交或核对中，请稍后再生成；无需等待成片");
   }
-  private async requestIntent(conversationId: string, revision: number, signal: AbortSignal | undefined, assertOwner: () => void, previous?: string): Promise<AiGenerationSubmission> {
+  private async requestIntent(conversationId: string, revision: number, signal: AbortSignal | undefined, assertOwner: () => void, previous?: string, userClick = false): Promise<AiGenerationSubmission> {
     throwIfAiAborted(signal); assertOwner();
     if (this.closing) throw new Error("APP 正在退出，不能申请生成");
     const existing = previous ? this.repeated(conversationId, revision, previous) : this.existing(conversationId, revision);
@@ -125,10 +135,10 @@ export class AiGenerationSubmissionService {
       const plan = previous ? this.plans.snapshotForRepeat(conversationId, revision) : this.plans.assertCurrent(conversationId, revision);
       this.assertProjectSubmissionIdle(plan);
       // Source access is already checked by assertCurrent. Upload consent is
-      // obtained IN the native "confirm upload and generate" dialog, not from
-      // cloud-analysis/full-access permission or a renderer-supplied flag.
+      // obtained from the explicit plan-card click or native Agent approval,
+      // never from cloud-analysis/full-access or a model-supplied flag.
       const fingerprint = plan.sources.length ? this.uploadConsentFingerprint(plan) : null;
-      const approved = await (previous ? registration.confirm(plan, combined, true) : registration.confirm(plan, combined));
+      const approved = userClick || await (previous ? registration.confirm(plan, combined, true) : registration.confirm(plan, combined));
       guard();
       if (!approved) throw new Error("已取消生成，未上传或提交");
       if (fingerprint && fingerprint !== this.uploadConsentFingerprint(plan)) throw new AppError("AI_UPLOAD_NOT_ALLOWED", "确认期间文件或心影上传权限已变化，请核对后重新确认；未上传或提交");
