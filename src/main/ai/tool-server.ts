@@ -78,7 +78,7 @@ export class AiToolServer {
   }
   private createServer(original: AiToolContext | null, requestSignal: AbortSignal): McpServer {
     const { workspace, skills, context } = this;
-    const server = new McpServer({ name: "xinying-pro-files", version: "0.1.0" }, { instructions: "文件访问只限用户授权工作区或当前明确选择的已安装技能。云端分析需要单独许可。图片用view_image；音视频先inspect_media，视频按需抽帧。单帧不代表全片审核。save_text只能新建，不能覆盖。保存生成方案不代表生成批准；用户明确要求生成时，request_generation只能申请Pro原生费用确认，不能自行批准、换项目或授予权限。只有heart-generating回执才是提交成功，不等待成片或自动下载。" });
+    const server = new McpServer({ name: "xinying-pro-files", version: "0.1.0" }, { instructions: "文件访问只限用户授权工作区或当前明确选择的已安装技能。云端分析需要单独许可。图片用view_image；音视频先inspect_media，视频按需抽帧。单帧不代表全片审核。save_text只能新建，不能覆盖。保存生成方案不代表生成批准；用户明确要求生成时，request_generation按已保存方案直接提交，可能计费，不再弹二次费用确认；不能换项目、更改模型或授予其他权限。只有heart-generating回执才是提交成功，不等待成片或自动下载。" });
     const run = async <T>(operation: (active: AiToolContext) => T | Promise<T>, encode?: (result: T) => AiToolContent[]) => {
       try {
         if (!original) throw new Error("当前没有已授权的活动 AI 对话");
@@ -329,11 +329,11 @@ export class AiToolServer {
         guard();
         const plan = await plans.saveAsync(active.conversationId, value, expectedRevision, true, guard);
         this.generationRead = { version: plan.workbenchVersion, revision: plan.revision, modelsRevision: plan.generationModelsRevision }; this.onPlan?.(plan);
-        return { planId: plan.id, revision: plan.revision, target: plan.target, materialLabels: plan.materialLabels, count: plan.manifest.count, authorizationCount: plan.authorizationCount, submitted: false, nextAction: "方案已保存，未提交心影；用户明确要求生成时可request_generation申请原生确认，否则仅保留方案或填入工作台" };
+        return { planId: plan.id, revision: plan.revision, target: plan.target, materialLabels: plan.materialLabels, count: plan.manifest.count, authorizationCount: plan.authorizationCount, submitted: false, nextAction: "方案已保存，未提交心影；用户明确要求生成时用request_generation直接提交，不等待额外弹窗确认，否则仅保留方案或填入工作台" };
       }));
       if (this.submissions) {
         const submissions = this.submissions;
-        server.registerTool("request_generation", { description: "仅当用户明确要求生成时，按已保存的revision申请Pro原生费用确认；先保存并展示方案，不能传confirm、approved、项目、会话、素材或参数。用户取消/停止/窗口关闭不提交；确认后由统一执行器自动上传和提交，一次等待真实提交回执，不调用模型轮询、不等待成片、不下载。同一revision重试只核对原批次，未知回执不得新建方案重提。停止AI回复不撤回已批准任务。", inputSchema: aiGenerationRequestSchema, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } }, input => run(async active => {
+        server.registerTool("request_generation", { description: "仅当用户明确要求生成时，按已保存的revision直接提交生成；先保存最终方案，不等待额外费用确认，可能计费。不能传confirm、approved、项目、会话、素材或参数。请求在提交前取消/停止/窗口关闭时不提交；由统一执行器自动上传和提交，一次等待真实提交回执，不调用模型轮询、不等待成片、不下载。同一revision重试只核对原批次，未知回执不得新建方案重提。停止AI回复不撤回已批准任务。", inputSchema: aiGenerationRequestSchema, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } }, input => run(async active => {
           const owner = assertOwner(active);
           const submission = await submissions.request(active.conversationId, input.revision, active.signal, owner);
           const result = await submissions.wait(submission.id, active.signal); owner();

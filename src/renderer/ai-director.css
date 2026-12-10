@@ -171,6 +171,10 @@
 .ai-conversation-rename p { margin: 0; overflow-wrap: anywhere; }
 .ai-conversation-rename .ai-caption { color: var(--ios27-label); opacity: .78; }
 .ai-conversation-rename input:focus-visible { outline: 2px solid var(--ios27-accent, Highlight); outline-offset: 2px; }
+.ai-conversations > .ai-conversation-rename { padding: 10px; gap: 7px; border: 1px solid color-mix(in srgb, currentColor 12%, transparent); border-radius: 10px; }
+.ai-conversations > .ai-conversation-rename input { flex-basis: 100%; width: 100%; min-height: 34px; font-size: 12px; }
+.ai-conversations > .ai-conversation-rename button { flex: 1; min-height: 30px; padding: 4px 8px; font-size: 11px; }
+.ai-conversations > .ai-conversation-rename .ai-caption { font-size: 11px; line-height: 1.5; }
 .ai-transcript-area { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .ai-transcript { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 12px 8px; scrollbar-gutter: stable; }
 .ai-jump-latest { align-self: center; flex-shrink: 0; margin: 0 0 10px; font-size: 12px; min-height: 32px; }

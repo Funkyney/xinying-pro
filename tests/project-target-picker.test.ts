@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectTargetPicker } from "../src/renderer/components/ProjectTargetPicker";
 import type { PlatformCatalogSnapshot, PlatformProject, Project, XinyingApi } from "../src/shared/contracts";
+import { workspaceAliasesCatalog } from "./fixtures/platform-workspace-aliases";
 
 const catalogProject = (id: string, workspaceId = "team-a"): PlatformProject => ({ id, workspaceId, name: `项目 ${id}`, shortId: id, remoteId: `remote-${id}`,
   homeUrl: `https://blueaivideo.com/home?projectId=remote-${id}`, available: true, isCurrent: id === "a", sortOrder: 0, lastSeenAt: "" });
@@ -14,7 +15,7 @@ const catalog: PlatformCatalogSnapshot = {
 };
 const localProject = (id: string, platformProjectId: string): Project => ({ id, name: `草稿 ${id}`, platformProjectId, platformWorkspaceId: platformProjectId === "c" ? "team-b" : "team-a",
   platformUrl: `https://blueaivideo.com/avpAgent?projectId=remote-${platformProjectId}&sessionId=${platformProjectId}-session` }) as Project;
-let host: HTMLDivElement, root: Root, open: ReturnType<typeof vi.fn>, opened: ReturnType<typeof vi.fn>, before: ReturnType<typeof vi.fn>, close: ReturnType<typeof vi.fn>;
+let host: HTMLDivElement, root: Root, open: ReturnType<typeof vi.fn>, selectProject: ReturnType<typeof vi.fn>, opened: ReturnType<typeof vi.fn>, before: ReturnType<typeof vi.fn>, close: ReturnType<typeof vi.fn>;
 const a = localProject("local-a", "a"), b = localProject("local-b", "b");
 const button = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
 const item = (text: string, within = ".project-target-picker") => [...document.querySelectorAll<HTMLButtonElement>(`${within} .project-conversation-item`)].find(node => node.textContent?.includes(text))!;
@@ -33,7 +34,8 @@ beforeEach(() => {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   before = vi.fn().mockResolvedValue(undefined); opened = vi.fn().mockResolvedValue(undefined); close = vi.fn();
   open = vi.fn().mockImplementation(async (id, session, local) => ({ ...localProject(local || `new-local-${id}`, id), platformUrl: `https://blueaivideo.com/avpAgent?projectId=remote-${id}&sessionId=${session || "explicit-new-session"}` }));
-  window.xinying = { platformProjects: { open, conversations: vi.fn(async id => [{ id: `${id}-session`, projectId: id, title: `对话 ${id}`, updatedAt: "", isCurrent: false }]) },
+  selectProject = vi.fn(async (id, local) => localProject(local ?? (id === "b" ? b.id : `new-local-${id}`), id));
+  window.xinying = { platformProjects: { open, select: selectProject, conversations: vi.fn(async id => [{ id: `${id}-session`, projectId: id, title: `对话 ${id}`, updatedAt: "", isCurrent: false }]) },
     officialMcp: { boundConversation: vi.fn().mockResolvedValue(null) }, websiteHistory: { conversations: vi.fn().mockResolvedValue({ items: [], complete: true, checkedAt: "", warning: "" }) },
     session: { onLoginCompleted: vi.fn(() => () => {}) } } as unknown as XinyingApi;
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } });
@@ -42,37 +44,50 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("topbar exact project and conversation selection", () => {
-  it("opens the current project's conversations without binding or creating", async () => {
+  it("shows one merged team option and every project while dispatching the original selected project ID", async () => {
+    const directory = workspaceAliasesCatalog();
+    const selected = { ...a, platformWorkspaceId: "official-team", platformProjectId: "mcp-0" };
+    const beforeCatalog = structuredClone(directory), beforeSelected = structuredClone(selected);
+    render({ catalog: directory, projects: [selected], selectedProject: selected }); await settle();
+    const spaces = document.querySelector<HTMLSelectElement>('[aria-label="选择心影空间"]')!;
+    expect(spaces.options).toHaveLength(2); expect(spaces.value).toBe("legacy-hashed-team");
+    expect(document.querySelectorAll(".project-target-projects .project-conversation-item")).toHaveLength(126);
+    await act(async () => item("项目 mcp-0", ".project-target-projects").click());
+    expect(selectProject).toHaveBeenCalledExactlyOnceWith("mcp-0", selected.id);
+    expect(open).not.toHaveBeenCalled(); expect(directory).toEqual(beforeCatalog); expect(selected).toEqual(beforeSelected);
+  });
+
+  it("opens without binding; one project click selects the shared target without creating", async () => {
     render(); await settle();
     expect(document.querySelector<HTMLDialogElement>(".project-target-picker")!.open).toBe(true);
     expect(item("对话 a")).toBeTruthy(); expect(open).not.toHaveBeenCalled(); expect(before).not.toHaveBeenCalled();
     act(() => item("项目 b", ".project-target-projects").click()); await settle();
     expect(item("对话 b")).toBeTruthy(); expect(item("对话 a")).toBeUndefined();
-    expect(open).not.toHaveBeenCalled(); expect(opened).not.toHaveBeenCalled();
+    expect(selectProject).toHaveBeenCalledExactlyOnceWith("b", undefined);
+    expect(open).not.toHaveBeenCalled(); expect(opened).toHaveBeenCalledExactlyOnceWith(b);
   });
 
   it("saves first and binds the exact project, conversation and local draft", async () => {
     const saved = deferred<unknown>(); before.mockReturnValue(saved.promise);
     render(); await settle(); act(() => item("项目 b", ".project-target-projects").click()); await settle();
-    act(() => item("对话 b").click()); await settle();
     expect(before).toHaveBeenCalledTimes(1); expect(open).not.toHaveBeenCalled(); expect(opened).not.toHaveBeenCalled();
     await act(async () => saved.resolve(undefined));
-    expect(open).toHaveBeenCalledExactlyOnceWith("b", "b-session", "local-b");
-    expect(opened).toHaveBeenCalledExactlyOnceWith(b); expect(before.mock.invocationCallOrder[0]).toBeLessThan(open.mock.invocationCallOrder[0]);
+    expect(selectProject).toHaveBeenCalledExactlyOnceWith("b", undefined); expect(open).not.toHaveBeenCalled();
+    expect(opened).toHaveBeenCalledExactlyOnceWith(b); expect(before.mock.invocationCallOrder[0]).toBeLessThan(selectProject.mock.invocationCallOrder[0]);
   });
 
   it.each(["save", "verify"])("does not report a selection if %s fails", async stage => {
-    if (stage === "save") before.mockRejectedValue(Error("草稿未保存")); else open.mockRejectedValue(Error("官方未确认原会话"));
-    render(); await settle(); await act(async () => item("对话 a").click());
-    expect(open).toHaveBeenCalledTimes(stage === "save" ? 0 : 1); expect(opened).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled();
-    expect(document.querySelector(stage === "save" ? '[role="alert"]' : '[aria-label="MCP 会话切换提示"]')?.textContent).toContain(stage === "save" ? "草稿未保存" : "官方未确认原会话");
+    if (stage === "save") before.mockRejectedValue(Error("草稿未保存")); else selectProject.mockRejectedValue(Error("官方未确认原会话"));
+    render(); await settle(); await act(async () => item("项目 a", ".project-target-projects").click());
+    expect(selectProject).toHaveBeenCalledTimes(stage === "save" ? 0 : 1); expect(opened).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(stage === "save" ? "草稿未保存" : "官方未确认原会话");
     expect(button("关闭项目与对话选择").disabled).toBe(false);
   });
 
   it("locks project, workspace, close and Escape while an exact selection is pending", async () => {
-    const pending = deferred<Project>(); open.mockReturnValue(pending.promise);
-    render(); await settle(); act(() => { item("对话 a").click(); item("对话 a").click(); }); await settle();
-    expect(open).toHaveBeenCalledTimes(1); expect(opened).not.toHaveBeenCalled();
+    const pending = deferred<Project>(); selectProject.mockReturnValue(pending.promise);
+    render(); await settle(); act(() => { item("项目 a", ".project-target-projects").click(); item("项目 a", ".project-target-projects").click(); }); await settle();
+    expect(selectProject).toHaveBeenCalledTimes(1); expect(opened).not.toHaveBeenCalled();
     expect(button("关闭项目与对话选择").disabled).toBe(true);
     expect(item("项目 b", ".project-target-projects").disabled).toBe(true);
     expect(document.querySelector<HTMLSelectElement>('[aria-label="选择心影空间"]')!.disabled).toBe(true);
@@ -82,14 +97,12 @@ describe("topbar exact project and conversation selection", () => {
     expect(button("关闭项目与对话选择").disabled).toBe(false);
   });
 
-  it("never arbitrarily chooses between multiple local drafts", async () => {
+  it("leaves multiple-draft resolution to the host without deleting or merging drafts", async () => {
     const b2 = localProject("local-b-2", "b"); render({ projects: [a, b, b2] }); await settle();
     act(() => item("项目 b", ".project-target-projects").click()); await settle();
     expect(document.querySelector<HTMLSelectElement>('[aria-label="选择本地草稿"]')!.value).toBe("");
     expect(item("对话 b")).toBeUndefined(); expect(open).not.toHaveBeenCalled();
-    act(() => change('[aria-label="选择本地草稿"]', "local-b-2")); await settle();
-    await act(async () => item("对话 b").click());
-    expect(open).toHaveBeenCalledExactlyOnceWith("b", "b-session", "local-b-2");
+    expect(selectProject).toHaveBeenCalledExactlyOnceWith("b", undefined); expect(opened).toHaveBeenCalledWith(b);
   });
 
   it("filters locally and clears project selection when changing workspace", async () => {
@@ -99,8 +112,7 @@ describe("topbar exact project and conversation selection", () => {
     expect(item("项目 c", ".project-target-projects")).toBeTruthy(); expect(item("对话 a")).toBeUndefined();
     expect(document.querySelector<HTMLInputElement>('[aria-label="搜索心影项目"]')!.value).toBe("");
     act(() => item("项目 c", ".project-target-projects").click()); await settle();
-    await act(async () => item("对话 c").click());
-    expect(open).toHaveBeenCalledExactlyOnceWith("c", "c-session", undefined);
+    expect(selectProject).toHaveBeenCalledExactlyOnceWith("c", undefined); expect(open).not.toHaveBeenCalled();
   });
 
   it("restores focus to the trigger and does not dispatch on close", async () => {
@@ -113,9 +125,16 @@ describe("topbar exact project and conversation selection", () => {
   });
 
   it("ignores an already dispatched selection if its dialog unmounts", async () => {
-    const pending = deferred<Project>(); open.mockReturnValue(pending.promise);
-    render(); await settle(); act(() => item("对话 a").click()); await settle();
+    const pending = deferred<Project>(); selectProject.mockReturnValue(pending.promise);
+    render(); await settle(); act(() => item("项目 a", ".project-target-projects").click()); await settle();
     act(() => root.render(null)); await act(async () => pending.resolve(a));
     expect(opened).not.toHaveBeenCalled(); expect(close).not.toHaveBeenCalled();
+  });
+  it("retries a failed UI handoff locally without resending a confirmed project switch", async () => {
+    opened.mockRejectedValueOnce(Error("界面未刷新")); render(); await settle();
+    await act(async () => item("项目 b", ".project-target-projects").click());
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("界面未刷新");
+    await act(async () => item("项目 b", ".project-target-projects").click());
+    expect(selectProject).toHaveBeenCalledTimes(1); expect(opened).toHaveBeenCalledTimes(2); expect(before).toHaveBeenCalledTimes(1);
   });
 });

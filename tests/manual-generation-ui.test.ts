@@ -14,8 +14,8 @@ describe("manual submit UI keeps one durable request across IPC loss/restart", (
   let status: ManualSubmissionState, onClose: ReturnType<typeof vi.fn>, onCount: ReturnType<typeof vi.fn>;
   let submit: ReturnType<typeof vi.fn>, read: ReturnType<typeof vi.fn>, abandon: ReturnType<typeof vi.fn>, beforeSubmit: ReturnType<typeof vi.fn>;
   const run = async (action: () => Promise<unknown>) => { try { await action(); } catch { /* Same error boundary as App.run. */ } };
-  const render = async (value: ManualSubmissionPreview | null = preview, blockingIssues: string[] = []) => act(async () => root.render(createElement(ManualGenerationSubmission,
-    { projectId, preview: value, count: 2, onCount, onClose, beforeSubmit, run, onDetails: vi.fn(), blockingIssues })));
+  const render = async (value: ManualSubmissionPreview | null = preview, blockingIssues: string[] = [], autoSubmit = false) => act(async () => root.render(createElement(ManualGenerationSubmission,
+    { projectId, preview: value, count: 2, onCount, onClose, beforeSubmit, run, onDetails: vi.fn(), blockingIssues, autoSubmit })));
   const button = (name: string) => [...host.querySelectorAll("button")].find(element => element.textContent?.trim() === name)!;
   const click = async (name: string) => act(async () => button(name).click());
   const remount = async (value: ManualSubmissionPreview | null = preview) => {
@@ -37,6 +37,29 @@ describe("manual submit UI keeps one durable request across IPC loss/restart", (
     await click("确认提交 2 条");
     expect(beforeSubmit).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled(); expect(readManualIntent(projectId)).toBeNull();
     await render(); expect(button("确认提交 2 条").disabled).toBe(false);
+  });
+  it("submits a fresh human-requested preview directly without a popup or second click", async () => {
+    await render(null, [], true); expect(submit).not.toHaveBeenCalled();
+    await render(preview, [], true);
+    expect(submit).toHaveBeenCalledOnce(); expect(beforeSubmit).toHaveBeenCalledOnce(); expect(onClose).toHaveBeenCalledOnce();
+    expect(host.querySelector('.modal-backdrop')).toBeNull(); expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
+  it("does not auto-replay a restored preview or retry an unresolved submission on rerender", async () => {
+    await render(preview, [], true); expect(submit).not.toHaveBeenCalled();
+    await render(null, [], true); submit.mockRejectedValueOnce(Error("response unknown"));
+    await render(preview, [], true); await render(preview, [], true);
+    expect(submit).toHaveBeenCalledOnce(); expect(readManualIntent(projectId)).not.toBeNull();
+  });
+  it("does not create another request for repeated fresh previews while the first direct submission is preparing", async () => {
+    let release!: () => void; beforeSubmit.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    await render(null, [], true); await render(preview, [], true); await render({ ...preview }, [], true);
+    expect(beforeSubmit).toHaveBeenCalledOnce(); expect(submit).not.toHaveBeenCalled();
+    await act(async () => release());
+    expect(submit).toHaveBeenCalledOnce(); expect(onClose).toHaveBeenCalledOnce();
+  });
+  it("rejects an invalid fresh preview inline without dispatching or showing a modal", async () => {
+    await render(null, [], true); await render({ ...preview, ready: false, warnings: ["模型参数无效"] }, [], true);
+    expect(submit).not.toHaveBeenCalled(); expect(host.textContent).toContain("模型参数无效"); expect(host.querySelector('.modal-backdrop')).toBeNull();
   });
   it("persists the request before IPC, gates rapid clicks synchronously, then acknowledges only a known receipt", async () => {
     let release!: () => void; beforeSubmit.mockImplementation(() => new Promise<void>(resolve => { release = resolve; }));

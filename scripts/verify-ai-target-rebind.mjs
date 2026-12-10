@@ -31,8 +31,11 @@ try {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(node, value);
     node.dispatchEvent(new Event("input", { bubbles: true }));
   }, edited);
-  await page.getByRole("button", { name: "绑定到此对话", exact: true }).click();
-  await page.getByText("已更新本对话的 MCP 绑定，聊天和方案已保留。", { exact: true }).waitFor();
+  await page.locator(".ai-target-summary").click();
+  await page.getByRole("combobox", { name: "选择心影空间", exact: true }).selectOption("space-b");
+  await page.locator(".project-target-projects").getByRole("button", { name: /新选的 MCP 项目 B/ }).click();
+  await page.locator(".project-target-picker").waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelector(".ai-target-summary")?.textContent.includes("新选的 MCP 项目 B") && !document.querySelector(".ai-target-summary")?.disabled);
   const bound = await application.evaluate(() => globalThis.fixture.stats());
   assert.equal(bound.conversation.id, before.conversation.id); assert.equal(bound.plan.target.remoteProjectId, "remote-b");
   assert.equal(bound.plan.target.sessionId, "session-b"); assert.equal(bound.plan.manifest.prompt, edited);
@@ -40,20 +43,22 @@ try {
   assert.equal(await page.getByRole("textbox", { name: "给 AI 导演的消息", exact: true }).inputValue(), "保留输入框中的文字");
   assert.deepEqual(bound.messages, before.messages); assert.deepEqual(bound.sibling, bound.siblingBefore);
   assert.deepEqual(bound.original, bound.originalBefore); assert.deepEqual(bound.selected, bound.selectedBefore);
-  assert.equal(bound.jobs.length, 0); assert.deepEqual([bound.network, bound.subprocesses, bound.dialogs, bound.remoteSwitches], [0, 0, 0, 0]);
-  await page.getByRole("button", { name: "确认生成", exact: true }).click();
+  assert.equal(bound.current, bound.selected.id); assert.equal(bound.jobs.length, 0); assert.deepEqual([bound.network, bound.subprocesses, bound.dialogs, bound.remoteSwitches], [0, 0, 0, 1]);
+  const agent = process.argv.includes("--agent");
+  if (agent) await application.evaluate(() => globalThis.fixture.requestGeneration());
+  else await page.getByRole("button", { name: "确认生成", exact: true }).click();
   await page.getByRole("button", { name: "再生成一批", exact: true }).waitFor();
   const submitted = await application.evaluate(() => globalThis.fixture.stats());
   assert.equal(submitted.jobs.length, 1); assert.equal(submitted.jobs[0].promptSnapshot, edited);
   assert.equal(new URL(submitted.jobs[0].parameters.platformUrl).searchParams.get("projectId"), "remote-b");
   assert.equal(submitted.submission.successBoundary, "heart-generating");
-  assert.deepEqual([submitted.network, submitted.subprocesses, submitted.dialogs, submitted.remoteSwitches], [0, 0, 0, 0]);
+  assert.deepEqual([submitted.network, submitted.subprocesses, submitted.dialogs, submitted.remoteSwitches], [0, 0, 0, 1]);
   assert.deepEqual(errors, []);
-  const evidence = path.join(repo, "test-results/ai-target-rebind-ui.json"); fs.mkdirSync(path.dirname(evidence), { recursive: true });
+  const evidence = path.join(repo, agent ? "test-results/ai-direct-generation-ui.json" : "test-results/ai-target-rebind-ui.json"); fs.mkdirSync(path.dirname(evidence), { recursive: true });
   await page.screenshot({ path: evidence.replace(/\.json$/, ".png") });
   fs.writeFileSync(evidence, JSON.stringify({ ok: true, checkedAt: new Date().toISOString(), actualRendererPreloadIpc: true,
-    originalChatPreserved: true, unsavedPlanPreserved: true, siblingUnchanged: true, rebindDoesNotGenerate: true,
-    longPromptCharacters: edited.length, clickWithoutSecondDialog: true, correctSubmissionTarget: true, paidCalls: false,
+    originalChatPreserved: true, unsavedPlanPreserved: true, siblingUnchanged: true, projectClickDoesNotGenerate: true, automaticallyFollowsSharedTarget: true,
+    longPromptCharacters: edited.length, clickWithoutSecondDialog: true, agentRequestWithoutNativeDialog: agent, correctSubmissionTarget: true, paidCalls: false,
     officialReceipt: "synthetic fixture, not a live generation test" }, null, 2));
   console.log(JSON.stringify({ ok: true, evidence }));
 } catch (error) {

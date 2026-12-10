@@ -27,7 +27,9 @@ describe("trusted composer access IPC", () => {
   it("uses one disclosed native consent, with no folder picker, model request or platform grant", async () => {
     const result = await call(); expect(result).toMatchObject({ mode: "full-access", cloudAnalysis: true, automaticAnalysis: true, platformUpload: false });
     expect(electron.dialog).toHaveBeenCalledOnce(); const content = electron.dialog.mock.calls[0][1];
-    expect(content.detail).toContain("单独消耗 API 额度"); expect(content.detail).toContain("删除、覆盖、执行脚本");
+    expect(content.detail).toContain("单独消耗 API 额度");
+    expect(content.detail).toContain("删除、覆盖和执行脚本仍需单独确认");
+    expect(content.detail).toContain("用户明确提出的心影生成请求将直接提交，可能计费，不再弹出二次费用确认");
     expect(content.signal).toBeInstanceOf(AbortSignal); expect(ai.transcription.status().enabled).toBe(false);
     expect(await call(false)).toBeNull(); expect(ai.store.getConversation(id).workspace).toBeNull(); expect(electron.dialog).toHaveBeenCalledOnce();
   });

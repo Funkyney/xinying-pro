@@ -6,6 +6,7 @@ import type { AiGenerationPlanService } from "./generation-plan";
 import type { OfficialMcpProject, OfficialMcpProjectPage, PlatformConversation, Project } from "../../shared/contracts";
 import { redactAiError } from "./security";
 import { AiStore } from "./store";
+import { establishedOfficialTeamWorkspace } from "../../shared/platform-workspace-groups";
 
 export const aiGenerationConversationSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("select"), sessionId: z.string().trim().min(1).max(512), expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1) }).strict(),
@@ -50,6 +51,7 @@ export function pinnedGenerationConversation(store: AiStore, core: XinyingServic
 export class AiGenerationTargetService {
   private gateway?: AiGenerationTargetGateway;
   private operation: Promise<AiGenerationTargetState> | null = null;
+  private sharedOperation: Promise<unknown> | null = null;
   private readonly reads = new Set<Promise<unknown>>();
   private closing = false;
   constructor(private readonly store: AiStore, private readonly core: XinyingService, private readonly assertIdle: () => void = () => undefined) {
@@ -61,7 +63,29 @@ export class AiGenerationTargetService {
     store.database.db.prepare("UPDATE ai_generation_target_requests SET status = 'unknown', message = 'APP 已重启，新建会话的回执待核对；请先刷新并选择已有会话，不自动重复新建' WHERE status = 'running'").run();
   }
   configure(gateway: AiGenerationTargetGateway): void { this.gateway = gateway; }
-  isBusy(): boolean { return Boolean(this.operation); }
+  isBusy(): boolean { return Boolean(this.operation || this.sharedOperation); }
+  /** Serialize human project/session selection against AI tools and submits. */
+  async sharedSelection<T>(action: () => Promise<T>): Promise<T> {
+    if (this.closing || this.isBusy()) throw Error("正在切换生成目标，请等待回执");
+    this.assertIdle();
+    if (this.store.database.db.prepare("SELECT 1 FROM jobs WHERE status IN ('queued','submitting') LIMIT 1").get()
+      || this.store.database.db.prepare("SELECT 1 FROM ai_generation_target_requests WHERE status='running' LIMIT 1").get()
+      || this.store.database.db.prepare("SELECT 1 FROM ai_generation_submissions WHERE status='running' LIMIT 1").get()) throw Error("正在提交任务，请等待提交回执后再切换项目；无需等待成片");
+    const operation = Promise.resolve().then(action); this.sharedOperation = operation;
+    try {
+      const result = await operation;
+      const selected = this.core.currentGenerationProject();
+      // A successful human selection of a verified existing context settles
+      // only old session-creation intents. Never retry or alter paid jobs.
+      if (selected && maybeTarget(selected)?.sessionId) this.store.database.db.prepare("UPDATE ai_generation_target_requests SET status='resolved', message='已通过共享项目选择核实当前 MCP 会话，未重复新建' WHERE project_id=? AND status='unknown'").run(selected.id);
+      return result;
+    } finally { if (this.sharedOperation === operation) this.sharedOperation = null; }
+  }
+  followCurrent(id: string, input: Omit<AiGenerationTargetRebindInput, "target">, plans: AiGenerationPlanService): AiGenerationTargetState {
+    const project = this.core.currentGenerationProject();
+    if (!project) return this.state(id);
+    return this.rebindCurrent(id, { ...input, target: projectGenerationTarget(project) }, plans, true);
+  }
   state(id: string, selectedProjectId?: string): AiGenerationTargetState {
     const conversation = pinnedGenerationConversation(this.store, this.core, id);
     let workbenchTarget: AiGenerationTarget | null = null;
@@ -83,13 +107,13 @@ export class AiGenerationTargetService {
   /** Explicit human adoption of an already-bound local MCP target. No remote
    * context switch, task mutation, upload, retry or new session. Old batches
    * retain their immutable target even if their receipts remain unresolved. */
-  rebindCurrent(id: string, input: AiGenerationTargetRebindInput, plans: AiGenerationPlanService): AiGenerationTargetState {
-    if (this.closing || this.operation || this.reads.size) throw Error("项目会话仍在处理中，请稍后绑定");
+  rebindCurrent(id: string, input: AiGenerationTargetRebindInput, plans: AiGenerationPlanService, sharedFollow = false): AiGenerationTargetState {
+    if (this.closing || this.isBusy() || this.reads.size) throw Error("项目会话仍在处理中，请稍后绑定");
     this.assertIdle();
     const state = this.state(id), previous = this.store.generationPlan(id);
     if (state.revision !== input.expectedRevision || (previous?.revision ?? 0) !== input.expectedPlanRevision) throw Error("对话绑定或方案已变化，请刷新后再绑定；原内容保留");
     const project = this.core.getProject(input.target.localProjectId), target = projectGenerationTarget(project);
-    if (!target.sessionId || !sameGenerationTarget(target, input.target)) throw Error("所选 MCP 项目或会话已变化，请重新选择；未改绑");
+    if ((!target.sessionId && !sharedFollow) || !sameGenerationTarget(target, input.target)) throw Error("所选 MCP 项目或会话已变化，请重新选择；未改绑");
     if (this.store.database.db.prepare("SELECT 1 FROM ai_generation_target_requests WHERE project_id = ? AND status IN ('running', 'unknown') LIMIT 1").get(project.id)) throw Error("此项目有新建会话回执待核对，请先核对后再绑定");
     for (const projectId of new Set([state.conversation.projectId, project.id].filter(Boolean))) {
       if (this.store.pendingSubmissions(projectId!).some(item => item.status === "running") || this.store.database.db.prepare("SELECT 1 FROM jobs WHERE project_id = ? AND status IN ('queued', 'submitting') LIMIT 1").get(projectId)) throw Error("项目正在提交，请等待提交回执后再绑定；无需等待成片");
@@ -102,13 +126,23 @@ export class AiGenerationTargetService {
       // the original chat, permissions, pending batches and recovery drafts.
       const proposal = input.plan ?? (previous ? { prompt: previous.manifest.prompt, count: previous.manifest.count,
         materials: previous.manifest.materials, settings: previous.manifest.settings } : undefined);
-      const generationPlan = proposal ? plans.save(id, proposal, input.expectedPlanRevision) : null;
+      let generationPlan: ReturnType<AiGenerationPlanService["save"]> | null = null;
+      try {
+        generationPlan = proposal ? this.store.database.transaction(() => plans.save(id, proposal, input.expectedPlanRevision)) : null;
+      } catch (error) {
+        if (!sharedFollow) throw error;
+        // Following the global selection must not lock the entire chat when
+        // an old source has disappeared or a portrait belongs to another
+        // project. Keep the original proposal/recovery edits verbatim. Its
+        // old targetRevision prevents submission until it is repaired/saved.
+        return { ...this.state(id, project.id), planSyncError: redactAiError(error, [this.store.settings().apiKey]) };
+      }
       return { ...this.state(id, project.id), generationPlan };
     });
   }
   private available(id: string, revision: number, projectId?: string | null, owned = false, localAdoption?: AiGenerationTarget): AiGenerationTargetState {
     if (this.closing) throw new Error("APP 正在退出，未切换目标");
-    if (this.operation && !owned) throw new Error("正在处理项目会话，请等待回执；不会重复新建");
+    if ((this.operation && !owned) || this.sharedOperation) throw new Error("正在处理项目会话，请等待回执；不会重复新建");
     if (this.reads.size && !owned) throw new Error("正在读取会话或项目，请等待查询结束再切换目标");
     this.assertIdle();
     const state = this.state(id);
@@ -182,8 +216,10 @@ export class AiGenerationTargetService {
       let home: URL; try { home = new URL(original.homeUrl); } catch { throw new Error("原目录项目网址无效，未覆盖原绑定"); }
       if (home.searchParams.get("projectId") && home.searchParams.get("projectId") !== choice.projectId) throw new Error("原目录项目网址与所选项目冲突，未覆盖原绑定");
     }
-    const stamp = new Date().toISOString(), workspaceId = localTarget?.workspaceId || choice.teamId || `official-private:${choice.groupId}`;
-    const project = original ? { ...original, remoteId: choice.projectId, available: true, lastSeenAt: stamp } : { id: localTarget?.catalogProjectId || choice.projectId, workspaceId, name: choice.projectName, shortId: choice.projectId.slice(0, 8), remoteId: choice.projectId,
+    const stamp = new Date().toISOString(), workspaceId = localTarget?.workspaceId
+      || establishedOfficialTeamWorkspace(catalog, choice.teamId, choice.groupId) || choice.teamId || `official-private:${choice.groupId}`;
+    if (original?.remoteTeamId && original.remoteTeamId !== choice.teamId || original?.remoteGroupId && original.remoteGroupId !== choice.groupId) throw new Error("官方项目所属团队或组织与原目录冲突，未覆盖原绑定");
+    const project = original ? { ...original, remoteId: choice.projectId, remoteTeamId: choice.teamId, remoteGroupId: choice.groupId, available: true, lastSeenAt: stamp } : { id: localTarget?.catalogProjectId || choice.projectId, workspaceId, name: choice.projectName, shortId: choice.projectId.slice(0, 8), remoteId: choice.projectId, remoteTeamId: choice.teamId, remoteGroupId: choice.groupId,
       homeUrl: `https://blueaivideo.com/home?projectId=${encodeURIComponent(choice.projectId)}`, available: true, isCurrent: false, sortOrder: catalog.projects.length, lastSeenAt: stamp };
     if (!original && catalog.projects.some(item => item.id === project.id)) throw new Error("官方项目编号与本地目录冲突，未覆盖原项目");
     const existingWorkspace = catalog.workspaces.find(item => item.id === project.workspaceId);
@@ -284,5 +320,5 @@ export class AiGenerationTargetService {
     return done;
   }
   private projectVersion(project: Project): string { return createHash("sha256").update(JSON.stringify({ project, references: this.core.listReferences(project.id) })).digest("hex"); }
-  async shutdown(): Promise<void> { this.closing = true; await Promise.all([this.operation?.catch(() => undefined), ...[...this.reads].map(value => value.catch(() => undefined))]); }
+  async shutdown(): Promise<void> { this.closing = true; await Promise.all([this.sharedOperation?.catch(() => undefined), this.operation?.catch(() => undefined), ...[...this.reads].map(value => value.catch(() => undefined))]); }
 }

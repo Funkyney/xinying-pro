@@ -3,6 +3,7 @@ import { CheckSquare2, ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus
 import type { AiConversationGroupChange, AiConversationHistoryPage, AiConversationOrganization, AiConversationSummary } from "../shared/ai-contracts";
 import { userFacingError } from "./interaction";
 import { AiConversationDeleteDialog } from "./AiConversationDeleteDialog";
+import { AiConversationRename } from "./AiConversationRename";
 import { conversationBranchKey, useAiConversationBranches } from "./hooks/use-ai-conversation-branches";
 
 export function useAiConversationHistory() {
@@ -76,10 +77,11 @@ export function useAiConversationHistory() {
   return { ...page, revision, groupId, filterGroup, query, deleted, loading, error, search, refresh, more, renamed, removed, showDeleted };
 }
 
-export function AiConversationHistory({ history, current, disabled, managementDisabled = disabled, projectName, searchRef, onCreate, onSelect, onManage, hidden = false }: {
+export function AiConversationHistory({ history, current, disabled, managementDisabled = disabled, projectName, searchRef, onCreate, onSelect, onManage, onRename, hidden = false }: {
   history: ReturnType<typeof useAiConversationHistory>; current?: AiConversationSummary; disabled: boolean; projectName?: string;
   managementDisabled?: boolean; searchRef: RefObject<HTMLInputElement | null>; onCreate(): void; onSelect(id: string): void;
   onManage(ids: string[], deleted: boolean): Promise<void>;
+  onRename?(id: string, title: string): Promise<void>;
   hidden?: boolean;
 }) {
   const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<string[]>([]);
@@ -90,6 +92,8 @@ export function AiConversationHistory({ history, current, disabled, managementDi
   const [dropGroup, setDropGroup] = useState<string | null>(null);
   const [dragged, setDragged] = useState<string | null>(null);
   const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<AiConversationSummary | null>(null);
+  const renameOrigin = useRef<HTMLElement | null>(null);
   const [searchScope, setSearchScope] = useState<"conversations" | "groups">("conversations");
   const [groupQuery, setGroupQuery] = useState("");
   const [expanded, setExpanded] = useState<string[]>(["ungrouped"]);
@@ -125,6 +129,17 @@ export function AiConversationHistory({ history, current, disabled, managementDi
   const values = pinned ? [pinned, ...displayed] : displayed;
   const selection = values.filter(value => selected.includes(value.id));
   const locked = disabled || working, manageLocked = managementDisabled || locked;
+  const rename = async (value: AiConversationSummary, title: string) => {
+    if (pending.current) throw Error("请等待当前操作完成，再重命名对话");
+    pending.current = true; setWorking(true); setNotice(""); setError("");
+    try {
+      if (onRename) await onRename(value.id, title);
+      else history.renamed(await window.xinying.ai.updateConversation(value.id, { title }));
+      // Re-read local organization metadata as well, including older chats
+      // loaded through a group cursor rather than the global recent page.
+      if (live.current) await history.refresh();
+    } finally { pending.current = false; if (live.current) setWorking(false); }
+  };
   const manage = async (items: AiConversationSummary[], remove: boolean) => {
     if (pending.current || managementDisabled) throw Error("请等待当前操作完成，再管理对话");
     pending.current = true; setWorking(true); setError(""); setNotice("");
@@ -178,8 +193,9 @@ export function AiConversationHistory({ history, current, disabled, managementDi
       {value.status && value.status !== "none" && <i className={`ai-conversation-status ai-status-${value.status}`} title={`用户标记：${value.status === "working" ? "正在执行" : "已完成"}`} aria-label={`用户标记：${value.status === "working" ? "正在执行" : "已完成"}`} />}
     </button>
     {!selecting && !history.deleted && <details className="ai-conversation-menu" open={openMenu === value.id} onKeyDown={event => { if (event.key === "Escape") { setOpenMenu(null); event.currentTarget.querySelector("summary")?.focus(); } }}>
-      <summary aria-label={`管理对话：${value.title}`} title="置顶、分组与标记" onClick={event => { event.preventDefault(); setOpenMenu(openMenu === value.id ? null : value.id); }}><MoreHorizontal size={15} /></summary>
-      {openMenu === value.id && <div><button type="button" disabled={locked} onClick={() => { setOpenMenu(null); void organize(value.id, { pinned: !value.pinned }); }}>{value.pinned ? "取消置顶" : "置顶对话"}</button>
+      <summary aria-label={`管理对话：${value.title}`} title="重命名、置顶、分组与标记" onClick={event => { event.preventDefault(); setOpenMenu(openMenu === value.id ? null : value.id); }}><MoreHorizontal size={15} /></summary>
+      {openMenu === value.id && <div><button type="button" disabled={locked} onClick={event => { renameOrigin.current = event.currentTarget.closest("details")?.querySelector("summary") ?? null; setOpenMenu(null); setRenaming(value); }}>重命名</button>
+        <button type="button" disabled={locked} onClick={() => { setOpenMenu(null); void organize(value.id, { pinned: !value.pinned }); }}>{value.pinned ? "取消置顶" : "置顶对话"}</button>
         <label>移动到分组<select aria-label={`移动对话到分组：${value.title}`} value={value.groupId ?? ""} disabled={locked} onChange={event => { setOpenMenu(null); void organize(value.id, { groupId: event.target.value || null }); }}><option value="">未分组</option>{groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>
         <label>用户状态<select aria-label={`状态标记：${value.title}`} value={value.status ?? "none"} disabled={locked} onChange={event => void organize(value.id, { status: event.target.value as AiConversationOrganization["status"] })}><option value="none">无标记</option><option value="working">正在执行</option><option value="done">已完成</option></select></label>
         <label>颜色<select aria-label={`颜色标记：${value.title}`} value={value.color ?? "none"} disabled={locked} onChange={event => void organize(value.id, { color: event.target.value as AiConversationOrganization["color"] })}>{[["none", "无颜色"], ["blue", "蓝色"], ["green", "绿色"], ["amber", "橙色"], ["purple", "紫色"], ["red", "红色"]].map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label>
@@ -217,12 +233,14 @@ export function AiConversationHistory({ history, current, disabled, managementDi
   return <aside className="ai-conversations" aria-label="AI 对话历史" id="ai-conversation-history" hidden={hidden} inert={hidden}>
     <button type="button" onClick={onCreate} disabled={disabled}><Plus size={17} />新建导演对话</button>
     <p className="ai-caption">{projectName ? `新对话关联：${projectName}` : "可先选择项目，也可直接创作"}</p>
-    <div className="ai-history-toolbar"><span>{history.deleted ? "最近删除" : "导演对话"}</span><button type="button" aria-pressed={selecting} disabled={manageLocked} onClick={() => { setSelecting(value => !value); setSelected([]); }}><CheckSquare2 size={14} aria-hidden="true" />{selecting ? "完成" : "管理"}</button></div>
+    <div className="ai-history-toolbar"><span>{history.deleted ? "最近删除" : "导演对话"}</span><button type="button" aria-pressed={selecting} disabled={manageLocked} onClick={() => { setRenaming(null); setSelecting(value => !value); setSelected([]); }}><CheckSquare2 size={14} aria-hidden="true" />{selecting ? "完成" : "管理"}</button></div>
     <div className="ai-history-search"><Search size={14} aria-hidden="true" /><input ref={searchRef} type="search" maxLength={200}
       aria-label={searchScope === "groups" && !history.deleted ? "按名称搜索 AI 分组" : "按标题搜索 AI 对话"} placeholder={searchScope === "groups" && !history.deleted ? "搜索分组" : "搜索对话"} disabled={locked} value={searchText} onChange={event => searchScope === "groups" && !history.deleted ? setGroupQuery(event.target.value) : history.search(event.target.value)} />
       {!history.deleted && <select aria-label="搜索范围" value={searchScope} disabled={locked} onChange={event => { const scope = event.target.value as typeof searchScope; setSearchScope(scope); setGroupQuery(searchText); history.search(scope === "conversations" ? searchText : ""); }}><option value="conversations">对话</option><option value="groups">分组</option></select>}
     </div>
     {searchText && <button className="ai-history-clear" type="button" onClick={() => searchScope === "groups" && !history.deleted ? setGroupQuery("") : history.search("")}>清除搜索</button>}
+    {renaming && !history.deleted && !selecting && <AiConversationRename key={renaming.id} idPrefix="ai-history-conversation" label={`重命名对话：${renaming.title}`} title={renaming.title}
+      onSave={title => rename(renaming, title)} onClose={() => { setRenaming(null); (renameOrigin.current?.isConnected ? renameOrigin.current : searchRef.current)?.focus(); }} />}
     {!history.deleted && <><button type="button" className="ai-new-group" disabled={locked} onClick={() => setGroupEditor({ name: "" })}><FolderPlus size={14} />新建分组</button>
       {groupEditor && <form className="ai-group-editor" onSubmit={event => { event.preventDefault(); void changeGroup(groupEditor.id ? { action: "update", id: groupEditor.id, name: groupEditor.name } : { action: "create", name: groupEditor.name }); }}><input autoFocus maxLength={60} aria-label="分组名称" value={groupEditor.name} disabled={working} onChange={event => setGroupEditor({ ...groupEditor, name: event.target.value })} onKeyDown={event => { if (event.key === "Escape") setGroupEditor(null); }} placeholder="输入分组名称" /><div><button type="button" disabled={working} onClick={() => setGroupEditor(null)}>取消</button><button disabled={working || !groupEditor.name.trim()}>保存分组</button></div></form>}
       </>}
@@ -236,7 +254,7 @@ export function AiConversationHistory({ history, current, disabled, managementDi
     <p className="ai-caption ai-history-status" role="status" aria-label="对话列表状态">{history.loading ? "正在读取本机对话…" : `已显示 ${displayed.length} 个${searchingChats ? "匹配" : ""}对话`}</p>
     {history.error && <div className="ai-history-error"><p className="ai-error" role="alert">{history.error}</p><button type="button" disabled={history.loading} onClick={() => void history.refresh()}>重试加载对话</button></div>}
     {notice && <p className="ai-caption" role="status">{notice}</p>}{error && <p className="ai-error" role="alert">{error}</p>}
-    <button className="ai-history-trash-toggle" type="button" disabled={locked} onClick={() => { setSelecting(false); setSearchScope("conversations"); setGroupQuery(""); setOpenMenu(null); void history.showDeleted(!history.deleted); }}><Trash2 size={14} aria-hidden="true" />{history.deleted ? "返回对话" : "最近删除"}</button>
+    <button className="ai-history-trash-toggle" type="button" disabled={locked} onClick={() => { setRenaming(null); setSelecting(false); setSearchScope("conversations"); setGroupQuery(""); setOpenMenu(null); void history.showDeleted(!history.deleted); }}><Trash2 size={14} aria-hidden="true" />{history.deleted ? "返回对话" : "最近删除"}</button>
     {history.deleted && <p className="ai-caption">仅保存在本机，可恢复；不清理官网会话或素材文件。</p>}
     {deleting && <AiConversationDeleteDialog items={deleting} onConfirm={() => manage(deleting, true)} onClose={() => { setDeleting(null); searchRef.current?.focus(); }} />}
   </aside>;

@@ -39,21 +39,35 @@ app.whenReady().then(async () => {
     for (const job of core.listJobsByKind("generation").filter(job => job.status === "queued")) core.updateJob(job.id, { status: "running", platformTaskId: `official:fixture-${job.id}` });
   } });
   const plan = ai.generationPlans.save(id, { prompt: "长提示词。\n".repeat(5000), count: 1, materials: [], settings: { mode: "text-to-video" } }, 0);
+  core.syncPlatformCatalog({ workspaces: [original, selected].map((p, index) => ({ id: p.platformWorkspaceId, name: p.name + "空间", kind: "team", description: "", available: true, isCurrent: index === 0, sortOrder: index, lastSeenAt: "" })),
+    projects: [original, selected].map((p, index) => ({ id: p.platformProjectId, workspaceId: p.platformWorkspaceId, name: p.name, shortId: p.platformProjectId, remoteId: new URL(p.platformUrl).searchParams.get("projectId"), homeUrl: p.platformUrl, available: true, isCurrent: index === 0, sortOrder: index, lastSeenAt: "" })),
+    currentProjectId: original.platformProjectId, currentWorkspaceId: original.platformWorkspaceId, syncedAt: "", customerOptions: [], creationTypeOptions: [] });
+  core.selectGenerationProject(original.id);
   const originalBefore = core.getProject(original.id), selectedBefore = core.getProject(selected.id);
   const siblingBefore = store.getConversation(sibling);
   dialog.showMessageBox = async () => { dialogs++; throw Error("No extra generation confirmation expected"); };
   const window = new BrowserWindow({ width: 1440, height: 900, show: false, webPreferences: { preload: path.join(repo, "dist-electron/main/preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false } });
   const idle = { phase: "idle", label: "", detail: "", pendingCount: 0, current: null, total: null, startedAt: null };
-  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, {}, { kick() { throw Error("No actual worker allowed"); } }, {});
+  const official = {
+    clientSessionState: () => ({ source: "official-mcp", status: "logged-in", url: "", checkedAt: "" }),
+    status: async () => ({ connected: true }), boundConversation: () => null, knownConversations: () => [],
+    selectPlatformProject: async (catalogId, localId) => {
+      const p = core.listProjects().find(p => p.platformProjectId === catalogId && (!localId || p.id === localId));
+      assert.ok(p); remoteSwitches++; return core.selectGenerationProject(p.id);
+    },
+  };
+  registerIpcHandlers(window, core, { getAutomationState: () => idle, withAutomationViewport: action => action() }, {}, { kick() { throw Error("No actual worker allowed"); } }, {}, official, undefined,
+    action => ai.generationTargets.sharedSelection(action));
   const dispose = registerAiIpc(window, ai);
   ipcMain.handle(IPC.updateState, () => ({ status: "unsupported", currentVersion: "fixture", message: "isolated" }));
   ipcMain.handle(IPC.managedBackupState, () => ({ phase: "idle", message: "" }));
   let closed = false;
   globalThis.fixture = {
     initial: () => ({ id, sibling, selected: selected.id, plan }),
+    requestGeneration: () => ai.generationSubmissions.request(id, store.generationPlan(id).revision),
     stats: () => ({ conversation: store.getConversation(id), sibling: store.getConversation(sibling), siblingBefore, plan: store.generationPlan(id),
       messages: store.get(id).messages, original: core.getProject(original.id), originalBefore, selected: core.getProject(selected.id), selectedBefore,
-      submission: ai.generationSubmissions.latest(id), jobs: core.listJobs(), network, subprocesses, dialogs, remoteSwitches }),
+      submission: ai.generationSubmissions.latest(id), jobs: core.listJobs(), current: core.currentGenerationProject()?.id, network, subprocesses, dialogs, remoteSwitches }),
     shutdown: async () => { if (closed) return; closed = true; dispose(); await ai.shutdown(); db.close(); },
   };
   await window.loadFile(path.join(repo, "dist/index.html"));

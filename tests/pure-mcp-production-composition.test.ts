@@ -63,7 +63,9 @@ describe("pure MCP production composition", () => {
     const tree = source("main/ipc-handlers.ts");
     const register = tree.statements.find((node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === "registerIpcHandlers")!;
     expect(register.parameters.map(parameter => parameter.name.getText(tree))).toEqual([
-      "window", "service", "platform", "codexExtension", "worker", "typeSafe", "officialMcp", "activity",
+      "window", "service", "platform", "codexExtension", "worker", "typeSafe", "officialMcp", "activity", "selectTarget",
     ]);
+    expect(register.parameters.at(-1)?.getText(tree)).toContain("action: () => Promise<T>");
+    expect(source("main/main.ts").text).toContain("generationTargets!.sharedSelection(action)");
   });
 });

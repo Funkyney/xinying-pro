@@ -103,6 +103,16 @@ describe("official catalog projection preserves stable local identity", () => {
     expect(next.projects).toHaveLength(2); expect(next.projects.find(item => item.id === "old")).toMatchObject({ available: false, isCurrent: false });
     expect(next.currentProjectId).toBe("");
   });
+  it("puts newly discovered projects into the established exact-team workspace instead of creating a second tab", () => {
+    const previous = officialProjectCatalog([parsed("old")], empty(), [], "old", "before");
+    previous.workspaces[0].id = "legacy-workspace"; previous.projects[0].workspaceId = "legacy-workspace";
+    const before = structuredClone(previous);
+    const next = officialProjectCatalog([parsed("new"), parsed("old")], previous, [], "new", "after");
+    expect(next.workspaces).toHaveLength(1);
+    expect(next.projects.map(project => project.workspaceId)).toEqual(["legacy-workspace", "legacy-workspace"]);
+    expect(next.currentWorkspaceId).toBe("legacy-workspace"); expect(previous).toEqual(before);
+    expect(officialProjectCatalog([parsed("old"), parsed("new")], next, [], "old", "again").workspaces).toHaveLength(1);
+  });
   it("does not collapse different local catalog bindings into one remote project", () => {
     const local = (id: string) => ({ platformProjectId: id, platformWorkspaceId: "team", platformUrl: "https://blueaivideo.com/agentlab?projectId=remote-project&sessionId=kept" }) as Project;
     expect(() => officialProjectCatalog([parsed()], empty(), [local("a"), local("b")], "remote-project", "now")).toThrow("DIR_DRAFT_ALIASES");
@@ -111,5 +121,24 @@ describe("official catalog projection preserves stable local identity", () => {
     const previous = officialProjectCatalog([parsed("foreign")], empty(), [], "foreign", "before");
     const locals = [{ platformProjectId: "foreign", platformWorkspaceId: "team", platformUrl: "https://blueaivideo.com/avpAgent?projectId=remote-project&sessionId=s" }] as Project[];
     expect(() => officialProjectCatalog([parsed()], previous, locals, "remote-project", "after")).toThrow();
+  });
+  it.each(["商汤善惠 sensemart os发布会技术视频", "Meta參訪Ben show視頻"])("accepts the proven stale internal alias of %s, without changing inputs", name => {
+    const previous = officialProjectCatalog([{ ...parsed(), projectName: name }], empty(), [], "remote-project", "before");
+    previous.projects[0].id = "stable-catalog";
+    const locals = [{ id: "local", platformProjectId: "unclaimed-stale-alias", platformWorkspaceId: "team",
+      platformUrl: "https://blueaivideo.com/avpAgent?projectId=remote-project&sessionId=kept", prompt: "保留" }] as Project[];
+    const before = structuredClone({ previous, locals });
+    expect(officialProjectCatalog([parsed()], previous, locals, "remote-project", "after").projects[0].id).toBe("stable-catalog");
+    expect({ previous, locals }).toEqual(before);
+  });
+  it.each(["owner", "url", "claimed-alias", "missing-evidence"])("does not reconcile an alias with conflicting %s", kind => {
+    const previous = officialProjectCatalog([parsed()], empty(), [], "remote-project", "before");
+    previous.projects[0].id = "stable";
+    const local = { platformProjectId: "stale", platformWorkspaceId: kind === "owner" ? "other-team" : "team",
+      platformUrl: "https://blueaivideo.com/avpAgent?projectId=remote-project&sessionId=kept" } as Project;
+    if (kind === "url") previous.projects[0].homeUrl = "https://blueaivideo.com/home?projectId=other";
+    if (kind === "missing-evidence") previous.projects[0].homeUrl = "";
+    if (kind === "claimed-alias") previous.projects.push({ ...previous.projects[0], id: "stale", remoteId: "other", homeUrl: "https://blueaivideo.com/home?projectId=other" });
+    expect(() => officialProjectCatalog([parsed()], previous, [local], "remote-project", "after")).toThrow();
   });
 });

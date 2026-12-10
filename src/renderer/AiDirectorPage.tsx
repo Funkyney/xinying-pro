@@ -28,7 +28,7 @@ import { registerQuitDraft } from "./quit-drafts";
 import { AiPendingConversationEvents, aiEventConversation, applyAiConversationEvent, mergeAiConversationRead, mergeAiGenerationSubmission, mergeAiMessages } from "./ai-conversation-events";
 import "./ai-director.css";
 
-export function AiDirectorPage({ projectId, projectName, projectBinding, onSettings, onPlanApplied, onWorkbenchRestored, onGenerationStarted }: { projectId?: string; projectName?: string; projectBinding?: string; onSettings(): void; onPlanApplied?(result: AiGenerationPlanApplication): void | Promise<void>; onWorkbenchRestored?(result: AiWorkbenchRestoration): void | Promise<void>; onGenerationStarted?(result: AiGenerationSubmission): void | Promise<void> }) {
+export function AiDirectorPage({ projectId, projectName, projectBinding, sharedTargetActive, onSelectTarget = () => undefined, onSettings, onPlanApplied, onWorkbenchRestored, onGenerationStarted }: { projectId?: string; projectName?: string; projectBinding?: string; sharedTargetActive?: boolean; onSelectTarget?(): void; onSettings(): void; onPlanApplied?(result: AiGenerationPlanApplication): void | Promise<void>; onWorkbenchRestored?(result: AiWorkbenchRestoration): void | Promise<void>; onGenerationStarted?(result: AiGenerationSubmission): void | Promise<void> }) {
   const history = useAiConversationHistory();
   const historySearch = useRef<HTMLInputElement>(null);
   const workspaceElement = useRef<HTMLDivElement>(null);
@@ -135,7 +135,41 @@ export function AiDirectorPage({ projectId, projectName, projectBinding, onSetti
   const restoreScroll = useRef<{ id: string; height: number; top: number } | null>(null);
   const attachmentPicker = useRef<HTMLDetailsElement>(null);
   const composerSettings = useRef<HTMLDetailsElement>(null);
-  const busy = sending || Boolean(detail?.messages.some(message => message.status === "streaming"));
+  const [targetSyncing, setTargetSyncing] = useState(false);
+  const [targetSyncRetry, setTargetSyncRetry] = useState(0);
+  const replyBusy = sending || Boolean(detail?.messages.some(message => message.status === "streaming"));
+  const target = detail?.conversation.generationTarget;
+  const targetOutOfSync = Boolean(sharedTargetActive && detail && projectId && (target?.localProjectId !== projectId
+    || JSON.stringify([target?.platformUrl, target?.workspaceId, target?.catalogProjectId]) !== projectBinding));
+  const busy = replyBusy || targetSyncing || targetOutOfSync;
+  useEffect(() => {
+    if (!targetOutOfSync || replyBusy || attaching || !detail || detail.generationSubmission?.status === "running") { setTargetSyncing(false); return; }
+    let live = true;
+    setTargetSyncing(true);
+    const owner = detail;
+    let draft: AiPlanTargetDraft | undefined;
+    void Promise.resolve().then(() => {
+      if (!live) return null;
+      draft = planDraft.current?.id === owner.conversation.id ? planDraft.current.forTarget?.() : undefined;
+      return window.xinying.ai.followGenerationTarget(owner.conversation.id, {
+        expectedRevision: owner.conversation.targetRevision ?? 0,
+        expectedPlanRevision: draft?.revision ?? owner.generationPlan?.revision ?? 0, ...(draft ? { plan: draft.input } : {}),
+      });
+    }).then(value => {
+      if (!live || !value) return;
+      if (value.planSyncError) setError(`项目已同步，原方案保留但暂不能提交：${value.planSyncError}。可继续对话，调整素材后重新保存方案。`);
+      if (value.generationPlan) draft?.accept(value.generationPlan);
+      setDetail(current => {
+        if (current?.conversation.id !== owner.conversation.id || (current.conversation.targetRevision ?? 0) > value.revision) return current;
+        const next = { ...current, conversation: { ...current.conversation, projectId: value.conversation.projectId,
+          generationTarget: value.conversation.generationTarget, targetRevision: value.conversation.targetRevision } };
+        return value.generationPlan ? mergeGenerationPlan(next, value.generationPlan) : next;
+      });
+      void refreshList();
+    }).catch(cause => { if (live) setError(`生成目标同步未完成：${userFacingError(cause)}。聊天和方案保留。`); })
+      .finally(() => { if (live) setTargetSyncing(false); });
+    return () => { live = false; };
+  }, [detail?.conversation.id, projectId, projectBinding, sharedTargetActive, replyBusy, attaching, detail?.generationSubmission?.status, targetSyncRetry]);
   const setHistoryVisibility = (collapsed: boolean) => { setHistoryCollapsed(collapsed); localStorage.setItem("xinying:ai-history-collapsed", String(collapsed)); };
   useEffect(() => {
     let wide = window.innerWidth >= 1190;
@@ -503,7 +537,7 @@ export function AiDirectorPage({ projectId, projectName, projectBinding, onSetti
     <div ref={workspaceElement} style={columnWidths} data-history-collapsed={historyCollapsed} data-dock-open={Boolean(dockTab && detail)} className="ai-workspace ai-workspace-docked">
       {!historyCollapsed && <DirectorResizeHandle side="history" container={workspaceElement} />}
       {dockTab && detail && <DirectorResizeHandle side="dock" container={workspaceElement} />}
-      <AiConversationHistory history={history} current={detail?.conversation} hidden={historyCollapsed} disabled={sending || attaching || managingConversations} managementDisabled={busy || attaching || managingConversations || Boolean(status?.operationInProgress) || detail?.generationSubmission?.status === "running"} projectName={projectName} searchRef={historySearch} onCreate={() => void create()} onSelect={id => void load(id)} onManage={manageConversations} />
+      <AiConversationHistory history={history} current={detail?.conversation} hidden={historyCollapsed} disabled={sending || attaching || managingConversations} managementDisabled={busy || attaching || managingConversations || Boolean(status?.operationInProgress) || detail?.generationSubmission?.status === "running"} projectName={projectName} searchRef={historySearch} onCreate={() => void create()} onSelect={id => void load(id)} onManage={manageConversations} onRename={rename} />
       <section className="ai-chat" aria-label="导演对话" inert={managingConversations} aria-busy={managingConversations}>
         <header className="ai-chat-heading"><div>
           <button type="button" className="ai-icon-button" title={historyCollapsed ? "展开对话历史" : "收起对话历史"} aria-label="对话历史" aria-controls="ai-conversation-history" aria-expanded={!historyCollapsed} disabled={managingConversations} onClick={() => { setHistoryVisibility(!historyCollapsed); if (historyCollapsed) setHistoryFocus(value => value + 1); }}><PanelLeft size={18} /><span className="sr-only">对话历史</span></button>
@@ -517,25 +551,8 @@ export function AiDirectorPage({ projectId, projectName, projectBinding, onSetti
           </div></details>
         </div></header>
         {detail && renameOpen && <AiConversationRename key={`rename:${detail.conversation.id}`} title={detail.conversation.title} onSave={title => rename(detail.conversation.id, title)} onClose={() => { setRenameOpen(false); renameTrigger.current?.focus(); }} />}
-        {detail && <AiGenerationTargetPicker key={detail.conversation.id} conversation={detail.conversation} currentProjectId={projectId} currentProjectBinding={projectBinding}
-          planTargetRevision={detail.generationPlan?.targetRevision ?? (detail.generationPlan ? 0 : undefined)}
-          busy={busy || attaching || detail.generationSubmission?.status === "running"} beforeChange={flushDraft}
-          rebind={async (target, expectedRevision) => {
-            const owner = detailSnapshot.current;
-            if (!owner || owner.conversation.id !== detail.conversation.id) throw Error("当前对话已变化，未改绑");
-            const draft = planDraft.current?.id === owner.conversation.id ? planDraft.current.forTarget?.() : undefined;
-            const value = await window.xinying.ai.rebindGenerationTarget(owner.conversation.id, { target, expectedRevision,
-              expectedPlanRevision: draft?.revision ?? owner.generationPlan?.revision ?? 0, ...(draft ? { plan: draft.input } : {}) });
-            if (value.generationPlan) { draft?.accept(value.generationPlan); setDetail(current => mergeGenerationPlan(current, value.generationPlan!)); }
-            return value;
-          }} onChanged={conversation => {
-          // Choosing a target does not own the composer, title, Skill or file
-          // grant. Its receipt may have been captured before those changed.
-          setDetail(current => current?.conversation.id === conversation.id && (conversation.targetRevision ?? 0) >= (current.conversation.targetRevision ?? 0) ? {
-            ...current, conversation: { ...current.conversation, projectId: conversation.projectId, generationTarget: conversation.generationTarget,
-              targetRevision: conversation.targetRevision, updatedAt: laterTimestamp(current.conversation.updatedAt, conversation.updatedAt) },
-          } : current); void refreshList();
-        }} />}
+        {detail && <AiGenerationTargetPicker conversation={detail.conversation} busy={replyBusy || targetSyncing || attaching || detail.generationSubmission?.status === "running"} onSelect={onSelectTarget} />}
+        {targetOutOfSync && <p className="ai-caption" role="status">{targetSyncing ? "正在同步当前项目，聊天和方案保留…" : "当前项目尚未同步到导演"}{!targetSyncing && <button type="button" onClick={() => setTargetSyncRetry(value => value + 1)}>重新同步</button>}</p>}
         <div className="ai-transcript-area"><div className="ai-transcript" ref={transcript} role="log" aria-label="对话内容" aria-live="polite" onScroll={event => {
           const element = event.currentTarget; pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
           if (pinned.current) setNewMessages(false);

@@ -177,7 +177,8 @@ function createWindow(): void {
   });
   // The external Codex integration is optional and changes only after an
   // explicit action on its settings page. The built-in engine is independent.
-  registerIpcHandlers(mainWindow, service, platformManager, codexExtension, worker, typeSafe, officialMcp, appActivity);
+  registerIpcHandlers(mainWindow, service, platformManager, codexExtension, worker, typeSafe, officialMcp, appActivity,
+    action => aiDirector!.generationTargets!.sharedSelection(action));
   removeAiIpc = registerAiIpc(mainWindow, aiDirector, appActivity);
   // Begin before renderer status reads. No network wait in window startup;
   // the service owns progress, failure and its shutdown drain.

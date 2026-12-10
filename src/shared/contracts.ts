@@ -122,6 +122,8 @@ export interface PlatformProject {
   remoteId: string;
   /** Exact team identity from the official directory, not a local workspace alias. */
   remoteTeamId?: string;
+  /** Exact organization identity when provided by the official directory. */
+  remoteGroupId?: string;
   homeUrl: string;
   available: boolean;
   isCurrent: boolean;
@@ -638,6 +640,7 @@ export interface SessionState {
 }
 
 export interface DashboardSnapshot {
+  generationProjectId?: string;
   projects: Project[];
   jobs: Job[];
   portraits: PortraitAsset[];
@@ -939,6 +942,7 @@ export interface XinyingApi {
     remove(id: string): Promise<void>;
   };
   platformProjects: {
+    select(projectId: string, localProjectId?: string): Promise<Project>;
     catalog(): Promise<PlatformCatalogSnapshot>;
     sync(): Promise<PlatformCatalogSnapshot>;
     conversations(projectId: string): Promise<PlatformConversation[]>;

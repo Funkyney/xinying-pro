@@ -201,8 +201,10 @@ export interface AiGenerationTargetState {
   workbenchTarget: AiGenerationTarget | null;
   /** Current app-header selection, resolved locally by the host. Not adopted implicitly. */
   selectedTarget?: AiGenerationTarget | null;
-  /** Only present in an explicit rebind receipt. */
+  /** Present in a shared-target follow or compatibility rebind receipt. */
   generationPlan?: AiGenerationPlan | null;
+  /** Target followed, but the old editable plan requires source/settings repair. */
+  planSyncError?: string;
   matchesWorkbench: boolean;
   revision: number;
   projects: Array<{ id: string; name: string; bound: boolean }>;
@@ -606,6 +608,7 @@ export interface AiApi {
   changeCreativeContext(conversationId: string, input: import("./ai-creative-context").AiCreativeContextChange): Promise<import("./ai-creative-context").AiCreativeContext>;
   generationTarget(conversationId: string, selectedProjectId?: string): Promise<AiGenerationTargetState>;
   rebindGenerationTarget(conversationId: string, input: AiGenerationTargetRebindInput): Promise<AiGenerationTargetState>;
+  followGenerationTarget(conversationId: string, input: Omit<AiGenerationTargetRebindInput, "target">): Promise<AiGenerationTargetState>;
   selectGenerationProject(conversationId: string, projectId: string | null, expectedRevision: number): Promise<AiGenerationTargetState>;
   generationProjects(conversationId: string, query?: string, page?: number): Promise<import("./contracts").OfficialMcpProjectPage>;
   selectOfficialGenerationProject(conversationId: string, contextRef: string, expectedRevision: number): Promise<AiGenerationTargetState>;

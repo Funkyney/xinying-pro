@@ -24,13 +24,46 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   db = new XinyingDatabase(":memory:"); store = new AiStore(db, { available: () => false, encrypt: x => x, decrypt: x => x });
   chatId = store.create().conversation.id; store.update(chatId, { title: "正在创作的歌曲", draft: "不动草稿" });
-  api = { conversationHistory: vi.fn(async value => store.history(value)), organizeConversation: vi.fn(async (id, value) => store.organizeConversation(id, value)), changeConversationGroup: vi.fn(async value => store.changeConversationGroup(value)) } as unknown as AiApi;
+  api = { conversationHistory: vi.fn(async value => store.history(value)), updateConversation: vi.fn(async (id, value) => store.update(id, value)), organizeConversation: vi.fn(async (id, value) => store.organizeConversation(id, value)), changeConversationGroup: vi.fn(async value => store.changeConversationGroup(value)) } as unknown as AiApi;
   window.xinying = { ai: api } as XinyingApi;
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); db.close(); vi.unstubAllGlobals(); });
 const menu = async (label = "管理对话：正在创作的歌曲") => act(async () => host.querySelector<HTMLElement>(`summary[aria-label='${label}']`)!.click());
 describe("director sidebar organization controls", () => {
+  it("renames an older grouped conversation from its menu while preserving its draft and organization", async () => {
+    store.changeConversationGroup({ action: "create", name: "歌曲企划" });
+    const group = store.conversationGroups()[0];
+    store.organizeConversation(chatId, { groupId: group.id, pinned: true, status: "working", color: "purple" });
+    for (let i = 0; i < 52; i++) store.organizeConversation(store.create().conversation.id, { pinned: true });
+    expect(store.history().items.some(item => item.id === chatId)).toBe(false);
+    await act(async () => root.render(createElement(Harness)));
+    await act(async () => host.querySelector<HTMLButtonElement>("[aria-label='展开分组：歌曲企划']")!.click());
+    await menu(); await click("重命名");
+    const name = host.querySelector<HTMLInputElement>("#ai-history-conversation-name")!;
+    expect(document.activeElement).toBe(name); expect(name.value).toBe("正在创作的歌曲");
+    act(() => edit("#ai-history-conversation-name", "  JIN 单人演唱  ")); await click("保存名称");
+    expect(api.updateConversation).toHaveBeenCalledExactlyOnceWith(chatId, { title: "JIN 单人演唱" });
+    expect(store.get(chatId).conversation.draft).toBe("不动草稿");
+    expect(store.history({ groupId: group.id }).items[0]).toMatchObject({ title: "JIN 单人演唱", groupId: group.id, pinned: true, status: "working", color: "purple" });
+    expect(host.querySelector("#ai-history-conversation-rename")).toBeNull();
+    expect(host.querySelector("[aria-label='歌曲企划中的对话'] .ai-conversation-open")?.textContent).toBe("JIN 单人演唱");
+    expect(store.conversationGroups()[0].count).toBe(1);
+  });
+  it("keeps a failed sidebar rename editable and cancels without a write", async () => {
+    await act(async () => root.render(createElement(Harness))); await menu(); await click("重命名");
+    act(() => edit("#ai-history-conversation-name", "暂存的新名称"));
+    vi.mocked(api.updateConversation).mockRejectedValueOnce(Error("名称保存失败")); await click("保存名称");
+    expect(host.querySelector("[role='alert']")?.textContent).toBe("名称保存失败");
+    expect(host.querySelector<HTMLInputElement>("#ai-history-conversation-name")!.value).toBe("暂存的新名称");
+    expect(store.get(chatId).conversation.title).toBe("正在创作的歌曲");
+    await click("保存名称"); expect(store.get(chatId).conversation.title).toBe("暂存的新名称");
+    await menu("管理对话：暂存的新名称"); await click("重命名");
+    act(() => edit("#ai-history-conversation-name", "不要保存"));
+    act(() => host.querySelector("#ai-history-conversation-name")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(host.querySelector("#ai-history-conversation-rename")).toBeNull(); expect(api.updateConversation).toHaveBeenCalledTimes(2);
+    expect(store.get(chatId).conversation.title).toBe("暂存的新名称");
+  });
   it("creates, quickly renames and pins a group; moves chats through an accessible select and keeps exact drafts", async () => {
     await act(async () => root.render(createElement(Harness))); await click("新建分组");
     act(() => edit("[aria-label='分组名称']", "音乐企划")); await click("保存分组");

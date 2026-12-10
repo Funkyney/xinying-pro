@@ -168,6 +168,8 @@ const IPC = {
   websiteHistoryReuse: "website-history:reuse",
   websiteHistoryCopy: "website-history:copy",
   platformProjectsOpen: "platform-projects:open",
+  platformProjectsSelect: "platform-projects:select",
+  aiGenerationTargetFollow: "ai:generation-target-follow",
   platformProjectsCreate: "platform-projects:create",
   referencesList: "references:list",
   referencesPickAdd: "references:pick-add",
@@ -303,6 +305,7 @@ const api: XinyingApi = {
   ai: {
     generationTarget: (id, selectedProjectId) => ipcRenderer.invoke(IPC.aiGenerationTarget, id, selectedProjectId),
     rebindGenerationTarget: (id, input) => ipcRenderer.invoke(IPC.aiGenerationTargetRebind, id, input),
+    followGenerationTarget: (id, input) => ipcRenderer.invoke(IPC.aiGenerationTargetFollow, id, input),
     selectGenerationProject: (id, projectId, revision) => ipcRenderer.invoke(IPC.aiGenerationProjectSelect, id, projectId, revision),
     generationProjects: (id, query, page) => ipcRenderer.invoke(IPC.aiGenerationProjects, id, query, page),
     selectOfficialGenerationProject: (id, contextRef, revision) => ipcRenderer.invoke(IPC.aiGenerationOfficialProjectSelect, id, contextRef, revision),
@@ -465,6 +468,7 @@ const api: XinyingApi = {
     remove: (id: string) => ipcRenderer.invoke(IPC.projectsRemove, id),
   },
   platformProjects: {
+    select: (projectId: string, localProjectId?: string) => ipcRenderer.invoke(IPC.platformProjectsSelect, projectId, localProjectId),
     catalog: () => ipcRenderer.invoke(IPC.platformProjectsCatalog),
     sync: () => ipcRenderer.invoke(IPC.platformProjectsSync),
     conversations: (projectId: string) => ipcRenderer.invoke(IPC.platformProjectsConversations, projectId),

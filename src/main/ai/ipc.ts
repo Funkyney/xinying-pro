@@ -21,7 +21,6 @@ import { aiProjectMediaSelectionSchema, aiProjectResultDownloadSchema } from "./
 import { seedanceEvaluationInputSchema } from "./seedance-evaluation";
 import { generationTargetDescription } from "../../shared/ai-generation-target-label";
 import { REFERENCE_FILE_EXTENSIONS } from "../../shared/reference-formats";
-import { revealAppWindow } from "../app-window-visibility";
 import { AiFullAccessController } from "./full-access";
 import { aiQuickGenerationSchema } from "./quick-generation";
 import { hasAiFullAccess } from "../../shared/ai-access";
@@ -55,7 +54,7 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
     async signal => {
       assertTranscriptionWindow();
       const response = await dialog.showMessageBox(window, { type: "warning", title: "完全访问", message: "开启本对话的完全访问？",
-        detail: "AI 可按你的聊天指令直接访问本机各磁盘的普通文件和文件夹，不再逐个目录授权。读取的文字、图片及视频抽帧会发送给已配置的模型服务。\n\n需要理解歌曲或台词时，也允许使用已配置 API 的 gpt-transcribe 辅助音轨转写，会单独消耗 API 额度，无需每份音频再确认；这不代表完整理解旋律或音色。请只分析你有权使用的资料。\n\n不会自动扫描全盘。密钥、凭据和浏览器数据仍禁止访问，不绕过操作系统权限。删除、覆盖、执行脚本和心影付费生成仍需单独确认。\n\n授权仅保存在当前 AI 对话，关闭输入框下方的开关即撤销后续文件读取与云端分析；已发送的内容无法撤回。",
+        detail: "AI 可按你的聊天指令直接访问本机各磁盘的普通文件和文件夹，不再逐个目录授权。读取的文字、图片及视频抽帧会发送给已配置的模型服务。\n\n需要理解歌曲或台词时，也允许使用已配置 API 的 gpt-transcribe 辅助音轨转写，会单独消耗 API 额度，无需每份音频再确认；这不代表完整理解旋律或音色。请只分析你有权使用的资料。\n\n不会自动扫描全盘。密钥、凭据和浏览器数据仍禁止访问，不绕过操作系统权限。删除、覆盖和执行脚本仍需单独确认。用户明确提出的心影生成请求将直接提交，可能计费，不再弹出二次费用确认。\n\n授权仅保存在当前 AI 对话，关闭输入框下方的开关即撤销后续文件读取与云端分析；已发送的内容无法撤回。",
         buttons: ["取消", "开启完全访问与素材分析"], defaultId: 0, cancelId: 0, signal });
       assertTranscriptionWindow(); return !signal.aborted && response.response === 1;
     });
@@ -89,19 +88,13 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
       buttons: ["取消", "仅批准本次音频上传与转写"], defaultId: 0, cancelId: 0, signal });
     assertTranscriptionWindow(); return !signal.aborted && result.response === 1;
   });
-  const releaseGenerationConfirmation = ai.generationSubmissions?.setConfirmation(async (plan, signal, repeat) => {
+  const releaseGenerationConfirmation = ai.generationSubmissions?.setConfirmation(async (_plan, signal) => {
     if (disposed || window.isDestroyed() || signal.aborted) return false;
-    // A hidden/minimized owner can leave a paid confirmation invisible indefinitely.
-    // Reveal only the existing window; this never supplies an approval response.
-    if (!revealAppWindow(window)) return false;
-    const settings = plan.manifest.settings;
-    // Only model-initiated requests need an approval here. Human plan-card
-    // clicks submit directly. Never put unbounded prompts/paths in OS alerts.
-    const response = await dialog.showMessageBox(window, { type: "warning", title: "确认心影生成（可能扣费）",
-      message: `AI 导演申请生成 ${plan.manifest.count} 条${repeat ? "（新批次）" : ""}`,
-      detail: `项目：${plan.target.name.slice(0, 80)}\n模型：${(settings?.modelName ?? plan.project.modelName).slice(0, 80)}\n方案 v${plan.revision} · 素材 ${plan.manifest.materials.length} 项\n\n完整提示词、素材和目标见右侧生成方案。确认仅批准本版本通过官方 MCP 上传与生成，可能扣费；不改变通用文件权限，不自动重提。`,
-      buttons: ["取消", repeat ? "确认再生成一批" : "确认上传并生成"], defaultId: 0, cancelId: 0, signal });
-    return !disposed && !window.isDestroyed() && !signal.aborted && response.response === 1;
+    // Standing direct-generation policy: an explicit generation request goes
+    // straight through the app-owned gate. The model still cannot provide an
+    // approval flag, replace the frozen plan or bypass owner/source checks.
+    assertTranscriptionWindow();
+    return !signal.aborted;
   });
   const releaseScriptConfirmation = ai.workspace.setScriptConfirmation(async (script, signal) => {
     if (window.isDestroyed()) throw new Error("主窗口已关闭，未运行脚本");
@@ -232,6 +225,13 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
   });
   const targets = () => { if (!ai.generationTargets) throw new Error("生成目标服务尚未就绪"); return ai.generationTargets; };
   handle(IPC.aiGenerationTarget, (value, selectedProjectId) => targets().state(id.parse(value), selectedProjectId === undefined ? undefined : id.parse(selectedProjectId)));
+  handle(IPC.aiGenerationTargetFollow, (value, raw) => {
+    const version = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1);
+    const input = z.object({ expectedRevision: version, expectedPlanRevision: version, plan: aiGenerationPlanInputSchema.optional() }).strict().parse(raw);
+    assertTranscriptionWindow();
+    if (!ai.generationPlans) throw Error("生成方案服务尚未就绪");
+    return targets().followCurrent(id.parse(value), input, ai.generationPlans);
+  });
   handle(IPC.aiGenerationTargetRebind, (value, raw) => {
     const conversationId = id.parse(value), version = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1);
     const input = z.object({ expectedRevision: version, expectedPlanRevision: version, plan: aiGenerationPlanInputSchema.optional(),
@@ -550,11 +550,8 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
     if (!ai.chatGenerations) throw Error("聊天生成结果服务尚未就绪");
     const input = aiChatResultReuseSchema.parse(raw), epoch = quickWindowEpoch;
     const check = () => { assertTranscriptionWindow(); if (quickWindowEpoch !== epoch) throw Error("原页面已变化，未继续重新编辑"); };
-    return ai.chatGenerations.reedit(id.parse(value), id.parse(submission), resultIdSchema.parse(result), input, async detail => {
-      check(); if (!revealAppWindow(window)) return false;
-      const response = await dialog.showMessageBox(window, { type: "warning", title: "确认图片重新编辑（可能扣费）", message: "按以下方案创建新的图片生成任务？",
-        detail, buttons: ["取消", "确认生成"], defaultId: 0, cancelId: 0, noLink: true });
-      check(); return response.response === 1;
+    return ai.chatGenerations.reedit(id.parse(value), id.parse(submission), resultIdSchema.parse(result), input, async () => {
+      check(); return true;
     }, check);
   });
   handle(IPC.aiChatGenerationEditReference, (value, submission, result, requestId, source) => {
@@ -572,11 +569,8 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
       aspectRatio: z.string().min(1).max(20), resolution: z.string().min(1).max(20) }).strict().parse(rawInput);
     const originalEpoch = quickWindowEpoch;
     const check = () => { assertTranscriptionWindow(); if (quickWindowEpoch !== originalEpoch) throw Error("原页面已变化，未继续改图"); };
-    return ai.chatGenerations.quickEdit(id.parse(value), id.parse(submission), resultIdSchema.parse(result), input, async detail => {
-      check(); if (!revealAppWindow(window)) return false;
-      const response = await dialog.showMessageBox(window, { type: "warning", title: "确认改图（可能扣费）", message: "以当前图片为参考，生成一张新图？",
-        detail, buttons: ["取消", "确认上传原图并生成"], defaultId: 0, cancelId: 0 });
-      check(); return response.response === 1;
+    return ai.chatGenerations.quickEdit(id.parse(value), id.parse(submission), resultIdSchema.parse(result), input, async () => {
+      check(); return true;
     }, check);
   });
   const chatDownloads = new Set<string>();
@@ -614,12 +608,9 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
   handle(IPC.aiGenerationSubmissionContinue, async (value, submission, confirm) => {
     const conversationId = id.parse(value), submissionId = id.parse(submission); z.literal(true).parse(confirm);
     if (!ai.generationSubmissions) throw new Error("生成执行器尚未启用");
+    assertTranscriptionWindow();
     const preview = ai.generationSubmissions.continuationToken(conversationId, submissionId);
-    if (!revealAppWindow(window)) throw new Error("主窗口已关闭，未继续原批次");
-    const response = await dialog.showMessageBox(window, { type: "warning", title: "继续原批次（可能扣费）", message: `只继续原批次中从未发送的 ${preview.count} 条`,
-      detail: `${generationTargetDescription(preview.submission.target)}\n沿用原批准的提示词、素材顺序和参数，不使用后来编辑的方案。\n已确认的 ${preview.submission.count - preview.count} 条不会重跑，不创建新批次。剩余条目提交可能产生心影费用。\n曾发送但回执未知的任务不能通过此入口重试。`,
-      buttons: ["取消", `确认继续剩余 ${preview.count} 条`], defaultId: 0, cancelId: 0 });
-    if (response.response !== 1 || window.isDestroyed()) throw new Error("已取消继续，未上传或提交剩余条目");
+    assertTranscriptionWindow();
     return ai.generationSubmissions.continue(conversationId, submissionId, preview.token);
   });
   handle(IPC.aiGenerationPlanSubmit, async (value, version, confirm) => {

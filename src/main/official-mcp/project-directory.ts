@@ -1,6 +1,7 @@
 import { AppError } from "../../core/errors";
 import type { OfficialMcpProject, OfficialMcpProjectPage, PlatformCatalogSnapshot, Project } from "../../shared/contracts";
 import { generationRequestIdentity } from "../../shared/generation-receipt-target";
+import { establishedOfficialTeamWorkspace } from "../../shared/platform-workspace-groups";
 
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown, limit: number, empty = false): value is string => typeof value === "string"
@@ -103,9 +104,20 @@ export function officialProjectCatalog(items: OfficialMcpProject[], previous: Pl
     if (localIds.size > 1 || localWorkspaceIds.size > 1) throw invalid("DRAFT_ALIASES", "同一官方项目的本地草稿存在不同目录绑定，需要核对映射", diagnostic);
     const old = matches[0] ?? previous.projects.find(value => localIds.has(value.id));
     const projectId = old?.id || [...localIds][0] || item.projectId;
-    if (old && localIds.size && !localIds.has(old.id) || old?.remoteId && old.remoteId !== item.projectId
+    // Old installations could assign a second internal alias to a draft of
+    // the SAME official project. Only reconcile an unclaimed alias when both
+    // independently recorded remote identities and the workspace agree.
+    const aliasesSameProject = old && matches.length === 1 && bound.length > 0
+      && old.remoteId === item.projectId && generationRequestIdentity(old.homeUrl)?.projectId === item.projectId
+      && (!old.remoteTeamId || old.remoteTeamId === item.teamId)
+      && localWorkspaceIds.size === 1 && localWorkspaceIds.has(old.workspaceId)
+      && [...localIds].every(id => id === old.id || !previous.projects.some(value => value.id === id));
+    if (old && localIds.size && !localIds.has(old.id) && !aliasesSameProject || old?.remoteId && old.remoteId !== item.projectId
+      || old?.homeUrl && generationRequestIdentity(old.homeUrl)?.projectId !== item.projectId
       || projects.some(value => value.id === projectId && value.id !== old?.id)) throw invalid("PROJECT_MAPPING", "本地项目编号与官方项目映射冲突", diagnostic);
-    const workspaceId = old?.workspaceId || [...localWorkspaceIds][0] || item.teamId || `official-private:${item.groupId}`;
+    const workspaceId = old?.workspaceId || [...localWorkspaceIds][0]
+      || establishedOfficialTeamWorkspace({ ...previous, workspaces, projects }, item.teamId, item.groupId)
+      || item.teamId || `official-private:${item.groupId}`;
     if (!item.teamId && !item.groupId) throw invalid("WORKSPACE_MISSING", "官方项目缺少所属空间标识", diagnostic);
     if (old && localWorkspaceIds.size && !localWorkspaceIds.has(old.workspaceId)) throw invalid("WORKSPACE_MAPPING", "本地草稿与旧目录的空间映射冲突", diagnostic);
     const owner = JSON.stringify([item.groupId, item.teamId]);
@@ -117,7 +129,7 @@ export function officialProjectCatalog(items: OfficialMcpProject[], previous: Pl
     const nextWorkspace = { id: workspaceId, name: item.teamName || (kind === "personal" ? "个人空间" : item.teamId), kind,
       description: item.groupName, available: true, isCurrent: false, sortOrder: workspace?.sortOrder ?? workspaces.length, lastSeenAt: checkedAt };
     if (workspace) Object.assign(workspace, nextWorkspace); else workspaces.push(nextWorkspace);
-    const next = { id: projectId, workspaceId, name: item.projectName, shortId: old?.shortId || item.projectId.slice(0, 8), remoteId: item.projectId, remoteTeamId: item.teamId,
+    const next = { id: projectId, workspaceId, name: item.projectName, shortId: old?.shortId || item.projectId.slice(0, 8), remoteId: item.projectId, remoteTeamId: item.teamId, remoteGroupId: item.groupId,
       homeUrl: `https://blueaivideo.com/home?projectId=${encodeURIComponent(item.projectId)}`, available: true,
       isCurrent: false, sortOrder: old?.sortOrder ?? previous.projects.length + index, lastSeenAt: checkedAt };
     const existing = projects.find(value => value.id === projectId);

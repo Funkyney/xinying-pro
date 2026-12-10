@@ -87,7 +87,7 @@ app.whenReady().then(async () => {
   const worker = new JobWorker(core, official);
   const ai = new AiDirectorService(new AiStore(db, { available: () => false, encrypt: deny, decrypt: deny }), new AiRuntime(path.join(temporary, "ai")), undefined, core);
   const window = new BrowserWindow({ show: false, width: 1440, height: 1000, webPreferences: { preload: path.join(repo, "dist-electron/main/preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
-  dialog.showMessageBox = async (_window, options) => { assert.equal(options.title, "确认样片升级（可能扣费）"); assert.equal(options.defaultId, 0); assert.equal(options.cancelId, 0); dialogs++; return { response }; };
+  dialog.showMessageBox = async () => { dialogs++; throw Error("Direct generation must not open a confirmation dialog"); };
   const idle = { phase: "idle", label: "", detail: "", pendingCount: 0, current: null, total: null, startedAt: null };
   registerIpcHandlers(window, core, { getAutomationState: () => idle, isVisible: () => false, setBounds() {}, hide() {}, cancelLogin() {} }, {}, worker, {}, official);
   const dispose = registerAiIpc(window, ai);

@@ -59,8 +59,8 @@ const ownedPreflightNotSent = (job: Job, batch: Job[]): boolean => {
 
 type GenerationConfirmation = (plan: AiGenerationPlan, signal: AbortSignal, repeat?: true) => Promise<boolean>;
 
-/** Approval stays app-owned. A model may REQUEST the same native confirmation
- * as the plan card, never approve it. Both use the existing director runner. */
+/** Submission authorization stays app-owned. Explicit generation requests use
+ * the host's standing policy, never a model-supplied approval flag. Both use the existing director runner. */
 export class AiGenerationSubmissionService {
   private readonly active = new Map<string, { abort: AbortController; done: Promise<void> }>();
   private closing = false;
@@ -82,7 +82,7 @@ export class AiGenerationSubmissionService {
   hasConfirmation(): boolean { return Boolean(this.confirmation && !this.confirmation.abort.signal.aborted && !this.closing); }
   isBusy(): boolean { return Boolean(this.active.size || this.pendingApproval || this.recovering.size); }
 
-  /** Model requests require cancel-default human approval. Explicit plan-card
+  /** Model requests use an app-owned direct-generation policy. Explicit plan-card
    * clicks use submitFromUser instead, never a model-supplied approval flag. */
   async request(conversationId: string, revision: number, signal?: AbortSignal, assertOwner: () => void = () => undefined): Promise<AiGenerationSubmission> {
     return this.requestIntent(conversationId, revision, signal, assertOwner);
@@ -121,13 +121,13 @@ export class AiGenerationSubmissionService {
     if (this.closing) throw new Error("APP 正在退出，不能申请生成");
     const existing = previous ? this.repeated(conversationId, revision, previous) : this.existing(conversationId, revision);
     if (existing) return existing;
-    if (this.pendingApproval) throw new Error("正在等待原生生成确认，请完成原请求，不重复申请");
+    if (this.pendingApproval) throw new Error("正在处理原生成请求，请等待原请求，不重复申请");
     const registration = this.confirmation;
-    if (!registration || registration.abort.signal.aborted) throw new Error("主窗口的原生生成确认尚未就绪，未上传或提交");
+    if (!registration || registration.abort.signal.aborted) throw new Error("主窗口的生成提交通道尚未就绪，未上传或提交");
     const combined = AbortSignal.any([registration.abort.signal, ...(signal ? [signal] : [])]);
     const guard = () => {
       throwIfAiAborted(combined); assertOwner();
-      if (this.closing || this.confirmation !== registration) throw new Error("原生生成确认已失效，未上传或提交");
+      if (this.closing || this.confirmation !== registration) throw new Error("生成提交通道已失效，未上传或提交");
     };
     const operation = Promise.resolve().then(async () => {
       guard();

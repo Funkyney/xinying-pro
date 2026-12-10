@@ -487,6 +487,49 @@ export class XinyingService {
     return normalized;
   }
 
+  /** Commit proven same-remote catalog aliases with the complete directory.
+   * Only mutable draft metadata changes; receipts, jobs and plans are frozen. */
+  reconcileOfficialCatalog(catalog: PlatformCatalogSnapshot): PlatformCatalogSnapshot {
+    return this.database.transaction(() => {
+      for (const project of this.listProjects()) {
+        const remoteId = remoteProjectIdFromUrl(project.platformUrl);
+        const matches = catalog.projects.filter(entry => entry.available && entry.remoteId === remoteId);
+        if (matches.length !== 1) continue;
+        const canonical = matches[0];
+        if (canonical.workspaceId === project.platformWorkspaceId && canonical.id !== project.platformProjectId) {
+          if (catalog.projects.some(entry => entry.id === project.platformProjectId)) throw new AppError("INVALID_PLATFORM_CATALOG", "项目别名已被其他目录占用，未修改绑定");
+          this.database.db.prepare("UPDATE projects SET platform_project_id = ? WHERE id = ?").run(canonical.id, project.id);
+          // Library grouping is a mutable index, not the immutable request
+          // snapshot. Keep old cached team/personal results visible after repair.
+          this.database.db.prepare("UPDATE platform_results SET platform_project_id = ? WHERE project_id = ? AND platform_project_id = ?")
+            .run(canonical.id, project.id, project.platformProjectId);
+        }
+      }
+      return this.syncPlatformCatalog(catalog);
+    });
+  }
+
+  currentGenerationProject(): Project | null {
+    const row = this.database.db.prepare("SELECT value_json FROM settings WHERE key = 'current_generation_project'").get() as { value_json: string } | undefined;
+    if (!row) {
+      // Upgrade the former catalog selection without guessing by name or
+      // making a network/context change. The first explicit click persists it.
+      const catalog = this.getPlatformCatalog(), selected = catalog.projects.find(item => item.id === catalog.currentProjectId);
+      if (!selected) return null;
+      return this.listProjects().find(item => item.platformProjectId === selected.id
+        || Boolean(selected.remoteId && remoteProjectIdFromUrl(item.platformUrl) === selected.remoteId)) ?? null;
+    }
+    try { const id: unknown = JSON.parse(row.value_json); return typeof id === "string" ? this.getProject(id) : null; } catch { return null; }
+  }
+
+  /** Human selection, shared by workbench and Director. Never creates a session. */
+  selectGenerationProject(id: string): Project {
+    const project = this.getProject(id);
+    this.database.db.prepare("INSERT INTO settings (key, value_json, updated_at) VALUES ('current_generation_project', ?, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at")
+      .run(JSON.stringify(project.id), now());
+    return project;
+  }
+
   bindPlatformProject(binding: PlatformProjectBinding): Project {
     const catalog = this.getPlatformCatalog();
     const workspaces = catalog.workspaces.map((item) => item.id === binding.workspace.id ? binding.workspace : item);

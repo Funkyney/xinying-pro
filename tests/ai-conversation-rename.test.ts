@@ -25,6 +25,17 @@ describe("local AI conversation title editor", () => {
     expect(input().maxLength).toBe(120); set("  新的宣传片  "); await submit();
     expect(save).toHaveBeenCalledExactlyOnceWith("新的宣传片"); expect(close).toHaveBeenCalledOnce(); expect(prompt).not.toHaveBeenCalled();
   });
+  it("keeps the sidebar editor's label, help and error IDs independent of the header editor", async () => {
+    act(() => root.render(createElement("div", null,
+      createElement(AiConversationRename, { title: "当前对话", onSave: save, onClose: close }),
+      createElement(AiConversationRename, { title: "另一条对话", idPrefix: "ai-history-conversation", label: "重命名对话：另一条对话", onSave: save, onClose: close }))));
+    const ids = [...host.querySelectorAll("[id]")].map(element => element.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const sidebar = host.querySelector<HTMLInputElement>("#ai-history-conversation-name")!;
+    expect(host.querySelector<HTMLLabelElement>(`label[for='${sidebar.id}']`)?.control).toBe(sidebar);
+    expect(sidebar.getAttribute("aria-describedby")).toBe("ai-history-conversation-name-note");
+    expect(host.querySelector("#ai-history-conversation-rename")?.getAttribute("aria-label")).toBe("重命名对话：另一条对话");
+  });
   it("cancels with Escape without saving or sending", () => {
     set("不保存的修改"); act(() => input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
     expect(close).toHaveBeenCalledOnce(); expect(save).not.toHaveBeenCalled();

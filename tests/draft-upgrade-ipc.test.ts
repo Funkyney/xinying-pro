@@ -19,9 +19,10 @@ describe("draft upgrades have a trusted, cancel-default native paid boundary", (
     registerIpcHandlers(window, {} as any, {} as any, {} as any, {} as any, {} as any, official);
   });
   const invoke = (value = event) => state.handlers.get(IPC.resultsUpgradeDraft)!(value, input);
-  it("does not queue anything when cancelled", async () => {
-    expect(await invoke()).toBeNull(); expect(official.enqueueDraftUpgrade).not.toHaveBeenCalled();
-    expect(state.confirm.mock.calls[0][1]).toMatchObject({ defaultId: 0, cancelId: 0 });
+  it("queues an explicitly requested upgrade without a second paid dialog", async () => {
+    expect(await invoke()).toEqual({ id: "upgrade-job" });
+    expect(official.enqueueDraftUpgrade).toHaveBeenCalledExactlyOnceWith("opaque-main-only");
+    expect(state.confirm).not.toHaveBeenCalled();
   });
   it("only queues the opaque verified selection after native confirmation", async () => {
     state.confirm.mockResolvedValue({ response: 1 }); expect(await invoke()).toEqual({ id: "upgrade-job" });
@@ -35,15 +36,17 @@ describe("draft upgrades have a trusted, cancel-default native paid boundary", (
     for (const invalid of [{ ...event, sender: { id: 99 } }, { ...event, senderFrame: { ...event.senderFrame } }]) await expect(invoke(invalid)).rejects.toThrow("无权");
     expect(official.prepareDraftUpgrade).not.toHaveBeenCalled(); expect(state.confirm).not.toHaveBeenCalled();
   });
-  it("does not accept a late approval after navigation", async () => {
-    state.confirm.mockImplementation(async () => { event.senderFrame.url = "https://blueaivideo.com"; return { response: 1 }; });
+  it("rejects late metadata after the original page navigates", async () => {
+    official.prepareDraftUpgrade.mockImplementation(async () => { event.senderFrame.url = "https://blueaivideo.com"; return { selectionId: "opaque-main-only" }; });
     await expect(invoke()).rejects.toThrow("失效"); expect(official.enqueueDraftUpgrade).not.toHaveBeenCalled();
+    expect(state.confirm).not.toHaveBeenCalled();
   });
-  it("does not stack confirmation dialogs on repeated clicks", async () => {
+  it("serializes duplicate clicks during metadata preparation without dialogs", async () => {
     let finish!: (value: any) => void;
-    state.confirm.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    const pending = invoke(); await vi.waitFor(() => expect(state.confirm).toHaveBeenCalledTimes(1));
-    await expect(invoke()).rejects.toThrow("等待"); finish({ response: 0 }); await pending;
-    expect(official.prepareDraftUpgrade).toHaveBeenCalledTimes(1); expect(official.enqueueDraftUpgrade).not.toHaveBeenCalled();
+    official.prepareDraftUpgrade.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const pending = invoke(); await expect(invoke()).rejects.toThrow("等待");
+    finish({ selectionId: "opaque-main-only" }); await pending;
+    expect(official.prepareDraftUpgrade).toHaveBeenCalledTimes(1); expect(official.enqueueDraftUpgrade).toHaveBeenCalledTimes(1);
+    expect(state.confirm).not.toHaveBeenCalled();
   });
 });

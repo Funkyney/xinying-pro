@@ -69,7 +69,7 @@ describe("AI approved plan → shared director executor (fixtures only, zero net
   });
   it("fails closed without a native gate and never treats a cancelled request as approval", async () => {
     const plan = proposal();
-    await expect(runs.request(conversationId, plan.revision)).rejects.toThrow("原生生成确认尚未就绪");
+    await expect(runs.request(conversationId, plan.revision)).rejects.toThrow("生成提交通道尚未就绪");
     const confirm = vi.fn(async () => false); runs.setConfirmation(confirm);
     await expect(runs.request(conversationId, plan.revision)).rejects.toThrow("已取消生成");
     expect(confirm).toHaveBeenCalledExactlyOnceWith(plan, expect.any(AbortSignal));
@@ -154,7 +154,7 @@ describe("AI approved plan → shared director executor (fixtures only, zero net
     const confirm = vi.fn(() => new Promise<boolean>(resolve => { release = resolve; })); runs.setConfirmation(confirm);
     const first = runs.request(conversationId, plan.revision); const cancelled = expect(first).rejects.toThrow("已取消生成");
     await Promise.resolve();
-    await expect(runs.request(conversationId, plan.revision)).rejects.toThrow("正在等待原生生成确认");
+    await expect(runs.request(conversationId, plan.revision)).rejects.toThrow("正在处理原生成请求");
     expect(confirm).toHaveBeenCalledOnce(); release(false); await cancelled; expect(core.listJobs()).toHaveLength(0);
   });
   it.each(["session", "draft", "source", "revision", "permission"] as const)("rechecks %s after native approval before creating a submission", async change => {
@@ -273,7 +273,7 @@ describe("AI approved plan → shared director executor (fixtures only, zero net
     const confirmation = vi.fn(() => new Promise<boolean>(resolve => { approve = resolve; })); runs.setConfirmation(confirmation);
     const requested = runs.repeat(conversationId, plan.revision, first.id);
     await vi.waitFor(() => expect(confirmation).toHaveBeenCalledOnce());
-    await expect(runs.repeat(conversationId, plan.revision, first.id)).rejects.toThrow("正在等待原生生成确认");
+    await expect(runs.repeat(conversationId, plan.revision, first.id)).rejects.toThrow("正在处理原生成请求");
     expect(core.listJobsByKind("generation").every(job => job.status === "running")).toBe(true);
     approve(true); await requested; await runs.drain();
     expect(core.listJobs()).toHaveLength(4); expect(confirmation).toHaveBeenCalledOnce();

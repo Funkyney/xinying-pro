@@ -36,6 +36,7 @@ export function registerIpcHandlers(
   typeSafe: TypeSafeService,
   officialMcp?: OfficialMcpService,
   activity?: AppActivityGate,
+  selectTarget: <T>(action: () => Promise<T>) => Promise<T> = action => action(),
 ): void {
   // Native Chromium video controls swallow digit keydown events. Forward only
   // candidates; the renderer owns focus/text-field checks and DOM deduplication.
@@ -106,6 +107,7 @@ export function registerIpcHandlers(
   handle(IPC.dashboard, async (_event, options?: { includeLibraries?: boolean }) => {
     const includeLibraries = options?.includeLibraries !== false;
     return {
+      generationProjectId: service.currentGenerationProject()?.id ?? "",
       projects: service.listProjects(),
       jobs: service.listJobSummaries(),
       portraits: service.listPortraits(),
@@ -148,7 +150,11 @@ export function registerIpcHandlers(
   });
   handle(IPC.platformProjectsOpen, async (_event, projectId: string, conversationId?: string, localProjectId?: string) => {
     if (!officialMcp) throw new AppError("OFFICIAL_MCP_REQUIRED", "选择或新建会话需要官方 MCP 连接，未改走网页");
-    return officialMcp.openPlatformConversation(projectId, conversationId, localProjectId);
+    return selectTarget(async () => service.selectGenerationProject((await officialMcp.openPlatformConversation(projectId, conversationId, localProjectId)).id));
+  });
+  handle(IPC.platformProjectsSelect, async (_event, projectId: string, localProjectId?: string) => {
+    if (!officialMcp) throw new AppError("OFFICIAL_MCP_REQUIRED", "选择项目需要官方 MCP 连接，未改走网页");
+    return selectTarget(() => officialMcp.selectPlatformProject(projectId, localProjectId));
   });
   handle(IPC.platformProjectsHistory, async (_event, projectId: string, sessionId: string, beforeEventId?: string) => {
     if (!officialMcp) throw new AppError("OFFICIAL_MCP_REQUIRED", "读取生成记录需要官方 MCP 连接，未改走网页");
@@ -161,7 +167,7 @@ export function registerIpcHandlers(
   });
   handle(IPC.platformProjectsCreate, async (_event, input: PlatformProjectCreateInput) => {
     if (!officialMcp) throw new AppError("OFFICIAL_MCP_REQUIRED", "创建项目需要官方 MCP 连接，未改走网页");
-    return officialMcp.createPlatformProject(input);
+    return selectTarget(async () => service.selectGenerationProject((await officialMcp.createPlatformProject(input)).id));
   });
 
   handle(IPC.referencesList, (_event, projectId: string) => service.listReferences(projectId));
@@ -398,15 +404,12 @@ export function registerIpcHandlers(
     if (!trustedMainFrame(event)) throw new Error("此页面无权提交样片升级");
     if (!officialMcp) throw new AppError("OFFICIAL_MCP_REQUIRED", "样片升级需要官方 MCP，未改走网页");
     const key = JSON.stringify(input);
-    if (pendingDraftUpgrades.has(key)) throw new Error("原样片升级正在确认，请等待原操作");
+    if (pendingDraftUpgrades.has(key)) throw new Error("原样片升级正在提交，请等待原操作");
     pendingDraftUpgrades.add(key);
     try {
       const preview = await officialMcp.prepareDraftUpgrade(input);
       if (!trustedMainFrame(event)) throw new Error("样片升级窗口已失效，未创建任务");
       if (preview.existingJob) return preview.existingJob;
-      const reply = await dialog.showMessageBox(window, { type: "warning", title: "确认样片升级（可能扣费）", message: `将原样片升级至 ${input.resolution.toUpperCase()}？`,
-        detail: preview.detail, buttons: ["取消", "确认升级"], defaultId: 0, cancelId: 0, noLink: true });
-      if (reply.response !== 1) return null;
       if (!trustedMainFrame(event)) throw new Error("样片升级窗口已失效，未创建任务");
       return officialMcp.enqueueDraftUpgrade(preview.selectionId!);
     } finally { pendingDraftUpgrades.delete(key); }
@@ -462,15 +465,12 @@ export function registerIpcHandlers(
   handle(IPC.resultsReuse, async (event: Electron.IpcMainInvokeEvent, id: string, input: ResultReuseInput) => {
     const trusted = () => trustedResultFrame(event);
     if (!trusted()) throw new Error("此页面无权提交结果重新编辑");
-    const image = service.getResult(id).mediaKind === "image", title = image ? "图片" : "视频";
-    if (pendingResultReuse.has(id)) throw new Error("这张图片正在确认重新编辑，请等待原操作完成");
+    const image = service.getResult(id).mediaKind === "image";
+    if (pendingResultReuse.has(id)) throw new Error("此结果正在提交重新编辑，请等待原操作完成");
     pendingResultReuse.add(id);
     try {
       const approvedInput = structuredClone(input), preview = image ? service.previewImageResultReuse(id, approvedInput) : service.previewResultReuse(id, approvedInput);
-      const response = await dialog.showMessageBox(window, { type: "warning", title: `确认${title}重新编辑（可能扣费）`, message: `按以下方案创建新的${title}生成任务？`,
-        detail: preview.detail, buttons: ["取消", "确认生成"], defaultId: 0, cancelId: 0, noLink: true });
-      if (response.response !== 1) throw new Error(`已取消${title}重新编辑生成，未创建任务`);
-      if (!trusted()) throw new Error("确认窗口已失效，未创建图片任务");
+      if (!trusted()) throw new Error("原提交窗口已失效，未创建任务");
       return await service.submitResultReuseAsync(id, approvedInput, preview.fingerprint, trusted);
     } finally { pendingResultReuse.delete(id); }
   });

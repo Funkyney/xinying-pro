@@ -85,7 +85,24 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-describe("existing Director chat rebinds to the newly selected MCP target", () => {
+describe("existing Director chat automatically follows the shared MCP target", () => {
+  it("does not leave the next chat locked when an older chat's target receipt arrives late", async () => {
+    const target = { ...planFixture().target, localProjectId: "shared", name: "共享项目" };
+    records[1].conversation = { ...records[1].conversation, projectId: target.localProjectId, generationTarget: target };
+    const waiting = deferred<AiGenerationTargetState>();
+    api.followGenerationTarget = vi.fn(() => waiting.promise);
+    await act(async () => root.render(createElement(AiDirectorPage, { projectId: target.localProjectId, sharedTargetActive: true,
+      projectBinding: JSON.stringify([target.platformUrl, target.workspaceId, target.catalogProjectId]), onSettings: vi.fn() })));
+    await settle(); expect(api.followGenerationTarget).toHaveBeenCalledTimes(1);
+    await act(async () => button("另一段创作").click()); await settle();
+    expect(host.querySelector<HTMLButtonElement>(".ai-target-summary")!.disabled).toBe(false);
+    act(() => input("#ai-director-prompt", "第二个对话的文字"));
+    await act(async () => waiting.resolve({ conversation: { ...first, projectId: target.localProjectId, generationTarget: target, targetRevision: 1 },
+      target, workbenchTarget: target, matchesWorkbench: true, revision: 1, projects: [], pendingCreation: null }));
+    expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe("第二个对话的文字");
+    expect(host.querySelector(".ai-conversation-title-trigger")!.textContent).toBe("另一段创作");
+    expect(host.querySelector<HTMLButtonElement>(".ai-target-summary")!.disabled).toBe(false);
+  });
   it("moves the same chat and its unsaved plan together without losing the composer or messages", async () => {
     const plan = { ...planFixture(), conversationId: first.id, targetRevision: 0 };
     records[0].conversation = { ...first, projectId: plan.target.localProjectId, generationTarget: plan.target, targetRevision: 0 };
@@ -95,20 +112,22 @@ describe("existing Director chat rebinds to the newly selected MCP target", () =
       platformUrl: "https://blueaivideo.com/agentlab?projectId=new-remote&sessionId=new-session" };
     api.generationTarget = vi.fn(async () => ({ conversation: structuredClone(records[0].conversation), target: records[0].conversation.generationTarget!,
       workbenchTarget: records[0].conversation.generationTarget!, selectedTarget: target, matchesWorkbench: true, revision: records[0].conversation.targetRevision ?? 0, projects: [], pendingCreation: null }));
-    api.rebindGenerationTarget = vi.fn(async (_id, request) => {
+    api.followGenerationTarget = vi.fn(async (_id, request) => {
       const next = { ...plan, revision: 2, targetRevision: 1, target, manifest: { ...plan.manifest, ...request.plan, projectId: target.localProjectId } };
       records[0].conversation = { ...records[0].conversation, projectId: target.localProjectId, generationTarget: target, targetRevision: 1 };
       records[0].generationPlan = next;
       return { ...await api.generationTarget(first.id, target.localProjectId), generationPlan: next };
     });
-    await act(async () => root.render(createElement(AiDirectorPage, { projectId: target.localProjectId, projectBinding: target.platformUrl, onSettings: vi.fn() })));
+    await act(async () => root.render(createElement(AiDirectorPage, { projectId: plan.target.localProjectId, onSettings: vi.fn() })));
     await settle();
     expect(host.textContent).toContain("需要一直保留的聊天记录");
     act(() => input('[aria-label="生成方案提示词"]', "改绑时带上未保存的提示词"));
-    await act(async () => button("绑定到此对话").click()); await settle();
-    expect(api.rebindGenerationTarget).toHaveBeenCalledExactlyOnceWith(first.id, expect.objectContaining({ target, expectedRevision: 0, expectedPlanRevision: 1,
+    await act(async () => root.render(createElement(AiDirectorPage, { projectId: target.localProjectId,
+      sharedTargetActive: true, projectBinding: JSON.stringify([target.platformUrl, target.workspaceId, target.catalogProjectId]), onSettings: vi.fn() })));
+    await settle();
+    expect(api.followGenerationTarget).toHaveBeenCalledExactlyOnceWith(first.id, expect.objectContaining({ expectedRevision: 0, expectedPlanRevision: 1,
       plan: expect.objectContaining({ prompt: "改绑时带上未保存的提示词", materials: plan.manifest.materials }) }));
-    expect(host.textContent).toContain("需要一直保留的聊天记录"); expect(host.textContent).toContain("本地草稿：新选的 MCP 项目");
+    expect(host.textContent).toContain("需要一直保留的聊天记录"); expect(host.textContent).toContain("新选的 MCP 项目");
     expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe("改绑时带上未保存的提示词");
     expect(host.querySelector<HTMLTextAreaElement>(".ai-composer textarea")!.value).toBe(first.draft);
     expect(button("确认生成").disabled).toBe(false);
@@ -701,6 +720,19 @@ describe("AI director conversation and workspace UI", () => {
     await act(async () => flushQuitDrafts()); expect(records[0].conversation.draft).toBe("保存失败也不能丢失"); expect(api.send).not.toHaveBeenCalled();
   });
   const renameTrigger = () => host.querySelector<HTMLButtonElement>('[title="重命名导演对话"]')!;
+  it.each(["first", "second"])("renames %s from the sidebar menu without changing the active conversation or composer", async id => {
+    await renderChat();
+    const previousTitle = renameTrigger().textContent;
+    const target = records.find(record => record.conversation.id === id)!.conversation;
+    act(() => host.querySelector<HTMLElement>(`summary[aria-label="管理对话：${target.title}"]`)!.click());
+    act(() => button("重命名").click());
+    act(() => input("#ai-history-conversation-name", "从侧栏确认的新名称")); await act(async () => button("保存名称").click());
+    expect(api.updateConversation).toHaveBeenCalledWith(id, { title: "从侧栏确认的新名称" });
+    expect(renameTrigger().textContent).toBe(id === "first" ? "从侧栏确认的新名称" : previousTitle);
+    expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe("保存的草稿");
+    expect(host.querySelector("#ai-history-conversation-rename")).toBeNull();
+    expect(api.send).not.toHaveBeenCalled(); expect(api.selectGenerationConversation).not.toHaveBeenCalled();
+  });
   it("renames in place and restores focus without browser prompt, model call or draft replacement", async () => {
     const prompt = vi.spyOn(window, "prompt").mockImplementation(() => { throw Error("unsupported"); });
     await renderChat(); act(() => renameTrigger().click());
@@ -954,17 +986,16 @@ describe("AI director conversation and workspace UI", () => {
     expect(api.configureWorkspace).not.toHaveBeenCalled(); expect(api.send).not.toHaveBeenCalled();
   });
   it.each(["title", "skill", "attachment", "workspace"] as const)("a delayed target selection cannot rewind newer %s metadata", async field => {
-    vi.mocked(api.generationTarget).mockImplementation(async id => ({ conversation: structuredClone(records.find(item => item.conversation.id === id)!.conversation), target: null, workbenchTarget: null,
-      matchesWorkbench: true, revision: 0, projects: [{ id: "project-next", name: "另一个生成项目", bound: false }], pendingCreation: null }));
     const waiting = deferred<AiGenerationTargetState>(); let receipt!: AiGenerationTargetState;
-    vi.mocked(api.selectGenerationProject).mockImplementationOnce(async (id, projectId) => {
+    const target = { ...planFixture().target, localProjectId: "project-next", name: "另一个生成项目" };
+    const stale = structuredClone(records[0].conversation);
+    api.followGenerationTarget = vi.fn(async id => {
       const record = records.find(item => item.conversation.id === id)!;
-      record.conversation = { ...record.conversation, projectId, generationTarget: null, targetRevision: 1, updatedAt: "2026-11-28T00:00:01Z" };
-      receipt = { conversation: structuredClone(record.conversation), target: null, workbenchTarget: null, matchesWorkbench: true, revision: 1, projects: [{ id: "project-next", name: "另一个生成项目", bound: false }], pendingCreation: null };
+      record.conversation = { ...record.conversation, projectId: target.localProjectId, generationTarget: target, targetRevision: 1 };
+      receipt = { conversation: { ...stale, projectId: target.localProjectId, generationTarget: target, targetRevision: 1 }, target, workbenchTarget: target, matchesWorkbench: true, revision: 1, projects: [], pendingCreation: null };
       return waiting.promise;
     });
-    await renderChat(); act(() => host.querySelector<HTMLButtonElement>(".ai-target-summary")!.click());
-    await act(async () => input('[aria-label="AI 导演目标项目"]', "project-next"));
+    await renderChat();
     act(() => input("#ai-director-prompt", "切换项目期间继续写的下一条提示词"));
     if (field === "title") {
       act(() => renameTrigger().click()); act(() => input("#ai-conversation-name", "项目切换后确认的新片名"));
@@ -978,13 +1009,15 @@ describe("AI director conversation and workspace UI", () => {
       act(() => host.querySelector<HTMLButtonElement>('[aria-label="切换本地文件工作区"]')!.click());
       await act(async () => button("撤销授权").click());
     }
+    await act(async () => root.render(createElement(AiDirectorPage, { projectId: target.localProjectId, sharedTargetActive: true,
+      projectBinding: JSON.stringify([target.platformUrl, target.workspaceId, target.catalogProjectId]), onSettings: vi.fn() })));
     await act(async () => waiting.resolve(receipt));
     if (field === "title") expect(renameTrigger().textContent).toBe("项目切换后确认的新片名");
     if (field === "skill") expect(host.querySelector<HTMLSelectElement>('[aria-label="本次对话 Skill"]')!.value).toBe("__none");
     if (field === "attachment") expect(host.querySelector('[aria-label="待发送附件"]')?.textContent).toContain("script.txt");
     if (field === "workspace") { expect(host.querySelector(".ai-file-list")).toBeNull(); expect(button("撤销授权")).toBeUndefined(); }
     expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe("切换项目期间继续写的下一条提示词");
-    expect(host.querySelector<HTMLSelectElement>('[aria-label="AI 导演目标项目"]')!.value).toBe("project-next");
+    expect(host.textContent).toContain("另一个生成项目"); expect(host.querySelector('[aria-label="AI 导演目标项目"]')).toBeNull();
     expect(records[0].conversation.projectId).toBe("project-next"); expect(api.send).not.toHaveBeenCalled();
   });
   it.each(["resolve", "reject"])("ignores an old chat's late Skill %s after switching", async outcome => {

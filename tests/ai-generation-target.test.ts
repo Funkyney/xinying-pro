@@ -12,6 +12,8 @@ import { AiGenerationPlanService } from "../src/main/ai/generation-plan";
 import { AiGenerationTargetService, projectGenerationTarget } from "../src/main/ai/generation-target";
 import type { AiGenerationTarget } from "../src/shared/ai-contracts";
 import type { OfficialMcpProject, OfficialMcpProjectPage, Project } from "../src/shared/contracts";
+import { workspaceAliasesCatalog } from "./fixtures/platform-workspace-aliases";
+import { platformWorkspaceGroups } from "../src/shared/platform-workspace-groups";
 
 describe("AI conversation project/session binding (isolated local fixtures)", () => {
   let root: string; let db: XinyingDatabase; let core: XinyingService; let store: AiStore; let targets: AiGenerationTargetService;
@@ -43,6 +45,61 @@ describe("AI conversation project/session binding (isolated local fixtures)", ()
   });
   const otherProject = () => core.createProject({ name: "新 MCP 项目", mode: "text-to-video", prompt: "目标项目原草稿",
     platformWorkspaceId: "other-team", platformProjectId: "other-catalog", platformUrl: "https://blueaivideo.com/avpAgent?projectId=other-remote&sessionId=other-session" });
+  it("follows the durable shared selection A → B → A without editing historical jobs or sibling chats", () => {
+    const plan = plans.save(id, input, 0), other = otherProject();
+    const sibling = store.create(project.id).conversation.id, siblingBefore = targets.state(sibling).conversation;
+    const job = core.submitGeneration(project.id); db.db.prepare("UPDATE jobs SET status='running' WHERE id=?").run(job.id);
+    const frozen = core.getJob(job.id);
+    core.selectGenerationProject(other.id);
+    expect(() => plans.assertCurrent(id, 1)).toThrow("同步");
+    const b = targets.followCurrent(id, { expectedRevision: 0, expectedPlanRevision: plan.revision, plan: { ...input, prompt: "未保存的编辑" } }, plans);
+    expect(b).toMatchObject({ conversation: { id, projectId: other.id }, target: { sessionId: "other-session" }, generationPlan: { manifest: { prompt: "未保存的编辑" } } });
+    core.selectGenerationProject(project.id);
+    const a = targets.followCurrent(id, { expectedRevision: b.revision, expectedPlanRevision: b.generationPlan!.revision }, plans);
+    expect(a.generationPlan?.target.localProjectId).toBe(project.id); expect(a.generationPlan?.manifest.prompt).toBe("未保存的编辑");
+    expect(store.getConversation(sibling)).toEqual(siblingBefore); expect(core.getJob(job.id)).toEqual(frozen);
+    expect(core.currentGenerationProject()?.id).toBe(project.id);
+    expect(targets.followCurrent(id, { expectedRevision: a.revision, expectedPlanRevision: a.generationPlan!.revision }, plans).revision).toBe(a.revision);
+  });
+  it("can select a project without inventing a session, but cannot submit to it", () => {
+    plans.save(id, input, 0); const other = otherProject();
+    core.updateProject(other.id, { platformUrl: "https://blueaivideo.com/avpAgent?projectId=other-remote" });
+    core.selectGenerationProject(other.id);
+    const result = targets.followCurrent(id, { expectedRevision: 0, expectedPlanRevision: 1 }, plans);
+    expect(result.target?.sessionId).toBe(""); expect(() => plans.assertCurrent(id, result.generationPlan!.revision)).toThrow("会话");
+  });
+  it("keeps the chat usable and the old plan intact if an old source is missing during shared following", () => {
+    const media = path.join(root, "missing-after-selection.png"); fs.writeFileSync(media, "fixture-image");
+    new AiWorkspaceService(store, db).grant(id, { root, mode: "read-only", cloudAnalysis: false, platformUpload: false });
+    const plan = plans.save(id, { ...input, materials: [{ kind: "file", path: media }], settings: { mode: "reference-to-video" } }, 0);
+    fs.unlinkSync(media); const other = otherProject(); core.selectGenerationProject(other.id);
+    const result = targets.followCurrent(id, { expectedRevision: 0, expectedPlanRevision: plan.revision }, plans);
+    expect(result.target?.localProjectId).toBe(other.id); expect(result.planSyncError).toBeTruthy();
+    expect(result.generationPlan).toBeUndefined(); expect(store.generationPlan(id)).toEqual(plan);
+    expect(plans.context(id).target.localProjectId).toBe(other.id);
+    expect(() => plans.assertCurrent(id, plan.revision)).toThrow("目标");
+    const repaired = plans.save(id, { ...input, prompt: "移除失效素材后的方案" }, plan.revision);
+    expect(plans.assertCurrent(id, repaired.revision).target.localProjectId).toBe(other.id); expect(core.listJobs()).toEqual([]);
+  });
+  it("serializes shared selections and rejects AI work while the selection is pending", async () => {
+    let release!: () => void;
+    const promise = new Promise<void>(resolve => { release = resolve; });
+    const operation = targets.sharedSelection(() => promise);
+    expect(targets.isBusy()).toBe(true);
+    await expect(targets.sharedSelection(async () => undefined)).rejects.toThrow("切换");
+    expect(() => targets.selectProject(id, otherProject().id, 0)).toThrow("处理");
+    release(); await operation; expect(targets.isBusy()).toBe(false);
+  });
+  it("settles an old unknown new-session intent only after an explicit successful shared selection", async () => {
+    const other = otherProject(), request = randomUUID();
+    db.db.prepare("INSERT INTO ai_generation_target_requests VALUES (?,?,?,0,'unknown','待核对')").run(request, id, other.id);
+    await expect(targets.sharedSelection(async () => { throw Error("官方未核实"); })).rejects.toThrow();
+    expect((db.db.prepare("SELECT status FROM ai_generation_target_requests WHERE request_id=?").get(request) as { status: string }).status).toBe("unknown");
+    await targets.sharedSelection(async () => core.selectGenerationProject(other.id));
+    expect((db.db.prepare("SELECT status FROM ai_generation_target_requests WHERE request_id=?").get(request) as { status: string }).status).toBe("resolved");
+    expect(targets.followCurrent(id, { expectedRevision: 0, expectedPlanRevision: 0 }, plans).target?.localProjectId).toBe(other.id);
+    expect(core.listJobs()).toEqual([]);
+  });
   it("offers the newly selected header target without changing an existing chat", () => {
     targets.state(id); const other = otherProject(), before = store.getConversation(id);
     expect(targets.state(id, other.id)).toMatchObject({ target: { localProjectId: project.id }, selectedTarget: { localProjectId: other.id, sessionId: "other-session" } });
@@ -312,6 +369,26 @@ describe("AI conversation project/session binding (isolated local fixtures)", ()
     expect(core.listProjects()).toHaveLength(2); expect(core.listJobs()).toHaveLength(0);
     const saved = plans.save(id, input, 0); expect(() => plans.assertCurrent(id, saved.revision)).toThrow("不会自动新建");
     expect(() => targets.selectOfficialProject(id, officialChoice.contextRef, 0)).toThrow("已变化"); expect(core.listProjects()).toHaveLength(2);
+  });
+  it("imports a new same-team Director project into the established workspace without changing prior bindings", () => {
+    const catalog = workspaceAliasesCatalog(1, 1); core.syncPlatformCatalog(catalog);
+    const original = core.getProject(project.id), gateway = directory();
+    const result = targets.selectOfficialProject(id, officialChoice.contextRef, 0);
+    expect(result.target).toMatchObject({ workspaceId: "legacy-hashed-team", remoteProjectId: officialChoice.projectId, sessionId: "" });
+    expect(core.getPlatformCatalog().workspaces.map(({ lastSeenAt: _seen, ...workspace }) => workspace))
+      .toEqual(catalog.workspaces.map(({ lastSeenAt: _seen, ...workspace }) => workspace));
+    expect(platformWorkspaceGroups(core.getPlatformCatalog())).toHaveLength(2);
+    expect(core.getProject(project.id)).toEqual(original); expect(gateway.open).not.toHaveBeenCalled(); expect(core.listJobs()).toEqual([]);
+  });
+  it.each(["team", "group"])("rejects a conflicting official %s before changing Director workspace evidence", owner => {
+    const choice = { ...officialChoice, projectId: "remote-not-catalog" }; directory(choice);
+    core.syncPlatformCatalog({ ...core.getPlatformCatalog(), workspaces: [{ id: "team", name: "同名空间", kind: "team", description: "", available: true, isCurrent: true, sortOrder: 0, lastSeenAt: "before" }],
+      projects: [{ id: "catalog-not-remote", workspaceId: "team", name: "原目录", shortId: "old", remoteId: choice.projectId,
+        remoteTeamId: owner === "team" ? "foreign" : choice.teamId, remoteGroupId: owner === "group" ? "foreign" : choice.groupId,
+        homeUrl: `https://blueaivideo.com/home?projectId=${choice.projectId}`, available: true, isCurrent: true, sortOrder: 0, lastSeenAt: "before" }] });
+    const before = core.getPlatformCatalog();
+    expect(() => targets.selectOfficialProject(id, choice.contextRef, 0)).toThrow("冲突");
+    expect(core.getPlatformCatalog()).toEqual(before); expect(core.getProject(project.id)).toEqual(project);
   });
   it("reuses the unique original local draft without adopting a newer shared session or rewriting its catalog ID", () => {
     const choice = { ...officialChoice, projectId: "remote-not-catalog" }; const gateway = directory(choice);

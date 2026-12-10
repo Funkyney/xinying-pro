@@ -86,6 +86,8 @@ export class AiGenerationPlanService {
     const conversation = pinnedGenerationConversation(this.store, this.core, conversationId);
     if (!conversation.projectId) throw new Error("此 AI 对话尚未关联本地项目，请在生成目标中选择项目");
     const project = this.core.getProject(conversation.projectId);
+    const shared = this.core.currentGenerationProject();
+    if (shared && !sameGenerationTarget(conversation.generationTarget ?? null, projectGenerationTarget(shared))) throw new Error("当前项目已切换，正在同步 AI 导演目标；原方案保留，请等待同步后再继续");
     if (!sameGenerationTarget(conversation.generationTarget ?? null, projectGenerationTarget(project))) throw new Error("工作台的项目或心影会话已变化；此 AI 对话仍保留原目标，请在生成目标中明确选择会话后重新保存方案，不会自动改绑");
     return project;
   }
@@ -135,7 +137,7 @@ export class AiGenerationPlanService {
     return { target, project, plan, planRevision: plan?.revision ?? 0,
       ...(conversation.generationModels ? { generationModels: conversation.generationModels, generationModelsRevision: conversation.generationModelsRevision } : {}), notes: [
       "仅保存本地可编辑生成方案；不上传、不授权、不生成，不收费。",
-      "用户明确要求生成时，可用request_generation传已保存revision申请Pro原生费用确认；模型不能批准。确认后统一执行，到heart-generating结束，不轮询成片或下载。",
+      "用户明确要求生成时，用request_generation传已保存revision直接提交，可能计费，不等待额外弹窗确认；模型不能更换已选目标或提供批准标记。统一执行到heart-generating结束，不轮询成片或下载。",
       "Pro管理AI创作对话与生成记录，官方MCP负责生成；不要求任务出现在官网同一对话。AI对话编号不是心影sessionId；目标只使用此对话已绑定的本地项目及官方执行上下文。",
       "target.name只是本地草稿名，不是官网项目名；官网目标以remoteProjectId和sessionId为准，不能按名称推测、更换或新建项目会话。",
       "保留完整提示词和materials数组顺序；Seedance视频中的参考图片启用官网自动人像审核，含人物视频保留独立授权。",

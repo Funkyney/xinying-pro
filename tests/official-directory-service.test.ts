@@ -57,6 +57,84 @@ describe("pure official project directory and conversation entry points", () => 
   const local = () => { const p = core.createProject({ name: "原草稿", prompt: "保持原稿", platformProjectId: "remote-project", platformWorkspaceId: "team",
     platformUrl: "https://blueaivideo.com/avpAgent?projectId=remote-project&sessionId=original-session" }); return core.getProject(p.id); };
 
+  it("selects an existing project with a verified session, preserving drafts and never requesting a new session", async () => {
+    const p = local(), h = harness(); await h.official.syncProjectCatalog(); h.callTool.mockClear();
+    const selected = await h.official.selectPlatformProject(p.platformProjectId, p.id);
+    expect(selected.prompt).toBe(p.prompt); expect(selected.id).toBe(p.id);
+    expect(new URL(selected.platformUrl).searchParams.get("sessionId")).toBe(context.avp_session_id);
+    expect(core.currentGenerationProject()?.id).toBe(p.id);
+    expect(h.callTool.mock.calls.map(([name]) => name)).toEqual(["get_current_context"]);
+    expect(h.runtime.upload).not.toHaveBeenCalled(); expect(core.listJobs()).toEqual([]);
+    const paths = core.paths; db.close(); db = new XinyingDatabase(paths.databasePath); core = new XinyingService(db, paths);
+    expect(core.currentGenerationProject()?.id).toBe(p.id);
+  });
+  it("discovers an existing MCP session by an exact read for a project without a local draft", async () => {
+    const h = harness(); await h.official.syncProjectCatalog(); save(null); h.callTool.mockClear();
+    const selected = await h.official.selectPlatformProject("remote-project");
+    expect(new URL(selected.platformUrl).searchParams.get("sessionId")).toBe(context.avp_session_id);
+    expect(h.callTool.mock.calls.map(([name]) => name)).toEqual(["browse_contexts", "get_current_context"]);
+    expect(core.listProjects()).toHaveLength(1); expect(core.currentGenerationProject()?.id).toBe(selected.id);
+    expect(h.runtime.upload).not.toHaveBeenCalled();
+  });
+  it("keeps an established catalog alias when explicitly creating the first local MCP draft", async () => {
+    const h = harness(); const initial = await h.official.syncProjectCatalog();
+    core.syncPlatformCatalog({ ...initial, projects: initial.projects.map(entry => ({ ...entry, id: "stable-catalog-alias", workspaceId: "stable-workspace" })),
+      workspaces: initial.workspaces.map(entry => ({ ...entry, id: "stable-workspace" })), currentProjectId: "stable-catalog-alias", currentWorkspaceId: "stable-workspace" });
+    await h.official.createDirectoryConversation("workspace-remote-project");
+    expect(core.listProjects()).toHaveLength(1);
+    expect(core.listProjects()[0]).toMatchObject({ platformProjectId: "stable-catalog-alias", platformWorkspaceId: "stable-workspace" });
+    expect((await h.official.syncProjectCatalog()).projects[0].id).toBe("stable-catalog-alias");
+  });
+  it("reuses an established team workspace for a newly chosen project's first local MCP conversation", async () => {
+    const h = harness(), initial = await h.official.syncProjectCatalog();
+    core.syncPlatformCatalog({ ...initial, projects: initial.projects.map(entry => ({ ...entry, workspaceId: "legacy-team" })),
+      workspaces: initial.workspaces.map(entry => ({ ...entry, id: "legacy-team" })), currentWorkspaceId: "legacy-team" });
+    const before = core.getPlatformCatalog();
+    h.state.directory = () => page([item("created-project")]);
+    await h.official.projects("created-project", 1);
+    await h.official.createDirectoryConversation("workspace-created-project");
+    expect(core.listProjects()).toHaveLength(1);
+    expect(core.listProjects()[0]).toMatchObject({ platformProjectId: "created-project", platformWorkspaceId: "legacy-team" });
+    expect(core.getPlatformCatalog()).toEqual(before);
+    expect(h.callTool.mock.calls.filter(([name]) => name === "switch_context")).toHaveLength(1);
+    expect(h.runtime.upload).not.toHaveBeenCalled(); expect(core.listJobs()).toEqual([]);
+  });
+  it("selects project-only when the official read explicitly reports no session, without creating one", async () => {
+    const h = harness(); await h.official.syncProjectCatalog(); save(null);
+    const original = h.callTool.getMockImplementation()!;
+    h.callTool.mockImplementation(async (name, args) => name === "get_current_context" ? { active_context: null } : original(name, args));
+    const selected = await h.official.selectPlatformProject("remote-project");
+    expect(new URL(selected.platformUrl).searchParams.get("sessionId")).toBeNull();
+    expect(core.currentGenerationProject()?.id).toBe(selected.id);
+    expect(h.callTool.mock.calls.some(([name]) => name === "switch_context")).toBe(false);
+    expect(core.listJobs()).toEqual([]);
+  });
+  it("keeps the old shared target and both drafts when official project verification fails", async () => {
+    const p = local(), h = harness(); await h.official.syncProjectCatalog(); core.selectGenerationProject(p.id);
+    const before = core.getProject(p.id), catalog = core.getPlatformCatalog(), binding = saved();
+    h.state.current = { ...context, project_id: "unexpected-project" };
+    await expect(h.official.selectPlatformProject(p.platformProjectId, p.id)).rejects.toThrow();
+    expect(core.currentGenerationProject()).toEqual(before); expect(core.getPlatformCatalog()).toEqual(catalog); expect(saved()).toEqual(binding);
+    expect(h.callTool.mock.calls.some(([name]) => name === "switch_context")).toBe(false);
+  });
+  it("reconciles only proven draft aliases atomically and leaves saved jobs untouched", async () => {
+    const p = local(), h = harness(); await h.official.syncProjectCatalog();
+    core.updateProject(p.id, { platformProjectId: "stale-alias", mode: "text-to-video" });
+    const before = core.getProject(p.id), job = core.submitGeneration(p.id);
+    db.db.prepare("INSERT INTO platform_results (id,project_id,platform_project_id,source,name,created_at,last_seen_at) VALUES (?,?,?,'team','保留的全员素材','before','before')")
+      .run("cached-team-result", p.id, "stale-alias");
+    const catalog = await h.official.syncProjectCatalog();
+    expect(catalog.projects[0].id).toBe("remote-project");
+    expect(core.getProject(p.id)).toEqual({ ...before, platformProjectId: "remote-project" });
+    expect(core.getJob(job.id)).toEqual(job);
+    expect(core.listOfficialProjectResults("remote-project").map(item => item.id)).toContain("cached-team-result");
+    core.updateProject(p.id, { platformProjectId: "another-stale-alias" });
+    const rollback = core.getProject(p.id), oldCatalog = core.getPlatformCatalog();
+    vi.spyOn(core, "syncPlatformCatalog").mockImplementationOnce(() => { throw Error("模拟存储失败"); });
+    await expect(h.official.syncProjectCatalog()).rejects.toThrow("模拟存储失败");
+    expect(core.getProject(p.id)).toEqual(rollback); expect(core.getPlatformCatalog()).toEqual(oldCatalog);
+  });
+
   it.each(["select", "new", "bound"])("preserves edited history, replacement order and provenance on explicit MCP target %s", async operation => {
     const p = local(), h = harness(), actor = crypto.createHash("sha256").update(h.state.actor).digest("hex");
     const registry = new OfficialHistoryBindings(db);

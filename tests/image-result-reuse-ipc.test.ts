@@ -54,18 +54,19 @@ describe("image-result native approval belongs only to the trusted main frame", 
     fixture.pick.mockImplementationOnce(async () => { event.senderFrame.url = "https://blueaivideo.com"; return { canceled: false, filePaths: ["native-picked.png"] }; });
     await expect(pick(event)).rejects.toThrow("失效"); expect(core.importResultEditReferences).not.toHaveBeenCalled();
   });
-  it("blocks editing/cleanup while confirming and exposes a read-only pending state", async () => {
-    let finish!: (value: any) => void; fixture.confirm.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  it("locks editing and cleanup throughout direct submission and exposes pending state", async () => {
+    let finish!: (value: any) => void; core.submitResultReuseAsync.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
     const pending = invoke(event);
     await expect(pick(event)).rejects.toThrow("等待");
     expect(() => fixture.handlers.get(IPC.resultsDiscardEditReferences)!(event, "result", "request")).toThrow("暂不清理");
     expect(fixture.handlers.get(IPC.resultsReuseState)!(event, "result", "request")).toEqual({ batch: null, pending: true });
-    finish({ response: 0 }); await expect(pending).rejects.toThrow("取消");
+    finish({ count: 2 }); await pending;
     expect(fixture.handlers.get(IPC.resultsReuseState)!(event, "result", "request")).toEqual({ batch: null, pending: false });
+    expect(fixture.confirm).not.toHaveBeenCalled();
   });
   it("shares the exact result lock with chat-image imports", async () => {
     const locks = resultEditLocks(core); locks.add("result");
-    await expect(pick(event)).rejects.toThrow("等待"); await expect(invoke(event)).rejects.toThrow("正在确认");
+    await expect(pick(event)).rejects.toThrow("等待"); await expect(invoke(event)).rejects.toThrow("正在提交");
     expect(() => fixture.handlers.get(IPC.resultsDiscardEditReferences)!(event, "result", "request")).toThrow("暂不清理");
     expect(fixture.handlers.get(IPC.resultsReuseState)!(event, "result", "request")).toMatchObject({ pending: true });
     expect(fixture.pick).not.toHaveBeenCalled(); expect(fixture.confirm).not.toHaveBeenCalled();
@@ -79,34 +80,39 @@ describe("image-result native approval belongs only to the trusted main frame", 
     }
     expect(fixture.pick).not.toHaveBeenCalled(); expect(core.listResultEditReferences).not.toHaveBeenCalled(); expect(core.resultReuseBatch).not.toHaveBeenCalled();
   });
-  it("uses cancel as default and creates no jobs on cancel", async () => {
-    await expect(invoke(event)).rejects.toThrow("已取消"); expect(core.submitResultReuseAsync).not.toHaveBeenCalled();
-    expect(fixture.confirm.mock.calls[0][1]).toMatchObject({ defaultId: 0, cancelId: 0, title: "确认图片重新编辑（可能扣费）" });
+  it("submits a trusted image edit directly without a second confirmation", async () => {
+    expect(await invoke(event)).toEqual({ count: 2 });
+    expect(core.submitResultReuseAsync).toHaveBeenCalledOnce(); expect(fixture.confirm).not.toHaveBeenCalled();
   });
-  it("passes an immutable approved input and fingerprint to the final core check", async () => {
+  it("passes an immutable explicit input and fingerprint to the final core check", async () => {
     const value = { ...input }; let finish!: (value: any) => void;
-    fixture.confirm.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    const pending = invoke(event, value); value.prompt = "确认期间替换"; finish({ response: 1 }); await pending;
+    core.submitResultReuseAsync.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const pending = invoke(event, value); value.prompt = "提交期间替换"; finish({ count: 2 }); await pending;
     expect(core.submitResultReuseAsync).toHaveBeenCalledExactlyOnceWith("result", input, "exact-approved-snapshot", expect.any(Function));
+    expect(fixture.confirm).not.toHaveBeenCalled();
   });
-  it("does not stack approvals for duplicate clicks", async () => {
-    let finish!: (value: any) => void; fixture.confirm.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-    const pending = invoke(event); await expect(invoke(event)).rejects.toThrow("正在确认"); finish({ response: 0 });
-    await expect(pending).rejects.toThrow("已取消"); expect(fixture.confirm).toHaveBeenCalledTimes(1); expect(core.submitResultReuseAsync).not.toHaveBeenCalled();
-    fixture.confirm.mockResolvedValue({ response: 1 }); await invoke(event); expect(core.submitResultReuseAsync).toHaveBeenCalledTimes(1);
+  it("serializes duplicate direct submissions without stacking dialogs", async () => {
+    let finish!: (value: any) => void; core.submitResultReuseAsync.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pending = invoke(event); await expect(invoke(event)).rejects.toThrow("正在提交"); finish({ count: 2 }); await pending;
+    expect(core.submitResultReuseAsync).toHaveBeenCalledTimes(1); expect(fixture.confirm).not.toHaveBeenCalled();
+    await invoke(event); expect(core.submitResultReuseAsync).toHaveBeenCalledTimes(2);
   });
   it("denies webviews, subframes and other windows before reading local result data", async () => {
     for (const untrusted of [{ ...event, sender: { id: 99 } }, { ...event, senderFrame: { ...event.senderFrame } }, { ...event, senderFrame: { url: "https://blueaivideo.com" } }]) await expect(invoke(untrusted)).rejects.toThrow("无权");
     expect(core.getResult).not.toHaveBeenCalled(); expect(fixture.confirm).not.toHaveBeenCalled();
   });
-  it.each(["closed", "navigated"])("rejects a late approval after the window is %s", async kind => {
-    fixture.confirm.mockImplementation(async () => { if (kind === "closed") window.isDestroyed.mockReturnValue(true); else event.senderFrame.url = "https://blueaivideo.com/home"; return { response: 1 }; });
+  it.each(["closed", "navigated"])("rejects invalidation during snapshot validation: %s", async kind => {
+    core.previewImageResultReuse.mockImplementation(() => {
+      if (kind === "closed") window.isDestroyed.mockReturnValue(true); else event.senderFrame.url = "https://blueaivideo.com/home";
+      return { fingerprint: "exact-approved-snapshot", detail: "" };
+    });
     await expect(invoke(event)).rejects.toThrow("已失效"); expect(core.submitResultReuseAsync).not.toHaveBeenCalled();
+    expect(fixture.confirm).not.toHaveBeenCalled();
   });
-  it("applies the same native immutable paid confirmation to official video reuse", async () => {
-    core.getResult.mockReturnValue({ mediaKind: "video" }); fixture.confirm.mockResolvedValue({ response: 1 }); await invoke(event);
+  it("submits an official video reuse through the same immutable direct path", async () => {
+    core.getResult.mockReturnValue({ mediaKind: "video" }); await invoke(event);
     expect(core.previewResultReuse).toHaveBeenCalledWith("result", input);
-    expect(fixture.confirm.mock.calls[0][1]).toMatchObject({ defaultId: 0, cancelId: 0, title: "确认视频重新编辑（可能扣费）" });
+    expect(fixture.confirm).not.toHaveBeenCalled();
     expect(core.submitResultReuseAsync).toHaveBeenCalledWith("result", input, "video-approved-snapshot", expect.any(Function));
   });
   it("offers mixed native files only for a server-validated video result", async () => {

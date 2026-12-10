@@ -17,11 +17,7 @@ try {
   await page.getByRole("button", { name: "结果库", exact: true }).click();
   const card = page.locator(".result-card").filter({ has: page.locator('summary[aria-label="样片升级"]') }).first();
   await card.locator('summary[aria-label="样片升级"]').click();
-  await card.getByRole("button", { name: "样片升级到4K", exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('[aria-disabled="true"][aria-label="样片升级"]'));
-  const cancelled = await app.evaluate(() => globalThis.draftFixture.stats()); assert.equal(cancelled.creates, 0); assert.equal(cancelled.jobs.length, 1); assert.equal(cancelled.dialogs, 1);
-  await app.evaluate(() => globalThis.draftFixture.approve());
-  await card.locator('summary[aria-label="样片升级"]').click();
+  const initial = await app.evaluate(() => globalThis.draftFixture.stats()); assert.equal(initial.creates, 0); assert.equal(initial.jobs.length, 1); assert.equal(initial.dialogs, 0);
   const screenshots = [];
   for (const theme of ["light", "dark"]) {
     const more = page.getByRole("button", { name: "更多", exact: true });
@@ -80,13 +76,13 @@ try {
   await page.getByTitle("关闭", { exact: true }).click();
   await card.locator('summary[aria-label="样片升级"]').click(); await card.getByRole("button", { name: "样片升级到4K", exact: true }).click();
   await card.getByText("4K · 升级完成", { exact: true }).waitFor();
-  const stats = await app.evaluate(() => globalThis.draftFixture.stats()); assert.equal(stats.creates, 1); assert.equal(stats.dialogs, 2); assert.equal(stats.results.filter(r => r.source === "personal").length, 2);
+  const stats = await app.evaluate(() => globalThis.draftFixture.stats()); assert.equal(stats.creates, 1); assert.equal(stats.dialogs, 0); assert.equal(stats.results.filter(r => r.source === "personal").length, 2);
   await page.getByRole("tab", { name: /项目素材库（全员）/ }).click();
   await page.waitForFunction(() => document.querySelectorAll(".result-card").length === 4);
   assert.deepEqual(await page.locator(".result-card .result-body > p").allTextContents(), ["newer-utc", "older-offset", "unknown-hundred", "unknown-nine"]);
   assert.equal(await page.locator(".result-body").getByText("时间未提供", { exact: true }).count(), 2);
   assert.deepEqual(errors, []); const closed = await app.evaluate(() => globalThis.draftFixture.shutdown()); await app.close(); app = null;
-  assertFileHashes(repo, hashes); report = { ...report, ...closed, status: "passed", screenshots, completedAt: new Date().toISOString(), nativeCancelVerified: true,
+  assertFileHashes(repo, hashes); report = { ...report, ...closed, status: "passed", screenshots, completedAt: new Date().toISOString(), directUpgradeWithoutDialog: true,
     duplicateCreatePrevented: true, mixedTimezoneAndMissingTimestampOrderVerified: true, queuedRunningCompletedFeedback: true,
     localDashboardAutomaticUpdates: true, stateSurvivesPageSwitchAndReload: true, syntheticStoredProgress: true, unknownProgressNotInvented: true,
     resultViewerSharesStatus: true, realGenerationCalls: 0, realAccountUsed: false }; save(); console.log(JSON.stringify(report, null, 2));

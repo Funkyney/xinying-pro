@@ -7,14 +7,15 @@ import { ResultLibrarySync } from "./ResultLibrarySync";
 export function ResultLibraryProjectPicker({ projects, value, onChange }: {
   projects: ResultLibraryProject[]; value: string; onChange(id: string): void;
 }) {
-  const workspaces = [...new Set(projects.map(project => project.workspaceId))];
+  const displayWorkspace = (project: ResultLibraryProject) => project.displayWorkspaceId ?? project.workspaceId;
+  const workspaces = [...new Set(projects.map(displayWorkspace))];
   return <label className="result-project-picker" title="仅筛选结果，不切换工作台草稿或 MCP 生成目标">
     <span>查看官网项目</span>
     <select aria-label="查看官网项目" value={value} disabled={!projects.length} onChange={event => onChange(event.target.value)}>
       {!projects.length && <option value="">暂无项目记录</option>}
-      {workspaces.map(workspaceId => <optgroup key={workspaceId} label={projects.find(project => project.workspaceId === workspaceId)!.workspaceName}>
-        {projects.filter(project => project.workspaceId === workspaceId).map(project => <option key={project.id} value={project.id}>
-          {project.name}{projects.some(other => other.id !== project.id && other.workspaceId === workspaceId && other.name === project.name) ? ` · ${project.remoteProjectId.slice(-8)}` : ""}
+      {workspaces.map(workspaceId => <optgroup key={workspaceId} label={projects.find(project => displayWorkspace(project) === workspaceId)!.workspaceName}>
+        {projects.filter(project => displayWorkspace(project) === workspaceId).map(project => <option key={project.id} value={project.id}>
+          {project.name}{projects.some(other => other.id !== project.id && displayWorkspace(other) === workspaceId && other.name === project.name) ? ` · ${project.remoteProjectId.slice(-8)}` : ""}
         </option>)}
       </optgroup>)}
     </select>

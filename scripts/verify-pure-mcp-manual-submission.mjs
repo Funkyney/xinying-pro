@@ -33,7 +33,11 @@ async function start(failOnce) {
     const host = globalThis.officialFixtureHost;
     host.load("main/job-worker").JobWorker.prototype.start = function () {}; // Queue recovery only; never try CREATE.
     const { XinyingService } = host.load("core/service"), original = XinyingService.prototype.submitManualGeneration;
-    globalThis.manualFixture = { failOnce, calls: [] };
+    globalThis.manualFixture = { failOnce, calls: [], dialogs: 0 };
+    _electron.dialog.showMessageBox = async () => {
+      globalThis.manualFixture.dialogs++;
+      throw Error("Direct generation must not open a confirmation dialog");
+    };
     XinyingService.prototype.submitManualGeneration = function (projectId, count, request) {
       const state = globalThis.manualFixture;
       state.calls.push({ projectId, count, request });
@@ -46,18 +50,18 @@ async function start(failOnce) {
   for (const candidate of app.windows()) if (await candidate.evaluate(() => Boolean(window.xinying)).catch(() => false)) page = candidate;
   assert.ok(page); page.setDefaultTimeout(10_000); page.on("pageerror", reason => errors.push(reason.message));
   await page.getByRole("button", { name: "生成工作台", exact: true }).click();
-  await page.getByRole("button", { name: "预览提交", exact: true }).waitFor();
+  await page.getByRole("button", { name: "提交生成", exact: true }).waitFor();
 }
 async function stop() {
+  assert.equal(await app.evaluate(() => globalThis.manualFixture.dialogs), 0);
   calls.push(await app.evaluate(() => globalThis.manualFixture.calls));
   shutdowns.push(await app.evaluate(() => globalThis.officialFixtureHost.shutdown()));
   await app.close(); await terminal; app = undefined; page = undefined;
 }
 try {
   await start(true);
-  await page.getByRole("button", { name: "预览提交", exact: true }).click();
   await page.getByRole("spinbutton", { name: "生成条数", exact: true }).fill("2");
-  await page.getByRole("button", { name: "确认提交 2 条", exact: true }).evaluate(button => { button.click(); button.click(); });
+  await page.getByRole("button", { name: "提交生成", exact: true }).evaluate(button => { button.click(); button.click(); });
   await page.locator(".error-banner").filter({ hasText: "SYNTHETIC_RESPONSE_LOST_AFTER_QUEUE_COMMIT" }).waitFor();
   const intent = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), storageKey);
   assert.ok(intent.request.requestId); assert.equal(intent.count, 2);
@@ -81,7 +85,6 @@ try {
   const abandoned = { version: 1, projectId: project.id, count: 2, request: { requestId: crypto.randomUUID(), snapshotDigest: approval.snapshotDigest } };
   await page.evaluate(({ key, intent }) => localStorage.setItem(key, JSON.stringify(intent)), { key: storageKey, intent: abandoned });
   await page.reload(); await page.getByRole("button", { name: "生成工作台", exact: true }).click();
-  await page.getByRole("button", { name: "预览提交", exact: true }).click();
   await page.getByRole("button", { name: "取消此次未入队请求", exact: true }).click();
   assert.equal(await page.evaluate(key => localStorage.getItem(key), storageKey), null);
   const rejection = await page.evaluate(async ({ id, intent }) => {
@@ -90,7 +93,9 @@ try {
   assert.match(rejection, /请求已取消/);
   assert.equal((await page.evaluate(() => window.xinying.jobs.list())).length, 2);
   await stop(); assert.deepEqual(errors, []);
-  assert.deepEqual(calls.map(items => items.length), [1, 2]);
+  // The IPC handler resolves both the queued replay and abandoned request
+  // before media preparation/core submission. Neither may enqueue again.
+  assert.deepEqual(calls.map(items => items.length), [1, 0]);
   for (const state of shutdowns) assert.deepEqual([state.network, state.subprocesses, state.externalBrowsers], [0, 0, 0]);
   const reopened = new XinyingDatabase(paths.databasePath);
   try {
@@ -100,7 +105,7 @@ try {
     assert.equal(persisted.listJobs().length, 2);
   } finally { reopened.close(); }
   const report = { ok: true, temporary, screenshot, actualRendererPreloadIpcCoreAndSqlite: true, distinctOwnedElectronProcesses: processes,
-    doubleClickOneQueuedBatch: true, injectedPostCommitResponseLoss: true, actualAppRestartReadOnlyRecovery: true,
+    directSubmissionWithoutDialog: true, doubleClickOneQueuedBatch: true, injectedPostCommitResponseLoss: true, actualAppRestartReadOnlyRecovery: true,
     sameKeyReplaySameTwoJobs: true, atomicAbandonmentBlocksLateSubmit: true, durableReceiptsReopened: true,
     realNetwork: 0, paidCreates: 0, runtimeOrEngineProcesses: 0, productionMainStarted: false, userProfilesRead: false };
   fs.writeFileSync(path.join(repo, "test-results/pure-mcp-manual-submission-ui.json"), JSON.stringify(report, null, 2)); console.log(JSON.stringify(report));

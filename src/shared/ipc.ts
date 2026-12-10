@@ -162,6 +162,8 @@ export const IPC = {
   websiteHistoryReuse: "website-history:reuse",
   websiteHistoryCopy: "website-history:copy",
   platformProjectsOpen: "platform-projects:open",
+  platformProjectsSelect: "platform-projects:select",
+  aiGenerationTargetFollow: "ai:generation-target-follow",
   platformProjectsCreate: "platform-projects:create",
   referencesList: "references:list",
   referencesPickAdd: "references:pick-add",

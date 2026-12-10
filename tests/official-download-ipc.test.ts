@@ -111,6 +111,7 @@ describe("project directory and conversation IPC never falls through to web auto
   const operations = [
     { channel: IPC.platformProjectsSync, method: "syncProjectCatalog", args: [] },
     { channel: IPC.platformProjectsConversations, method: "knownConversations", args: ["catalog"] },
+    { channel: IPC.platformProjectsSelect, method: "selectPlatformProject", args: ["catalog", "local"] },
     { channel: IPC.platformProjectsOpen, method: "openPlatformConversation", args: ["catalog", "session", "local"] },
     { channel: IPC.platformProjectsCreate, method: "createPlatformProject", args: [{ workspaceId: "team", name: "new", customer: "", creationType: "" }] },
   ];
@@ -118,7 +119,7 @@ describe("project directory and conversation IPC never falls through to web auto
     const official = { [method]: vi.fn(async () => "official-result") };
     const adapter = { syncPlatformCatalog: vi.fn(), listPlatformConversations: vi.fn(), openPlatformProject: vi.fn(), createPlatformProject: vi.fn() };
     const platform = { withAutomationViewport: vi.fn() };
-    registerIpcHandlers({ webContents: { on: vi.fn() } } as any, {} as any, platform as any, {} as any, {} as any, {} as any, official as any);
+    registerIpcHandlers({ webContents: { on: vi.fn() } } as any, { selectGenerationProject: () => "official-result" } as any, platform as any, {} as any, {} as any, {} as any, official as any);
     expect(await state.handlers.get(channel)!({}, ...args)).toBe("official-result");
     expect(official[method]).toHaveBeenCalledWith(...args); expect(platform.withAutomationViewport).not.toHaveBeenCalled();
     for (const operation of Object.values(adapter)) expect(operation).not.toHaveBeenCalled();

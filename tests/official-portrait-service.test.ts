@@ -8,6 +8,7 @@ import { createAppPaths } from "../src/core/paths";
 import { OfficialMcpService } from "../src/main/official-mcp/service";
 import { context } from "./official-mcp-fixture";
 import { portraitDocument, portraitRecord, portraitWindow } from "./official-portrait-fixture";
+import { workspaceAliasesCatalog } from "./fixtures/platform-workspace-aliases";
 
 describe("official portrait sync and independently verified deletion", () => {
   let temp: string, db: XinyingDatabase, core: XinyingService, projectId: string;
@@ -42,6 +43,50 @@ describe("official portrait sync and independently verified deletion", () => {
     expect(row).toMatchObject({ officialPortraitId: "portrait-one", platformAssetId: "asset-one", mediaKind: "image", ownerType: "team", available: true });
     const [again] = await h.official.syncPortraits(projectId); expect(again.id).toBe(row.id);
     expect(h.runtime.available).not.toHaveBeenCalled(); expect(h.runtime.upload).not.toHaveBeenCalled(); expect(core.listJobs()).toEqual([]);
+  });
+  function sharedProject() {
+    const catalog = workspaceAliasesCatalog(1, 1);
+    catalog.projects[0] = { ...catalog.projects[0], remoteId: context.project_id, homeUrl: `https://blueaivideo.com/home?projectId=${context.project_id}` };
+    core.updateProject(projectId, { platformWorkspaceId: catalog.workspaces[1].id, platformProjectId: catalog.projects[0].id });
+    core.syncPlatformCatalog(catalog);
+    return core.createProject({ name: "同团队尚未创建 MCP 对话的项目", platformWorkspaceId: catalog.workspaces[2].id, platformProjectId: catalog.projects[1].id,
+      platformUrl: `https://blueaivideo.com/avpAgent?projectId=${catalog.projects[1].remoteId}` });
+  }
+  it.each(["owned", "public"])("reads %s portraits for a project-only selection using verified same-team authorization, without switching or creating", async kind => {
+    const selected = sharedProject(), h = harness(), binding = db.db.prepare("SELECT value_json FROM settings WHERE key='official_mcp_context_v1'").get();
+    if (kind === "public") h.state.rows = [portraitRecord("public", { owner_type: "public" })];
+    const before = core.getProject(selected.id);
+    const rows = kind === "public" ? (await h.official.publicPortraitPage(selected.id)).portraits : await h.official.syncPortraits(selected.id);
+    expect(rows).toHaveLength(1); expect(rows[0].workspaceId).toBe(selected.platformWorkspaceId);
+    expect(core.getProject(selected.id)).toEqual(before);
+    expect(db.db.prepare("SELECT value_json FROM settings WHERE key='official_mcp_context_v1'").get()).toEqual(binding);
+    expect(h.callTool.mock.calls.some(([name]) => ["switch_context", "browse_contexts"].includes(name))).toBe(false);
+    expect(h.callTool.mock.calls.filter(([name]) => name === "blue_exec_api").every(([, args]) => args.body.project_id === context.project_id)).toBe(true);
+    expect(h.runtime.upload).not.toHaveBeenCalled(); expect(core.listJobs()).toEqual([]);
+  });
+  it.each(["team", "group", "unknown", "personal", "url"])("does not share portrait reads with an unverified or different %s", conflict => {
+    const selected = sharedProject(), h = harness(), catalog = core.getPlatformCatalog(), entry = catalog.projects[1];
+    if (conflict === "team") entry.remoteTeamId = "foreign";
+    if (conflict === "group") entry.remoteGroupId = "foreign";
+    if (conflict === "unknown") delete entry.remoteTeamId;
+    if (conflict === "personal") catalog.workspaces[2].kind = "personal";
+    if (conflict === "url") entry.homeUrl = "https://blueaivideo.com/home?projectId=foreign";
+    core.syncPlatformCatalog(catalog);
+    return expect(h.official.syncPortraits(selected.id)).rejects.toMatchObject({ code: "OFFICIAL_CONTEXT_MISMATCH" }).then(() => {
+      expect(h.callTool).not.toHaveBeenCalled(); expect(core.listPlatformPortraits()).toEqual([]);
+    });
+  });
+  it("does not extend same-team read sharing to deletion", async () => {
+    const selected = sharedProject(), h = harness();
+    const [row] = await h.official.syncPortraits(selected.id); h.callTool.mockClear();
+    await expect(h.official.deletePortraits(selected.id, [row.id])).rejects.toMatchObject({ code: "OFFICIAL_CONTEXT_MISMATCH" });
+    expect(h.callTool).not.toHaveBeenCalled(); expect(h.state.deletions).toBe(0);
+  });
+  it("discards a same-team read if team evidence changes while awaiting the official response", async () => {
+    const selected = sharedProject(), h = harness();
+    h.state.hook = () => { const catalog = core.getPlatformCatalog(); catalog.projects[1].remoteTeamId = "foreign"; core.syncPlatformCatalog(catalog); };
+    await expect(h.official.syncPortraits(selected.id)).rejects.toMatchObject({ code: "OFFICIAL_PORTRAITS_TARGET_CHANGED" });
+    expect(core.listPlatformPortraits()).toEqual([]);
   });
   it("does not turn reviewing/failed records into selectable authorized portraits", async () => {
     const h = harness(); h.state.rows.push(portraitRecord("review", { liveness_status: "reviewing" }), portraitRecord("rejected", { liveness_status: "rejected" }));

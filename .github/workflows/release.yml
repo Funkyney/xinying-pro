@@ -77,6 +77,8 @@ jobs:
       - run: node scripts/verify-ai-official-results.mjs
       - run: xvfb-run -a node scripts/verify-ai-clipboard.mjs
       - run: xvfb-run -a node scripts/verify-ai-target-rebind.mjs
+      - run: xvfb-run -a node scripts/verify-ai-target-rebind.mjs --agent
+      - run: xvfb-run -a node scripts/verify-ai-sidebar-rename.mjs
 
   windows:
     needs: prepare

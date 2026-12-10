@@ -80,13 +80,12 @@ try {
   await window.getByRole("tab", { name: "高级选项", exact: true }).click();
   await advancedSwitch("样片模式").uncheck();
   await window.getByRole("tab", { name: "模型", exact: true }).click();
-  await window.getByRole("button", { name: "预览提交", exact: true }).click();
+  // Count is now inline. Layout smoke must never click direct generation.
   const generationCount = window.locator(".generation-count-control input");
   await generationCount.waitFor({ state: "visible", timeout: 10_000 });
   await generationCount.fill("3");
-  await window.getByText("第 1 条完整提交；后续自动使用心影“重新编辑”复用素材与参数", { exact: true }).waitFor();
+  await window.getByText("按所选条数直接提交，可能计费", { exact: true }).waitFor();
   await window.screenshot({ path: screenshotPath, fullPage: true });
-  await window.getByRole("button", { name: "返回检查", exact: true }).click();
 
   const typeSafeStatus = await window.evaluate(() => window.xinying.typeSafe.status());
   if (Object.prototype.hasOwnProperty.call(typeSafeStatus, "apiKey")) throw new Error("TypeSafe status exposed the plaintext API key");

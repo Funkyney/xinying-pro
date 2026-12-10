@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { downloadFeedback } from "../shared/download-feedback";
 import { portraitReviewStatus } from "../shared/portrait-review-status";
 import { useProjectDraft } from "./hooks/use-project-draft";
+import { platformWorkspaceGroups } from "../shared/platform-workspace-groups";
 import { useResultMarks } from "./hooks/use-result-marks";
 import { LibraryVideoPreview } from "./components/HistoryResultPreview";
 import { projectDraft } from "../shared/project-draft";
@@ -91,7 +92,7 @@ import { OfficialMcpSettings } from "./OfficialMcpSettings";
 import { AiSettings } from "./AiSettings";
 import { AiDirectorPage } from "./AiDirectorPage";
 import { DashboardPage } from "./DashboardPage";
-import { ProjectConversations } from "./components/ProjectConversations";
+import { ProjectConversations, conversationIdFromUrl } from "./components/ProjectConversations";
 import { ProjectTargetPicker } from "./components/ProjectTargetPicker";
 import { GlobalTabBar, navigation, type PageKey } from "./components/AppNavigation";
 import { flushQuitDrafts } from "./quit-drafts";
@@ -283,7 +284,8 @@ export function App() {
       }
       setStudioRecoveryErrors(recoveryErrors);
       setSnapshot(next);
-      setSelectedProjectId((current) => next.projects.some((project) => project.id === current) ? current : next.projects[0]?.id || "");
+      setSelectedProjectId((current) => next.generationProjectId && next.projects.some(project => project.id === next.generationProjectId)
+        ? next.generationProjectId : next.projects.some((project) => project.id === current) ? current : next.projects[0]?.id || "");
       const messages = Object.values(recoveryErrors);
       if (messages.length) setError(`工作台缓存核对未完成：${messages[0]}。其他项目、设置和结果库仍可使用。`);
       else if (clearPreviousError) setError("");
@@ -439,6 +441,16 @@ export function App() {
     }
   };
 
+  const selectSharedProject = async (id: string, nextPage?: PageKey, createdProject?: Project) => {
+    const project = createdProject ?? snapshot?.projects.find(item => item.id === id);
+    if (!project?.platformProjectId) { setTargetPickerOpen(true); return; }
+    await flushQuitDrafts();
+    const selected = await window.xinying.platformProjects.select(project.platformProjectId, project.id);
+    if (!await refresh(false, selected.id)) throw Error("项目已切换，界面刷新未完成，请刷新核对");
+    setSelectedProjectId(selected.id);
+    if (nextPage) navigate(nextPage);
+  };
+  const chooseSharedProject = (id: string, nextPage?: PageKey) => run(() => selectSharedProject(id, nextPage));
   const selectedProject = snapshot?.projects.find((project) => project.id === selectedProjectId) ?? null;
   const selectedPlatformWorkspace = snapshot?.platformCatalog.workspaces.find((workspace) => workspace.id === selectedProject?.platformWorkspaceId);
   const selectedPlatformProject = snapshot?.platformCatalog.projects.find((project) => project.id === selectedProject?.platformProjectId);
@@ -459,8 +471,8 @@ export function App() {
 
         {targetPickerOpen && snapshot && <ProjectTargetPicker catalog={snapshot.platformCatalog} projects={snapshot.projects} selectedProject={selectedProject} beforeBind={flushQuitDrafts} onClose={() => setTargetPickerOpen(false)} onOpened={async project => {
           if (!await refresh(false, project.id)) throw new Error("官方绑定已核实，但工作台刷新未完成；请刷新核对，未提交生成。");
-          setSelectedProjectId(project.id); setTargetPickerOpen(false); navigate("studio"); setToast(project.historySource?.needsTargetSelection
-            ? "历史已回填，可先编辑；生成前请在左侧选择或新建 MCP 对话" : project.historySource ? "历史已回填到所选 MCP 会话，未提交生成" : "已核实所选 MCP 会话，后续生成使用此对话");
+          setSelectedProjectId(project.id); setTargetPickerOpen(false);
+          setToast(conversationIdFromUrl(project.platformUrl) ? "已切换项目，工作台与 AI 导演共用此 MCP 目标" : "已选择项目；可先创作，生成前请新建 MCP 会话");
         }} />}
 
         {error && <div className="error-banner"><ShieldAlert size={17} /><span>{error}</span><button onClick={() => setError("")}>×</button></div>}
@@ -469,19 +481,19 @@ export function App() {
         <div className={`page-content ${page === "platform" ? "page-content-platform" : page === "director" ? "page-content-director" : page === "dashboard" ? "page-content-dashboard" : ""}`} ref={pageContentRef}>
           {!snapshot ? <div className="loading-screen"><div className="loader" /><span>正在载入本地工作台…</span></div> : (
             <div key={page} className={`page-stage page-stage-${page}`}>
-              {page === "dashboard" && <DashboardPage projects={snapshot.projects} results={results} theme={theme} onNavigate={navigate} onOpenProject={(projectId) => { setSelectedProjectId(projectId); navigate("studio"); }} />}
+              {page === "dashboard" && <DashboardPage projects={snapshot.projects} results={results} theme={theme} onNavigate={navigate} onOpenProject={(projectId) => { void chooseSharedProject(projectId, "studio"); }} />}
               {page === "projects" && <PlatformProjectsPage snapshot={snapshot} run={run} onOpened={async (project) => { await refresh(); setSelectedProjectId(project.id); navigate("studio"); }} />}
               {page === "studio" && (studioRecoveryErrors[selectedProjectId]
                 ? <EmptyState title="工作台草稿待核对" description={studioRecoveryErrors[selectedProjectId]} action={<button type="button" className="button ghost" onClick={() => void refresh(true)}>重新核对本机草稿</button>} />
-                : <StudioPage key={`${selectedProject?.id ?? "unbound"}:${selectedProject?.studioHandoff?.id ?? "legacy"}`} project={selectedProject} platformProjectName={selectedPlatformProject?.name} onConversationOpened={async () => { await refresh(); }} projects={snapshot.projects} portraits={snapshot.portraits} platformPortraits={platformPortraits} jobs={snapshot.jobs} onSelect={setSelectedProjectId} onNavigate={navigate} run={run} onOpenPlatform={(url) => run(async () => { await window.xinying.session.openUrl(url); navigate("platform"); })} onDelete={(id) => run(async () => { await window.xinying.projects.remove(id); setSelectedProjectId(""); navigate("dashboard"); }, "项目及其本地素材已删除")} />)}
-              {page === "portraits" && <PortraitsPage portraits={snapshot.portraits} jobs={snapshot.jobs} platformPortraits={platformPortraits} projects={snapshot.projects} selectedProject={selectedProject} workspaceName={selectedPlatformWorkspace?.name ?? "当前心影空间"} onSelectProject={setSelectedProjectId} run={run} onNavigate={navigate} />}
+                : <StudioPage key={`${selectedProject?.id ?? "unbound"}:${selectedProject?.studioHandoff?.id ?? "legacy"}`} project={selectedProject} platformProjectName={selectedPlatformProject?.name} onConversationOpened={async () => { await refresh(); }} projects={snapshot.projects} portraits={snapshot.portraits} platformPortraits={platformPortraits} jobs={snapshot.jobs} onSelect={id => { void chooseSharedProject(id); }} onNavigate={navigate} run={run} onOpenPlatform={(url) => run(async () => { await window.xinying.session.openUrl(url); navigate("platform"); })} onDelete={(id) => run(async () => { await window.xinying.projects.remove(id); setSelectedProjectId(""); navigate("dashboard"); }, "项目及其本地素材已删除")} />)}
+              {page === "portraits" && <PortraitsPage portraits={snapshot.portraits} jobs={snapshot.jobs} platformPortraits={platformPortraits} projects={snapshot.projects} selectedProject={selectedProject} workspaceName={selectedPlatformWorkspace?.name ?? "当前心影空间"} onSelectProject={id => { void chooseSharedProject(id); }} run={run} onNavigate={navigate} />}
               {page === "jobs" && <JobsPage jobs={snapshot.jobs} projects={snapshot.projects} portraits={snapshot.portraits} run={run} />}
               {page === "results" && <ResultsPage results={results} projects={snapshot.projects} libraryProject={libraryProject} libraryProjects={libraryProjects} onSelectProject={setResultCatalogProjectId} run={run} changeClipMarker={changeClipMarker} onAnnotationsChanged={updateResultAnnotations} onHistoryEdited={async project => {
                 if (!await refresh(false, project.id)) throw new Error("重新编辑草稿已保存，请刷新项目后打开；原结果未改变，也未提交生成");
-                setSelectedProjectId(project.id); navigate("studio"); setToast("原方案已复制，可修改素材和参数；生成前请选择 MCP 对话");
+                await selectSharedProject(project.id, "studio", project); setToast("原方案已复制，可修改素材和参数；生成使用当前项目的 MCP 会话");
               }} />}
               {page === "codex" && <CodexExtensionPage />}
-              {page === "director" && <AiDirectorPage projectId={selectedProject?.id} projectName={selectedProject?.name} projectBinding={JSON.stringify([selectedProject?.platformUrl, selectedProject?.platformWorkspaceId, selectedProject?.platformProjectId])} onSettings={() => navigate("settings")} onPlanApplied={async result => {
+              {page === "director" && <AiDirectorPage projectId={selectedProject?.id} projectName={selectedProject?.name} sharedTargetActive={Boolean(snapshot.generationProjectId)} onSelectTarget={() => setTargetPickerOpen(true)} projectBinding={JSON.stringify([selectedProject?.platformUrl, selectedProject?.platformWorkspaceId, selectedProject?.platformProjectId])} onSettings={() => navigate("settings")} onPlanApplied={async result => {
                 if (!await refresh(false, result.project.id)) throw new Error("生成方案已保存，界面交接尚未完成；请刷新或重启 APP，勿清理本机缓存");
                 setSelectedProjectId(result.project.id); navigate("studio"); setToast("生成方案已填入工作台，尚未上传或提交生成");
               }} onWorkbenchRestored={async result => {
@@ -720,25 +732,20 @@ function CodexExtensionPage() {
   </div>;
 }
 
-function PlatformProjectsPage({ snapshot, run, onOpened }: { snapshot: DashboardSnapshot; run: (action: () => Promise<unknown>, success?: string) => Promise<void>; onOpened: (project: Project) => void | Promise<void> }) {
+export function PlatformProjectsPage({ snapshot, run, onOpened }: { snapshot: DashboardSnapshot; run: (action: () => Promise<unknown>, success?: string) => Promise<void>; onOpened: (project: Project) => void | Promise<void> }) {
   const catalog = snapshot.platformCatalog;
+  const workspaces = platformWorkspaceGroups(catalog);
   const [workspaceId, setWorkspaceId] = useState(catalog.currentWorkspaceId || catalog.workspaces[0]?.id || "");
   const [query, setQuery] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
-  const [conversationProject, setConversationProject] = useState<PlatformProject | null>(null);
-  const [conversationChanging, setConversationChanging] = useState(false);
-  const conversationDialogRef = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (conversationProject && !conversationDialogRef.current?.open) conversationDialogRef.current?.showModal();
-  }, [conversationProject?.id]);
   const [form, setForm] = useState<PlatformProjectCreateInput>({ workspaceId, name: "", customer: catalog.customerOptions[0] ?? "", creationType: catalog.creationTypeOptions[0] ?? "" });
   useEffect(() => {
     if (!catalog.workspaces.some((workspace) => workspace.id === workspaceId)) setWorkspaceId(catalog.currentWorkspaceId || catalog.workspaces[0]?.id || "");
   }, [catalog.syncedAt, workspaceId]);
   useEffect(() => setForm((current) => ({ ...current, workspaceId })), [workspaceId]);
-  const workspace = catalog.workspaces.find((item) => item.id === workspaceId);
+  const workspace = workspaces.find((item) => item.workspaceIds.includes(workspaceId));
   const normalizedQuery = query.trim().toLocaleLowerCase("zh-CN");
-  const projects = catalog.projects.filter((project) => project.workspaceId === workspaceId && project.available && (!normalizedQuery || `${project.name} ${project.shortId}`.toLocaleLowerCase("zh-CN").includes(normalizedQuery)));
+  const projects = catalog.projects.filter((project) => (workspace?.workspaceIds ?? [workspaceId]).includes(project.workspaceId) && project.available && (!normalizedQuery || `${project.name} ${project.shortId}`.toLocaleLowerCase("zh-CN").includes(normalizedQuery)));
   const openCreate = () => {
     setForm({ workspaceId, name: "", customer: catalog.officialDirectory ? "" : workspace?.kind === "team" ? catalog.customerOptions[0] ?? "" : "",
       creationType: catalog.officialDirectory ? "" : catalog.creationTypeOptions[0] ?? "", requestId: crypto.randomUUID() });
@@ -750,19 +757,16 @@ function PlatformProjectsPage({ snapshot, run, onOpened }: { snapshot: Dashboard
     await onOpened(created);
   }, "心影项目已创建并进入生成工作台");
   const chooseProject = (project: PlatformProject) => {
-    setConversationProject(project);
-    setConversationChanging(false);
+    void run(async () => {
+      await flushQuitDrafts();
+      await onOpened(await window.xinying.platformProjects.select(project.id));
+    });
   };
-  const boundLocalProject = conversationProject
-    ? snapshot.projects.find((project) => project.platformProjectId === conversationProject.id)
-    : null;
-  const boundSessionId = platformSessionId(boundLocalProject?.platformUrl);
   return <div className="platform-projects-page">
-    <div className="page-heading"><div><span className="eyebrow">XINYING WORKSPACES</span><h1>空间、项目与对话</h1><p>选择项目后再选择已有对话；后续手工或 Codex 生成都会继续追加到同一条对话，便于复用上一条。</p></div><div className="heading-actions"><button className="button secondary" onClick={() => run(() => window.xinying.platformProjects.sync(), "空间与项目目录已同步")}><RefreshCw size={15} />同步心影</button><button className="button primary" disabled={!workspaceId} onClick={openCreate}><FolderPlus size={16} />在当前空间新建项目</button></div></div>
-    <section className="workspace-switcher panel"><div className="workspace-tabs">{catalog.workspaces.map((item) => <button key={item.id} className={item.id === workspaceId ? "active" : ""} onClick={() => setWorkspaceId(item.id)}>{item.kind === "personal" ? <CircleUserRound size={18} /> : <UsersRound size={18} />}<span><strong>{item.name}</strong><small>{item.kind === "personal" ? "仅自己可见" : "团队成员互通"}</small></span>{item.isCurrent && <em>心影当前</em>}</button>)}</div>{!catalog.workspaces.length && <EmptyState title="尚未同步心影空间" description="保持飞书登录后点击“同步心影”，APP 会读取个人空间、团队空间和各自的项目。" action={<button className="button primary" onClick={() => run(() => window.xinying.platformProjects.sync(), "空间与项目目录已同步")}><RefreshCw size={16} />立即同步</button>} />}</section>
-    {workspace && <section className="panel platform-project-list"><div className="panel-heading compact"><div><span className="eyebrow">{workspace.kind === "personal" ? "PRIVATE" : "TEAM SHARED"}</span><h2>{workspace.name}</h2><p>{workspace.description}</p></div><div className="portrait-toolbar"><input className="portrait-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索项目名称或 ID…" /><span className="library-count">{projects.length} 个项目</span></div></div><div className="platform-project-grid">{projects.map((project) => { const local = snapshot.projects.find((item) => item.platformProjectId === project.id); const sessionId = platformSessionId(local?.platformUrl); return <article key={project.id} className={`platform-project-card ${project.isCurrent ? "current" : ""}`}><div className="project-card-icon"><FolderKanban size={21} /></div><div><strong>{project.name}</strong><span>ID：{project.shortId || "同步后获取"}</span><small>{sessionId ? `已绑定对话 · ${sessionId.slice(0, 8)}` : workspace.kind === "personal" ? "私有项目 · 尚未绑定对话" : "团队共享项目 · 尚未绑定对话"}{project.isCurrent ? " · 心影当前" : ""}</small></div><button className="button secondary" onClick={() => chooseProject(project)}>{sessionId ? "管理已绑定对话" : "选择项目与对话"}</button></article>; })}{!projects.length && <EmptyState title={query ? "没有匹配的项目" : "当前空间暂无可见项目"} description={query ? "换一个项目名称或 ID 搜索。" : "可以直接在当前空间新建项目。"} />}</div></section>}
+    <div className="page-heading"><div><span className="eyebrow">XINYING WORKSPACES</span><h1>空间、项目与对话</h1><p>点击项目即可进入，工作台与 AI 导演同步跟随。通过顶部“项目与对话”管理会话。</p></div><div className="heading-actions"><button className="button secondary" onClick={() => run(() => window.xinying.platformProjects.sync(), "空间与项目目录已同步")}><RefreshCw size={15} />同步心影</button><button className="button primary" disabled={!workspaceId} onClick={openCreate}><FolderPlus size={16} />在当前空间新建项目</button></div></div>
+    <section className="workspace-switcher panel"><div className="workspace-tabs">{workspaces.map((item) => <button key={item.id} className={item.id === workspace?.id ? "active" : ""} onClick={() => setWorkspaceId(item.id)}>{item.kind === "personal" ? <CircleUserRound size={18} /> : <UsersRound size={18} />}<span><strong>{item.name}</strong><small>{item.kind === "personal" ? "仅自己可见" : "团队成员互通"}</small></span>{item.isCurrent && <em>心影当前</em>}</button>)}</div>{!workspaces.length && <EmptyState title="尚未同步心影空间" description="保持飞书登录后点击“同步心影”，APP 会读取个人空间、团队空间和各自的项目。" action={<button className="button primary" onClick={() => run(() => window.xinying.platformProjects.sync(), "空间与项目目录已同步")}><RefreshCw size={16} />立即同步</button>} />}</section>
+    {workspace && <section className="panel platform-project-list"><div className="panel-heading compact"><div><span className="eyebrow">{workspace.kind === "personal" ? "PRIVATE" : "TEAM SHARED"}</span><h2>{workspace.name}</h2><p>{workspace.description}</p></div><div className="portrait-toolbar"><input className="portrait-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索项目名称或 ID…" /><span className="library-count">{projects.length} 个项目</span></div></div><div className="platform-project-grid">{projects.map((project) => { const local = snapshot.projects.find((item) => item.platformProjectId === project.id); const sessionId = platformSessionId(local?.platformUrl); return <article key={project.id} className={`platform-project-card ${project.isCurrent ? "current" : ""}`}><div className="project-card-icon"><FolderKanban size={21} /></div><div><strong>{project.name}</strong><span>ID：{project.shortId || "同步后获取"}</span><small>{sessionId ? `已绑定对话 · ${sessionId.slice(0, 8)}` : workspace.kind === "personal" ? "私有项目 · 尚未绑定对话" : "团队共享项目 · 尚未绑定对话"}{project.isCurrent ? " · 心影当前" : ""}</small></div><button className="button secondary" onClick={() => chooseProject(project)}>进入项目</button></article>; })}{!projects.length && <EmptyState title={query ? "没有匹配的项目" : "当前空间暂无可见项目"} description={query ? "换一个项目名称或 ID 搜索。" : "可以直接在当前空间新建项目。"} />}</div></section>}
     {createOpen && <div className="modal-backdrop"><section className="confirm-modal platform-create-modal"><div className="modal-icon"><FolderPlus size={21} /></div><h2>在{workspace?.kind === "personal" ? "个人空间" : `团队空间「${workspace?.name}」`}新建项目</h2><p>创建成功后 APP 会自动进入该项目并建立内容生成会话。</p><div className="form-stack"><label>项目名称<input autoFocus value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="例如：秋季汽车广告" /></label>{workspace?.kind === "team" && <label>所属客户<input list="platform-customer-options" value={form.customer} onChange={(event) => setForm((current) => ({ ...current, customer: event.target.value }))} placeholder={catalog.officialDirectory ? "可选；填写后将核对该空间中的精确客户编号" : "请选择心影中的客户"} /><datalist id="platform-customer-options">{catalog.customerOptions.map((item) => <option value={item} key={item} />)}</datalist></label>}{catalog.officialDirectory ? <p>官方 MCP 使用默认项目类型；个人授权暂未公开自定义视频创作类型，不会猜测该参数。</p> : <label>视频创作类型<input list="platform-creation-options" value={form.creationType} onChange={(event) => setForm((current) => ({ ...current, creationType: event.target.value }))} placeholder="请选择视频创作类型" /><datalist id="platform-creation-options">{catalog.creationTypeOptions.map((item) => <option value={item} key={item} />)}</datalist></label>}</div><div className="modal-actions"><button className="button ghost" onClick={() => setCreateOpen(false)}>取消</button><button className="button primary" disabled={!form.name.trim() || (!catalog.officialDirectory && ((workspace?.kind === "team" && !form.customer.trim()) || !form.creationType.trim()))} onClick={() => void create()}><FolderPlus size={16} />确认创建</button></div></section></div>}
-    {conversationProject && createPortal(<dialog ref={conversationDialogRef} className="confirm-modal conversation-picker-modal" aria-label="选择项目对话" onCancel={(event) => { event.preventDefault(); if (!conversationChanging) setConversationProject(null); }}><div className="conversation-picker-title"><h2>选择对话</h2><button type="button" className="icon-button" aria-label="关闭对话选择" disabled={conversationChanging} onClick={() => setConversationProject(null)}><X size={18} /></button></div><ProjectConversations key={conversationProject.id} projectId={conversationProject.id} localProjectId={boundLocalProject?.id} projectName={conversationProject.name} selectedId={boundSessionId} selectOnClick onBusyChange={setConversationChanging} onOpened={async (opened) => { await onOpened(opened); setConversationProject(null); }} /><div className="modal-actions"><button type="button" className="button ghost" disabled={conversationChanging} onClick={() => setConversationProject(null)}>取消</button></div></dialog>, document.body)}
   </div>;
 }
 
@@ -777,6 +781,9 @@ function StudioPage({ project, platformProjectName, onConversationOpened, projec
     return () => { if (historyReuseScope.current === scope) historyReuseScope.current = null; };
   }, [project?.id, draft.platformUrl]);
   const [preview, setPreview] = useState<ManualSubmissionPreview | null>(null);
+  const manualSubmitting = useRef(false);
+  const [manualPending, setManualPending] = useState(false);
+  const manualBusyChanged = (value: boolean) => { manualSubmitting.current = value; setManualPending(value); };
   const [generationCount, setGenerationCount] = useState(() => studioGenerationCount(project?.id));
   useEffect(() => { if (project) rememberStudioGenerationCount(project.id, generationCount, project.studioHandoff?.id ?? null); }, [project?.id, project?.studioHandoff?.id, generationCount]);
   const [authorizationTarget, setAuthorizationTarget] = useState<ReferenceAsset | null>(null);
@@ -1013,8 +1020,8 @@ function StudioPage({ project, platformProjectName, onConversationOpened, projec
     <ReferenceBoard nativeImageAudit={nativeImageAuditEnabled(draft)} imageGeneration={draft.mode === "image-generation"} assets={references} portraits={selectedPortraits} materialOrder={materialOrder} authorizationStates={authorizationStates} materialLimits={profile?.materialLimits} onAdd={() => run(async () => { const nextReferences = await window.xinying.references.pickAndAdd(project.id); setReferences(nextReferences); setSharedMedia(await window.xinying.sharedMedia.list()); setDraft((current) => ({ ...current, materialOrder: reconcileMaterialOrder(current.materialOrder, current.portraitIds ?? [], nextReferences.map((reference) => reference.id)) })); }, "参考素材已加入项目并保存到共享素材库")} onBatchReplace={() => run(async () => { setReferences(await window.xinying.references.batchReplace(project.id)); setSharedMedia(await window.xinying.sharedMedia.list()); }, "全部本地参考素材已替换，新素材已进入共享库")} onReorder={reorderMaterials} onRole={(id, role: ReferenceRole) => run(async () => { await window.xinying.references.updateRole(id, role); await reloadRefs(); })} onReplace={(id) => run(async () => { await window.xinying.references.replace(id); await reloadRefs(); }, "素材已替换并进入共享库，编号保持不变")} onAuthorize={(asset) => { if (localStorage.getItem("xinying:portrait-compliance-v1") === "confirmed") startReferenceAuthorization(asset, true); else { setAuthorizationTarget(asset); setAuthorizationConsent(false); } }} onRemove={(id) => setReferenceDeleteTarget(references.find((reference) => reference.id === id) ?? null)} onRemovePortrait={togglePortrait} />
     <SharedMaterialLibrary assets={sharedMedia} portraits={availablePortraits} references={draft.historySource ? historyMaterials.flatMap((item) => item.reference ? [item.reference] : []) : references} materialOrder={draft.historySource ? historyMaterials.map((item) => item.key) : materialOrder} materialLabels={draft.historySource ? historyMaterials.map((item) => item.label) : materialLabels} onUpload={() => run(async () => setSharedMedia(await window.xinying.sharedMedia.pickAndAdd()), "共享素材已上传；点击卡片即可加入当前项目")} onSyncPortraits={() => run(async () => { await saveDraft(); await window.xinying.portraits.sync(project.id); }, "当前空间虚拟人像库已同步")} onToggleAsset={toggleSharedMedia} onDeleteAsset={setSharedMediaDeleteTarget} onTogglePortrait={(portrait) => togglePortrait(portrait.id)} />
     <StudioParameters value={draft} project={project} onModelChange={chooseModel} onChange={next => setDraft(current => ({ ...current, ...next }))} />
-    <section className="panel prompt-panel studio-prompt-panel"><div className="panel-heading compact"><div><span className="eyebrow">PROMPT</span><h2>导演提示词</h2></div><span className="studio-prompt-hint">随内容展开 · 页面滚动查看</span></div><textarea className="studio-prompt-input" aria-label="导演提示词" rows={7} value={draft.prompt ?? ""} onChange={(event) => updateDraft("prompt", event.target.value)} placeholder="描述可见动作、镜头、光线、声音和限制…" /><div className="prompt-footer"><span>{(draft.prompt ?? "").length} 字</span><span role="status">{saveError || (saving ? "正在自动保存…" : "草稿自动保存 · 输入即时本机备份")}</span><span>支持 @图1、@图一 和“参考图三”，提交时自动换算</span></div><div className="studio-prompt-actions"><div className="studio-draft-actions"><button type="button" className="button ghost" onClick={() => run(saveDraft, "项目已保存")}><Save size={16} />保存草稿</button>{latestGeneration && <StudioSubmissionStatus job={latestGeneration} label={statusLabels[latestGeneration.status]} onDetails={() => onNavigate("jobs")} />}</div><button type="button" className="button primary" onClick={() => run(async () => { await saveDraft(); setPreview(await window.xinying.jobs.preview(project.id)); })}><Send size={16} />预览提交</button></div></section>
-    <ManualGenerationSubmission key={project.id} projectId={project.id} preview={preview} count={generationCount} onCount={setGenerationCount} onClose={() => setPreview(null)} beforeSubmit={saveDraft} run={run} onDetails={() => onNavigate("jobs")} blockingIssues={imageIssues} />
+    <section className="panel prompt-panel studio-prompt-panel"><div className="panel-heading compact"><div><span className="eyebrow">PROMPT</span><h2>导演提示词</h2></div><span className="studio-prompt-hint">随内容展开 · 页面滚动查看</span></div><textarea className="studio-prompt-input" aria-label="导演提示词" rows={7} value={draft.prompt ?? ""} onChange={(event) => updateDraft("prompt", event.target.value)} placeholder="描述可见动作、镜头、光线、声音和限制…" /><div className="prompt-footer"><span>{(draft.prompt ?? "").length} 字</span><span role="status">{saveError || (saving ? "正在自动保存…" : "草稿自动保存 · 输入即时本机备份")}</span><span>支持 @图1、@图一 和“参考图三”，提交时自动换算</span></div><div className="studio-prompt-actions"><div className="studio-draft-actions"><button type="button" className="button ghost" onClick={() => run(saveDraft, "项目已保存")}><Save size={16} />保存草稿</button>{latestGeneration && <StudioSubmissionStatus job={latestGeneration} label={statusLabels[latestGeneration.status]} onDetails={() => onNavigate("jobs")} />}</div><button type="button" className="button primary" disabled={manualPending} onClick={() => { if (manualSubmitting.current) return; manualBusyChanged(true); void run(async () => { let prepared = false; try { await saveDraft(); setPreview(await window.xinying.jobs.preview(project.id)); prepared = true; } finally { if (!prepared) manualBusyChanged(false); } }); }}><Send size={16} />{manualPending ? "正在提交…" : "提交生成"}</button></div></section>
+    <ManualGenerationSubmission autoSubmit onBusyChange={manualBusyChanged} key={project.id} projectId={project.id} preview={preview} count={generationCount} onCount={setGenerationCount} onClose={() => setPreview(null)} beforeSubmit={saveDraft} run={run} onDetails={() => onNavigate("jobs")} blockingIssues={imageIssues} />
     {authorizationTarget && <div className="modal-backdrop"><section className="confirm-modal portrait-authorization-modal"><div className="modal-icon"><UserRoundCheck size={21} /></div><h2>把“{authorizationTarget.name}”授权为虚拟人像</h2><p>这是首次合规确认。确认后会记住设置，以后点击卡片即可直接在后台授权，不再重复弹出本窗口。</p><label className="consent-banner"><input type="checkbox" checked={authorizationConsent} onChange={(event) => setAuthorizationConsent(event.target.checked)} /><span><strong>确认原创、合法权利与自动授权</strong>我确认该素材为原创设计的虚拟人像，享有完整合法权利，不与任何自然人的肖像或形象相同或相似，并同意心影《虚拟人像素材合规承诺与授权确认书》。</span></label><div className="modal-actions"><button className="button ghost" onClick={() => setAuthorizationTarget(null)}>取消</button><button className="button primary" disabled={!authorizationConsent} onClick={() => startReferenceAuthorization(authorizationTarget, true)}><UserRoundCheck size={16} />确认并开始后台授权</button></div></section></div>}
     {sharedMediaDeleteTarget && <div className="modal-backdrop"><section className="confirm-modal reference-delete-modal"><div className="modal-icon danger"><Trash2 size={21} /></div><h2>从共享素材库删除“{sharedMediaDeleteTarget.name}”？</h2><p>只删除共享库保存的母版；已经加入各项目的独立参考副本和已排队任务不会受影响。</p><div className="modal-actions"><button type="button" className="button ghost" onClick={() => setSharedMediaDeleteTarget(null)}>取消</button><button type="button" className="button danger" onClick={() => void run(async () => { const id = sharedMediaDeleteTarget.id; await window.xinying.sharedMedia.remove(id); setSharedMedia(await window.xinying.sharedMedia.list()); await reloadRefs(); setSharedMediaDeleteTarget(null); }, "共享素材已删除，项目中的独立副本保持不变")}><Trash2 size={16} />确认删除母版</button></div></section></div>}
     {referenceDeleteTarget && <div className="modal-backdrop"><section className="confirm-modal reference-delete-modal"><div className="modal-icon danger"><Trash2 size={21} /></div><h2>从当前项目删除 {materialLabels[materialOrder.indexOf(referenceMaterialKey(referenceDeleteTarget.id))]}？</h2><div className="reference-delete-summary"><div className="reference-delete-media">{mediaKindFromMime(referenceDeleteTarget.mimeType) === "image" ? <img src={window.xinying.references.mediaUrl(referenceDeleteTarget.filePath)} alt={referenceDeleteTarget.name} /> : mediaKindFromMime(referenceDeleteTarget.mimeType) === "video" ? <video src={window.xinying.references.mediaUrl(referenceDeleteTarget.filePath)} muted /> : <Film size={30} />}</div><div><strong>{referenceDeleteTarget.name}</strong><span>删除后，同类型素材编号会自动前移。</span></div></div><p>只删除 APP 为当前项目保存的这份参考素材，不会删除原始文件，也不会删除已经上传到心影的虚拟人像。</p><div className="modal-actions"><button type="button" className="button ghost" onClick={() => setReferenceDeleteTarget(null)}>取消</button><button type="button" className="button danger" onClick={() => void run(async () => { const id = referenceDeleteTarget.id; await window.xinying.references.remove(id); const nextReferences = await window.xinying.references.list(project.id); setReferences(nextReferences); setDraft((current) => ({ ...current, materialOrder: reconcileMaterialOrder(current.materialOrder?.filter((key) => key !== referenceMaterialKey(id)), current.portraitIds ?? [], nextReferences.map((reference) => reference.id)) })); setReferenceDeleteTarget(null); }, "素材已删除，同类型后续编号已前移")}><Trash2 size={16} />确认删除</button></div></section></div>}

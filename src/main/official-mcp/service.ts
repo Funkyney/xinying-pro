@@ -24,6 +24,7 @@ import { officialCreateIds, officialInputMismatches, officialReturnedIdEvidence,
 import type { OfficialReceiptInspection } from "../../shared/official-receipt-inspection";
 import { officialReceiptContextSession } from "../../shared/official-receipt";
 import { generationRequestIdentity, generationTargetIdentity } from "../../shared/generation-receipt-target";
+import { establishedOfficialTeamWorkspace, platformWorkspaceGroups } from "../../shared/platform-workspace-groups";
 import { inspectOfficialCapabilityContract, officialCapabilityCodes } from "./capability-inspection";
 import { officialMaterialDetailContractFailure, resolveOfficialUploadedMaterial } from "./uploaded-material";
 import { officialCreatePlanningContract } from "./documented-history";
@@ -739,7 +740,7 @@ export class OfficialMcpService {
         if (items.length !== total) throw new AppError("OFFICIAL_DIRECTORY_INVALID", "官方目录分页数量不完整，未保存部分结果");
         const catalog = officialProjectCatalog(items, previous, this.service.listProjects(), original?.project_id ?? "", new Date().toISOString());
         assertCurrent();
-        const saved = this.service.syncPlatformCatalog(catalog);
+        const saved = this.service.reconcileOfficialCatalog(catalog);
         for (const item of items) this.directoryChoices.set(item.contextRef, { project: item, at: Date.now() });
         while (this.directoryChoices.size > 500) this.directoryChoices.delete(this.directoryChoices.keys().next().value!);
         return saved;
@@ -829,6 +830,61 @@ export class OfficialMcpService {
         return { url: url.toString(), ...(updateLocal ? { project: this.service.updateProject(projectId, {
           platformUrl: url.toString(), historySource: this.historyForTarget(project, confirmed),
         }) } : {}) };
+      });
+    } finally { this.busy = false; }
+  }
+
+  /** A project click selects, it NEVER rotates/creates an MCP session. Reuse
+   * only a saved verified context or the server's exact project readback. */
+  async selectPlatformProject(projectId: string, localProjectId?: string): Promise<Project> {
+    if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影再选择项目");
+    if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，请稍后选择项目");
+    const catalog = this.service.getPlatformCatalog();
+    const entry = catalog.projects.find(item => item.id === projectId && item.available);
+    const workspace = catalog.workspaces.find(item => item.id === entry?.workspaceId && item.available);
+    if (!entry || !workspace) throw new AppError("OFFICIAL_PROJECT_REQUIRED", "请先同步并选择可用项目");
+    const candidates = this.service.listProjects().filter(item => item.platformProjectId === projectId);
+    const current = this.service.currentGenerationProject();
+    const preferred = localProjectId ?? candidates.find(item => item.id === current?.id)?.id ?? candidates[0]?.id;
+    const target = this.catalogTarget(projectId, preferred), local = target.local;
+    const snapshot = JSON.stringify(catalog), localSnapshot = JSON.stringify(local);
+    const stored = this.read<OfficialContext | null>(CONTEXT_KEY, null), stamp = this.capabilityStamp(stored);
+    const assertCurrent = () => {
+      this.assertCapabilityScope(stamp);
+      if (JSON.stringify(this.service.getPlatformCatalog()) !== snapshot
+        || JSON.stringify(local ? this.service.getProject(local.id) : undefined) !== localSnapshot
+        || !local && this.service.listProjects().some(item => item.platformProjectId === projectId)) throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "选择期间项目或草稿已变化，原目标保留，请重新选择");
+    };
+    this.busy = true;
+    try {
+      const remembered = this.conversationRegistry()?.list(target.remoteId) ?? [];
+      const localSession = local && generationRequestIdentity(local.platformUrl)?.sessionId;
+      const known = stored?.project_id === target.remoteId ? stored
+        : remembered.find(item => item.context.avp_session_id === localSession)?.context ?? remembered[0]?.context;
+      let confirmed: OfficialContext | null = null;
+      if (known) confirmed = await this.verifySelectedConversation(target.remoteId, known.avp_session_id, assertCurrent);
+      else {
+        const page = parseOfficialProjectDirectory(await this.transport.callTool("browse_contexts", { query: target.remoteId, page: 1, page_size: 200 }), 1, 200);
+        assertCurrent();
+        const matches = page.items.filter(item => item.projectId === target.remoteId);
+        if (page.hasMore || page.items.length !== page.total || matches.length !== 1) throw new AppError("OFFICIAL_PROJECT_UNAVAILABLE", "官方未唯一确认此项目，原目标保留");
+        const readback = parseOfficialContextResponse(await this.transport.callTool("get_current_context", { context_ref: matches[0].contextRef }));
+        assertCurrent();
+        if (readback && (readback.project_id !== target.remoteId || readback.mode !== "capability")) throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "官方返回了其他项目或模式，原目标保留");
+        confirmed = readback;
+      }
+      assertCurrent();
+      const url = new URL("https://blueaivideo.com/avpAgent"); url.searchParams.set("projectId", target.remoteId);
+      if (confirmed) url.searchParams.set("sessionId", confirmed.avp_session_id);
+      return this.service.database.transaction(() => {
+        assertCurrent();
+        if (confirmed) this.rememberContext(confirmed);
+        const project = local ? this.service.updateProject(local.id, { platformUrl: url.toString(),
+          historySource: confirmed ? this.historyForTarget(local, confirmed) : local.historySource })
+          : this.service.bindPlatformProject({ project: entry, workspace, generationUrl: url.toString() });
+        this.service.syncPlatformCatalog({ ...catalog, projects: catalog.projects.map(item => ({ ...item, isCurrent: item.id === entry.id })),
+          workspaces: catalog.workspaces.map(item => ({ ...item, isCurrent: item.id === workspace.id })), currentProjectId: entry.id, currentWorkspaceId: workspace.id });
+        return this.service.selectGenerationProject(project.id);
       });
     } finally { this.busy = false; }
   }
@@ -1072,12 +1128,20 @@ export class OfficialMcpService {
     if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，不能同时更换对话");
     if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影再新建会话");
     const credential = this.oauth.store.read()!.clientId, revision = this.recoveryRevision, directoryRevision = this.directoryRevision;
+    const catalog = this.service.getPlatformCatalog(), catalogStamp = JSON.stringify(catalog);
+    const catalogMatches = !project && choice ? catalog.projects.filter(entry => entry.remoteId === choice.projectId
+      || generationRequestIdentity(entry.homeUrl)?.projectId === choice.projectId) : [];
+    if (catalogMatches.length > 1 || catalogMatches.some(entry => entry.remoteId && entry.remoteId !== choice!.projectId
+      || entry.remoteTeamId && entry.remoteTeamId !== choice!.teamId
+      || entry.remoteGroupId && entry.remoteGroupId !== choice!.groupId)) throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "所选项目的目录映射冲突，未新建会话");
+    const canonical = catalogMatches[0];
     // Validate provenance before creating anything remotely, not only after
     // the new context returns. A corrupt/foreign draft cannot create a session.
     if (project?.historySource) new OfficialHistoryBindings(this.service.database).assert(project.id, project.historySource,
       crypto.createHash("sha256").update(credential).digest("hex"));
     const projectStamp = project ? JSON.stringify({ project: this.service.getProject(project.id), references: this.service.listReferences(project.id) }) : null;
     const assertCurrent = () => {
+      if (!project && JSON.stringify(this.service.getPlatformCatalog()) !== catalogStamp) throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "新建期间目录映射已变化，未覆盖本地绑定；请先核对原请求");
       if (!this.oauth.store.read() || this.oauth.connecting || this.oauth.store.read()!.clientId !== credential || this.recoveryRevision !== revision || this.directoryRevision !== directoryRevision) {
         throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "原官方连接已变化，未采用迟到的新会话或重复创建");
       }
@@ -1143,7 +1207,8 @@ export class OfficialMcpService {
         this.rememberContext(confirmed);
         if (commit && project) this.service.updateProject(project.id, { platformUrl: target.toString(), historySource: this.historyForTarget(project, confirmed) });
         else if (commit && choice) this.service.createProject({ name: choice.projectName, platformUrl: target.toString(),
-          platformWorkspaceId: choice.teamId || `official-private:${choice.groupId}`, platformProjectId: choice.projectId });
+          platformWorkspaceId: canonical?.workspaceId || establishedOfficialTeamWorkspace(catalog, choice.teamId, choice.groupId)
+            || choice.teamId || `official-private:${choice.groupId}`, platformProjectId: canonical?.id || choice.projectId });
         this.write(intentKey, { state: "confirmed", projectId: remoteId, returnedSessionId: confirmed.avp_session_id });
       });
       this.docs.clear(); this.modelCache.clear(); this.contractInspection = undefined;
@@ -1163,21 +1228,34 @@ export class OfficialMcpService {
     while (this.docs.size > 128) this.docs.delete(this.docs.keys().next().value!);
     return data;
   }
-  private portraitLibraryScope(projectId: string) {
+  private portraitLibraryScope(projectId: string, sharedSpaceRead = false) {
     if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影，再处理人像库");
     if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，请稍后处理人像库");
     const project = structuredClone(this.service.getProject(projectId)), original = this.capabilityOriginal(), stamp = this.capabilityStamp(original);
-    const target = generationTargetIdentity(project.platformUrl);
-    if (!project.platformWorkspaceId || !target || target.projectId !== original.project_id || target.sessionId !== original.avp_session_id) throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "所选人像库项目与官方绑定不一致，未切换或通过网页处理");
+    const target = generationRequestIdentity(project.platformUrl);
+    const sameProject = target?.projectId === original.project_id;
+    const sameTeam = () => {
+      const catalog = this.service.getPlatformCatalog();
+      const selected = catalog.projects.find(item => item.id === project.platformProjectId && item.remoteId === target?.projectId && item.workspaceId === project.platformWorkspaceId);
+      const bound = catalog.projects.filter(item => item.remoteId === original.project_id);
+      if (!selected?.remoteTeamId || bound.length !== 1 || bound[0].remoteTeamId !== selected.remoteTeamId) return false;
+      const established = establishedOfficialTeamWorkspace(catalog, selected.remoteTeamId, selected.remoteGroupId || bound[0].remoteGroupId || "");
+      return platformWorkspaceGroups(catalog).some(workspace => workspace.kind === "team" && workspace.id === established
+        && workspace.workspaceIds.includes(selected.workspaceId) && workspace.workspaceIds.includes(bound[0].workspaceId));
+    };
+    const exactSession = sameProject && target?.sessionId === original.avp_session_id;
+    if (!project.platformWorkspaceId || !target || !(sharedSpaceRead ? sameProject || sameTeam() : exactSession)) throw new AppError("OFFICIAL_CONTEXT_MISMATCH",
+      sharedSpaceRead ? "此空间尚无已核实的同团队 MCP 授权，请先为该项目选择或新建 MCP 会话；未切换或新建会话" : "所选人像库项目与官方绑定不一致，未切换或通过网页处理");
     const assertCurrent = () => {
       this.assertCapabilityScope(stamp);
+      if (sharedSpaceRead && !sameProject && !sameTeam()) throw new AppError("OFFICIAL_PORTRAITS_TARGET_CHANGED", "人像库所属团队目录已变化，未写入迟到人像状态");
       const current = this.service.getProject(projectId);
       if (current.platformUrl !== project.platformUrl || current.platformWorkspaceId !== project.platformWorkspaceId || current.platformProjectId !== project.platformProjectId) throw new AppError("OFFICIAL_PORTRAITS_TARGET_CHANGED", "处理期间项目或会话已变化，未写入迟到人像状态");
     };
     return { project, stamp, assertCurrent };
   }
   async syncPortraits(projectId: string): Promise<PlatformPortrait[]> {
-    const { project, stamp, assertCurrent } = this.portraitLibraryScope(projectId);
+    const { project, stamp, assertCurrent } = this.portraitLibraryScope(projectId, true);
     this.busy = true;
     try {
       const context = await this.capabilityContext(stamp); assertCurrent();
@@ -1196,7 +1274,7 @@ export class OfficialMcpService {
     if (!input || typeof input !== "object" || Array.isArray(input)
       || Object.keys(input).some(key => !["afterPortraitId", "keyword"].includes(key)))
       throw new AppError("OFFICIAL_PORTRAITS_INVALID", "公共人像查询参数无效");
-    const { project, stamp, assertCurrent } = this.portraitLibraryScope(projectId);
+    const { project, stamp, assertCurrent } = this.portraitLibraryScope(projectId, true);
     this.busy = true;
     try {
       const context = await this.capabilityContext(stamp); assertCurrent();

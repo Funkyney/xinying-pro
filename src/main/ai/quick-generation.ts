@@ -82,7 +82,7 @@ export class AiQuickGeneration {
       this.store.saveMessage(message); this.emit({ type: "generation-plan", conversationId: input.conversationId, plan });
       if (plan.referenceReview) throw Error("新素材与原方案引用不同，请在右侧方案核对引用后确认生成；未上传或提交");
       check();
-      this.emit({ type: "stage", conversationId: input.conversationId, label: "请确认快捷生成的模型、参数、素材和费用" });
+      this.emit({ type: "stage", conversationId: input.conversationId, label: "正在核对模型、参数和素材并提交生成" });
       const submission = await this.submissions.request(input.conversationId, plan.revision, signal, check);
       // Once accepted, retain that exact submission regardless of a subsequent
       // stop/navigation. Never throw it away or authorize a fresh retry.

@@ -2,12 +2,15 @@ import type { PlatformCatalogSnapshot, PlatformResult, Project } from "./contrac
 import { generationRequestIdentity, generationTargetIdentity, inspectGenerationReceiptTarget } from "./generation-receipt-target";
 import { isOfficialMaterialIdentity, sortResultsNewestFirst } from "./platform-results";
 import { mergedResultAnnotations } from "./result-annotations";
+import { platformWorkspaceGroups } from "./platform-workspace-groups";
 
 export interface ResultLibraryProject {
   id: string;
   name: string;
   workspaceId: string;
   workspaceName: string;
+  /** Display grouping only; workspaceId remains the exact cache/target scope. */
+  displayWorkspaceId?: string;
   remoteProjectId: string;
   localProjectIds: string[];
 }
@@ -15,6 +18,7 @@ export interface ResultLibraryProject {
 /** One official project per option. Catalog names are authoritative; never
  * remove suffixes from a local draft's name to guess an official name. */
 export function resultLibraryProjects(projects: readonly Project[], catalog: PlatformCatalogSnapshot): ResultLibraryProject[] {
+  const workspaces = platformWorkspaceGroups(catalog);
   const grouped = new Map<string, Project[]>();
   for (const project of projects) {
     if (!project.platformProjectId || !project.platformWorkspaceId) continue;
@@ -34,8 +38,10 @@ export function resultLibraryProjects(projects: readonly Project[], catalog: Pla
     const locals = identities.filter(item => item.project.platformWorkspaceId === workspaceId
       && (!item.target || item.target.projectId === remoteProjectId)).map(item => item.project);
     if (!locals.length) continue;
+    const workspace = workspaces.find(item => item.workspaceIds.includes(workspaceId));
     options.push({ id, name: official?.name || `官网项目 ${remoteProjectId.slice(-8)}`, workspaceId,
-      workspaceName: catalog.workspaces.find(workspace => workspace.id === workspaceId)?.name ?? "已缓存空间",
+      workspaceName: workspace?.name ?? "已缓存空间",
+      ...(workspace && workspace.id !== workspaceId ? { displayWorkspaceId: workspace.id } : {}),
       remoteProjectId, localProjectIds: locals.map(project => project.id) });
   }
   return options.sort((a, b) => a.workspaceName.localeCompare(b.workspaceName, "zh-CN") || a.name.localeCompare(b.name, "zh-CN") || a.id.localeCompare(b.id));
