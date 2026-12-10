@@ -34,10 +34,15 @@ try {
   const screenshots = [];
   for (const [width, height] of [[1440, 1000], [1120, 760]]) {
     await page.setViewportSize({ width, height });
+    // Linux/Xvfb can acknowledge the viewport before React has handled its
+    // resize event. Let layout and the responsive collapse settle first.
+    await page.waitForFunction(value => innerWidth === value, width);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     // The production layout intentionally collapses history below 1190px.
     // Reopen it through its normal control before checking the editor.
     const historyToggle = page.getByRole('button', { name: '对话历史', exact: true });
     if (await historyToggle.getAttribute('aria-expanded') !== 'true') await historyToggle.click();
+    await page.locator('#ai-history-conversation-rename').waitFor({ state: 'visible' });
     for (const theme of ['light', 'dark']) {
       if (await page.evaluate(() => document.documentElement.dataset.theme) !== theme) {
         const more = page.getByRole('button', { name: '更多', exact: true });
@@ -46,6 +51,8 @@ try {
         if (await more.getAttribute('aria-expanded') === 'true') await more.click();
       }
       const form = page.locator('#ai-history-conversation-rename');
+      if (await historyToggle.getAttribute('aria-expanded') !== 'true') await historyToggle.click();
+      await form.waitFor({ state: 'visible' });
       await form.scrollIntoViewIfNeeded();
       const geometry = await form.evaluate(node => { const box = node.getBoundingClientRect(); return { x: box.x, right: box.right, y: box.y, bottom: box.bottom, overflow: node.scrollWidth > node.clientWidth + 1 }; });
       assert.ok(geometry.x >= 0 && geometry.right <= width && geometry.y >= 0 && geometry.bottom <= height && !geometry.overflow, JSON.stringify(geometry));
@@ -76,6 +83,14 @@ try {
     realNetwork: 0, paidGenerations: 0, productionProfileRead: false };
   fs.writeFileSync(path.join(evidence, 'report.json'), JSON.stringify(report, null, 2)); console.log(JSON.stringify(report));
 } catch (error) {
+  if (page && !page.isClosed()) {
+    const diagnostic = await page.evaluate(() => ({ width: innerWidth, height: innerHeight,
+      sidebarHidden: document.querySelector('#ai-conversation-history')?.hidden,
+      historyExpanded: document.querySelector('[aria-label="对话历史"]')?.getAttribute('aria-expanded'),
+      editorPresent: Boolean(document.querySelector('#ai-history-conversation-rename')),
+      editorVisible: document.querySelector('#ai-history-conversation-rename')?.checkVisibility() })).catch(() => null);
+    console.error(JSON.stringify({ syntheticSidebarRenameFailure: diagnostic }));
+  }
   if (page && !page.isClosed()) await page.screenshot({ path: path.join(evidence, 'failure.png') }).catch(() => {});
   throw error;
 } finally {
