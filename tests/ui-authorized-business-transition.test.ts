@@ -11,16 +11,23 @@ const repository = path.resolve(import.meta.dirname, "..");
 const manifest = JSON.parse(fs.readFileSync(path.join(repository, transitionManifestPath), "utf8"));
 const priorManifestBytes = fs.readFileSync(path.join(repository, transitionManifestPath));
 const adaptationManifest = JSON.parse(fs.readFileSync(path.join(repository, modelAdaptationTransitionPath), "utf8"));
-const baselineBytes = fs.readFileSync(path.join(repository, manifest.baselines.find((item: any) => item.id === "floating").path));
-const baseline = JSON.parse(baselineBytes.toString("utf8"));
+const missingHistoricalEvidence = manifest.baselines.filter((item: any) => !fs.existsSync(path.join(repository, item.path))).map((item: any) => item.id);
+const historicalEvidenceAvailable = missingHistoricalEvidence.length === 0;
+const baselineBytes = historicalEvidenceAvailable ? fs.readFileSync(path.join(repository, manifest.baselines.find((item: any) => item.id === "floating").path)) : undefined;
+const baseline = baselineBytes ? JSON.parse(baselineBytes.toString("utf8")) : null;
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-const make = () => ({ manifest: structuredClone(adaptationManifest), priorManifestBytes, baselineId: "floating", baselineBytes,
+const make = () => {
+  if (!historicalEvidenceAvailable || !baselineBytes || !baseline) throw Error("Original local historical acceptance evidence is unavailable; never synthesize or recapture it");
+  return { manifest: structuredClone(adaptationManifest), priorManifestBytes, baselineId: "floating", baselineBytes,
   businessBytes: Object.fromEntries([...Object.keys(baseline.business), ...Object.keys(manifest.added), ...Object.keys(adaptationManifest.added)].map(name => [name, fs.readFileSync(path.join(repository, name))])),
   packageBytes: Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, fs.readFileSync(path.join(repository, name))])),
   apiCounts: { ...baseline.apis, "window.xinying.generationProgress.stop": 1, "window.xinying.references.mediaUrl": 19, "window.xinying.generationCapabilities": 5 },
-});
+  };
+};
 
-describe("explicit feature transition without replacing UI-only evidence", () => {
+// These full differential audits genuinely require the original local evidence.
+// A clean clone must skip only this group, never invent historical source bytes.
+describe.skipIf(!historicalEvidenceAvailable)(`optional original historical acceptance evidence${historicalEvidenceAvailable ? "" : ` unavailable (${missingHistoricalEvidence.join(", ")}); not recreated`}`, () => {
   it("verifies all three immutable baselines, protects unrelated hashes and never writes", () => {
     const guards = (["writeFileSync", "appendFileSync", "mkdirSync", "renameSync", "rmSync", "unlinkSync", "copyFileSync"] as const).map(name => vi.spyOn(fs, name).mockImplementation(() => { throw Error("Transition audit must remain read-only"); }));
     try {
@@ -47,7 +54,7 @@ describe("explicit feature transition without replacing UI-only evidence", () =>
     if (mutation === "added") snapshot.businessBytes["src/main/home-cover-service.ts"] = Buffer.from("different cover service");
     if (mutation === "missing") delete snapshot.businessBytes["src/main/local-video-response.ts"];
     if (mutation === "extra") snapshot.businessBytes["src/main/unreviewed-service.ts"] = Buffer.from("not authorized");
-    if (mutation === "baseline") snapshot.baselineBytes = Buffer.concat([baselineBytes, Buffer.from("\n")]);
+    if (mutation === "baseline") snapshot.baselineBytes = Buffer.concat([baselineBytes!, Buffer.from("\n")]);
     if (mutation === "before-hash") snapshot.manifest.changed["src/core/service.ts"].beforeSha256 = "0".repeat(64);
     if (mutation === "packages") snapshot.packageBytes["package.json"] = Buffer.concat([snapshot.packageBytes["package.json"], Buffer.from("\n")]);
     if (mutation === "api") snapshot.apiCounts["window.xinying.jobs.submit"] = (snapshot.apiCounts["window.xinying.jobs.submit"] ?? 0) + 1;
@@ -66,6 +73,37 @@ describe("explicit feature transition without replacing UI-only evidence", () =>
     snapshot.manifest.changed[name] = { beforeSha256: manifest.changed[name].afterSha256, afterSha256: sha(snapshot.businessBytes[name]), reason: "Unrelated main mutation cannot be added to the model-adaptation allowlist." };
     expect(() => verifyModelAdaptationBusinessSnapshot(snapshot)).toThrow(/Only the enumerated/);
   });
+});
+
+describe("clean-checkout transition contracts without private historical evidence", () => {
+  it("keeps strict business SHA verification meaningful with clearly synthetic bytes", () => {
+    const name = "src/core/synthetic-contract-fixture.ts", original = Buffer.from("export const syntheticOnly = true;\n"), expected = sha(original);
+    expect(verifyBusinessSourceBytes(name, original, expected)).toEqual({ rawHashUnchanged: true, presentationOnlyChange: false });
+    for (const changed of [Buffer.concat([original, Buffer.from("\n")]), Buffer.from("export const syntheticOnly = false;\n")]) {
+      expect(() => verifyBusinessSourceBytes(name, changed, expected)).toThrow(/Business source changed/);
+    }
+  });
+
+  it.each(["prior-anchor", "prior-verifier", "prior-manifest", "synthetic-not-history"])("rejects independent immutable-anchor violations: %s", mutation => {
+    const snapshot = { manifest: structuredClone(adaptationManifest), priorManifestBytes, baselineId: "floating",
+      // This is intentionally NOT historical evidence and must never pass as it.
+      baselineBytes: Buffer.from("clearly synthetic; not a captured acceptance baseline"), businessBytes: {}, packageBytes: {}, apiCounts: {} };
+    let reason = /Immutable original baseline changed/;
+    if (mutation === "prior-anchor") { snapshot.manifest.previous.sha256 = "f".repeat(64); reason = /original reviewed transition anchor is immutable/; }
+    if (mutation === "prior-verifier") { snapshot.manifest.previous.verifierSha256 = "f".repeat(64); reason = /previous strict verifier anchor is immutable/; }
+    if (mutation === "prior-manifest") { snapshot.priorManifestBytes = Buffer.concat([priorManifestBytes, Buffer.from("\n")]); reason = /previous reviewed transition changed/; }
+    expect(() => verifyModelAdaptationBusinessSnapshot(snapshot)).toThrow(reason);
+  });
+
+  it("proves the real current legacy main bytes against the committed reviewed before hash without a local baseline", () => {
+    const name = "src/main/main.ts", bytes = fs.readFileSync(path.join(repository, name)), expected = manifest.changed[name].beforeSha256;
+    expect(sha(priorManifestBytes)).toBe(adaptationManifest.previous.sha256);
+    expect(sha(fs.readFileSync(path.join(repository, "scripts/qa/ui-authorized-business-transition.mjs")))).toBe(adaptationManifest.previous.verifierSha256);
+    expect(sha(Buffer.from(projectAuthorizedCoverMain(bytes)))).toBe(expected);
+    const changed = bytes.toString("utf8").replace("worker?.start();", "worker?.stop();"); expect(changed).not.toBe(bytes.toString("utf8"));
+    expect(sha(Buffer.from(projectAuthorizedCoverMain(Buffer.from(changed))))).not.toBe(expected);
+  });
+
   it("records exact typed new bridge methods and fixed sandbox IPC names", () => {
     const methods = (file: string, name: string) => {
       const source = ts.createSourceFile(file, fs.readFileSync(path.join(repository, file), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
