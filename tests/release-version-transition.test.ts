@@ -92,7 +92,9 @@ describe("immutable reviewed package byte proof", () => {
     expect(verifyReleaseVersionTransition(oldPackages()).securityDependencyChanges).toEqual([]);
     expect(verifyReleaseVersionTransition(releasedPackages())).toMatchObject({ releaseVersionChanged: true, securityDependencyChanges: ["ws"],
       securityPatchSeparatelyReviewed: true, securityPatchAdvisory: "GHSA-37g9-w4hg-h9qr" });
-    const captured = JSON.parse(fs.readFileSync(path.join(repository, "artifacts/opensource-ui-integration-20261213/package-lock.json"), "utf8"));
+    // The fixed whole-file hashes above are the independent historical anchor;
+    // do not require a private local acceptance/cache directory in clean CI.
+    const captured = JSON.parse(oldPackages()["package-lock.json"].toString("utf8"));
     for (const [field, value] of Object.entries(reviewedWsSecurityPatch.before)) expect(captured.packages["node_modules/ws"][field]).toBe(value);
   });
 
