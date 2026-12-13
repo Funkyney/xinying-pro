@@ -175,7 +175,15 @@ function sidebarBackdrop(source: string) {
 // These tests project matching media queries through the actual import order.
 // jsdom checks selector/cascade contracts, not native geometry or GPU blur.
 describe("suite shell material/layout cascade with the actual application styles", () => {
-  it("clears the opaque legacy #root only for desktop Liquid suite so the body landscape remains visible", () => {
+  // Keep each complete stylesheet projection independently bounded. This is
+  // eight distinct contracts, not an eight-scenario aggregate performance SLA.
+  it.each([
+    { width: 1440, ui: "liquid", shell: "suite", transparent: true },
+    { width: 900, ui: "liquid", shell: "suite", transparent: false },
+    { width: 1440, ui: "liquid", shell: undefined, transparent: false },
+    { width: 1440, ui: undefined, shell: "suite", transparent: false },
+  ].flatMap(scenario => (["light", "dark"] as const).map(theme => ({ ...scenario, theme }))))
+  ("clears the opaque legacy #root only for desktop Liquid suite: %j", scenario => {
     render(); host.id = "root";
     const suiteRootSelector = ':root[data-ui="liquid"][data-shell="suite"] #root';
     let scopedRule: postcss.Rule | undefined;
@@ -186,30 +194,20 @@ describe("suite shell material/layout cascade with the actual application styles
     // The new selector retains #root's ID specificity and adds :root plus two
     // attributes; it outranks the legacy bare #root without !important.
     expect(scopedRule!.nodes.some(node => node.type === "decl" && node.prop === "background" && node.value === "transparent" && !node.important)).toBe(true);
-    for (const scenario of [
-      { width: 1440, ui: "liquid", shell: "suite", transparent: true },
-      { width: 900, ui: "liquid", shell: "suite", transparent: false },
-      { width: 1440, ui: "liquid", shell: undefined, transparent: false },
-      { width: 1440, ui: undefined, shell: "suite", transparent: false },
-    ]) {
-      for (const theme of ["light", "dark"] as const) {
-        document.querySelectorAll("style[data-suite-shell-test]").forEach(node => node.remove());
-        if (scenario.ui === undefined) delete document.documentElement.dataset.ui; else document.documentElement.dataset.ui = scenario.ui;
-        if (scenario.shell === undefined) delete document.documentElement.dataset.shell; else document.documentElement.dataset.shell = scenario.shell;
-        const source = installCss(scenario.width, 920, theme);
-        const backgrounds: { selector: string; value: string }[] = [];
-        postcss.parse(source).walkRules(rule => {
-          let matches = false;
-          try { matches = host.matches(rule.selector); } catch { /* Unrelated unsupported selectors cannot match this root. */ }
-          if (matches) rule.walkDecls("background", declaration => { backgrounds.push({ selector: rule.selector, value: declaration.value }); });
-        });
-        expect(backgrounds.some(item => item.selector.includes("#root") && item.value === "var(--ios27-canvas)")).toBe(true);
-        expect(backgrounds.at(-1)?.value).toBe(scenario.transparent ? "transparent" : "var(--ios27-canvas)");
-        if (scenario.transparent) {
-          expect(backgrounds.at(-1)?.selector).toBe(suiteRootSelector);
-          expect(getComputedStyle(host).backgroundColor).toBe("rgba(0, 0, 0, 0)");
-        }
-      }
+    if (scenario.ui === undefined) delete document.documentElement.dataset.ui; else document.documentElement.dataset.ui = scenario.ui;
+    if (scenario.shell === undefined) delete document.documentElement.dataset.shell; else document.documentElement.dataset.shell = scenario.shell;
+    const source = installCss(scenario.width, 920, scenario.theme);
+    const backgrounds: { selector: string; value: string }[] = [];
+    postcss.parse(source).walkRules(rule => {
+      let matches = false;
+      try { matches = host.matches(rule.selector); } catch { /* Unrelated unsupported selectors cannot match this root. */ }
+      if (matches) rule.walkDecls("background", declaration => { backgrounds.push({ selector: rule.selector, value: declaration.value }); });
+    });
+    expect(backgrounds.some(item => item.selector.includes("#root") && item.value === "var(--ios27-canvas)")).toBe(true);
+    expect(backgrounds.at(-1)?.value).toBe(scenario.transparent ? "transparent" : "var(--ios27-canvas)");
+    if (scenario.transparent) {
+      expect(backgrounds.at(-1)?.selector).toBe(suiteRootSelector);
+      expect(getComputedStyle(host).backgroundColor).toBe("rgba(0, 0, 0, 0)");
     }
   });
 
