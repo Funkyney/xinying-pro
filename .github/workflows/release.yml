@@ -155,6 +155,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm version "$RELEASE_VERSION" --no-git-tag-version --allow-same-version
+      - name: Verify portable mobile links and archive build APIs on Intel macOS
+        run: npx vitest run tests/dsh-mobile-portable-package.test.ts tests/build-security-compat.test.ts
       - run: npm run build
       - name: Prepare both locked native image architectures
         run: node scripts/macos/prepare-native-images.mjs
@@ -228,6 +230,8 @@ jobs:
       # Verification tools read ASAR metadata; app runtime components still
       # execute from the identical downloaded package, never a local rebuild.
       - run: npm ci --ignore-scripts
+      - name: Verify portable mobile links and archive build APIs on Apple Silicon
+        run: npx vitest run tests/dsh-mobile-portable-package.test.ts tests/build-security-compat.test.ts
       - uses: actions/download-artifact@v4
         with:
           name: macos-${{ needs.prepare.outputs.version }}
