@@ -61,7 +61,8 @@ async function verify(mode) {
     fs.writeFileSync(path.join(fixtureRoot, "package.json"), JSON.stringify(preview ? { xinyingLocalPreview: "pure-mcp-local-v1" } : { version }));
   }
   const calls = { constructors: 0, status: 0, install: 0, update: 0, registered: 0, workerStarts: 0, quitRegistrations: 0,
-    bundledSkills: 0, runtimePreparation: 0, windowShows: 0 };
+    bundledSkills: 0, runtimePreparation: 0, windowShows: 0, mobileRegistryInstall: 0, mobileRegistryAttach: 0,
+    mobileStart: 0, dshConstructors: 0, coverProtocol: 0, coverIpc: 0 };
   const pending = [], errors = [], windows = [], startupOrder = [], skillManager = {};
   let manager, quitActions, activity; let rendererQuitCancels = 0;
   class FixtureExtensionManager extends CodexExtensionManager {
@@ -99,7 +100,8 @@ async function verify(mode) {
     configureGenerationExecution() {}
   }
   const stubs = {
-    electron: { app, BrowserWindow: Window, dialog: { showErrorBox: (...args) => errors.push(args) }, net: {}, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, safeStorage: {}, shell: {} },
+    electron: { app, BrowserWindow: Window, dialog: { showErrorBox: (...args) => errors.push(args) }, net: {}, protocol: { registerSchemesAsPrivileged() {}, handle() {} }, safeStorage: {}, shell: {},
+      ipcMain: { removeHandler() {}, handle() {} } },
     "../core/paths": { createAppPaths: () => {
       if (preview) assert.equal(environment.XINYING_DATA_DIR, path.join(appData, "xinying-pro-pure-mcp-local-preview", "data"));
       const dataDir = environment.XINYING_DATA_DIR ?? path.join(fixtureRoot, "pro-data");
@@ -114,6 +116,20 @@ async function verify(mode) {
     "./app-updater": { registerAppUpdater(_window, _handoff, options) { assert.equal(options.localPreview, preview); } }, "../shared/ipc": { IPC: {} },
     "../shared/automation-port": { reserveAutomationPort: () => 0 },
     "./codex-extension": { CodexExtensionManager: FixtureExtensionManager }, "./output-pipe": { guardClosedOutputPipe() {} },
+    "./dsh-extension": { DshExtensionManager: class { constructor() { calls.dshConstructors++; } } },
+    "./mobile-access/ipc-registry": { xinyingIpcRegistry: {
+      install() { calls.mobileRegistryInstall++; }, attachWebContents() { calls.mobileRegistryAttach++; },
+    } },
+    "./mobile-access/embedded-dsh-mobile": { EmbeddedMobileAccessHost: class {
+      start() { calls.mobileStart++; return Promise.resolve(); }
+      shutdown() { throw Error("unexpected mobile shutdown at startup"); }
+    } },
+    "./ai/permissions": { isTrustedAiFrame() { throw Error("unexpected mobile IPC invocation at startup"); } },
+    "./home-cover-service": { HomeCoverService: class {} },
+    "./home-cover-ipc": {
+      registerHomeCoverProtocol() { calls.coverProtocol++; }, registerHomeCoverIpc() { calls.coverIpc++; return () => {}; },
+    },
+    "../shared/home-cover": { HOME_COVER_SCHEME: "xinying-home-cover" },
     "./local-video-response": { localVideoResponse() { throw Error("unexpected media access"); } },
     "./official-mcp/oauth": { OfficialOAuth: class {} }, "./official-mcp/credential-store": { officialCredentialStore: () => ({}) },
     "./official-mcp/service": { OfficialMcpService: class {
@@ -161,6 +177,9 @@ async function verify(mode) {
   assert.equal(windows.length, 1); assert.equal(calls.registered, 1); assert.equal(calls.workerStarts, 1); assert.equal(calls.constructors, 1);
   assert.equal(calls.quitRegistrations, 1);
   assert.equal(calls.windowShows, 1);
+  assert.deepEqual({ registryInstall: calls.mobileRegistryInstall, registryAttach: calls.mobileRegistryAttach,
+    mobileStart: calls.mobileStart, dshConstructors: calls.dshConstructors, coverProtocol: calls.coverProtocol, coverIpc: calls.coverIpc },
+  { registryInstall: 1, registryAttach: 1, mobileStart: 1, dshConstructors: 1, coverProtocol: 1, coverIpc: 1 });
   assert.equal(calls.bundledSkills, packaged ? 1 : 0);
   assert.equal(calls.runtimePreparation, packaged ? 1 : 0);
   assert.deepEqual(startupOrder, packaged ? ["bundled-skills", "runtime-setup", "renderer-load"] : ["renderer-load"]);
@@ -215,6 +234,7 @@ try {
     buildHashes: Object.fromEntries(["main", "codex-extension", "ipc-handlers"].map(name => [name, createHash("sha256").update(fs.readFileSync(path.join(path.dirname(entry), `${name}.js`))).digest("hex")])),
     verifierSha256: createHash("sha256").update(fs.readFileSync(fileURLToPath(import.meta.url))).digest("hex"),
     compiledCompositionRootExecutedInVm: true, electronAndOtherStartupServicesAreStubs: true, extensionManagerIsProduction: true,
+    mobileHostAndHomeCoverAreStubs: true, realMobileServerStarted: false,
     realExternalProfileAccessed: false, productionElectronStarted: false, realApiOrPlatformRequests: 0 };
   fs.mkdirSync(path.join(root, "test-results"), { recursive: true });
   fs.writeFileSync(path.join(root, "test-results/ai-startup-isolation.json"), JSON.stringify(report, null, 2));
