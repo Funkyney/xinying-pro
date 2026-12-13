@@ -251,7 +251,9 @@ describe("Liquid presentation source contract", () => {
       cwd: repository, encoding: "utf8", windowsHide: true, timeout: 20_000,
     }));
     const liquid = report.baselines.find((item: { id: string }) => item.id === "liquid");
-    expect(liquid).toMatchObject({ originalBaselineFiles: 307, currentFiles: 317, dependenciesUnchanged: true, originalBaselinePreserved: true, previousTransitionPreserved: true });
+    expect(liquid).toMatchObject({ originalBaselineFiles: 307, currentFiles: 317, historicalPackageProjectionPreserved: true, originalBaselinePreserved: true, previousTransitionPreserved: true });
+    expect(liquid).not.toHaveProperty("dependenciesUnchanged");
+    expect(report.securityDependencyChanges).toEqual(["ws"]);
     expect(liquid.adaptationChangedFiles).toHaveLength(17); expect(liquid.adaptationAddedFiles).toHaveLength(3);
     const original = JSON.parse(readFileSync(capturedBaseline, "utf8"));
     const currentPresentation = createHash("sha256").update(readFileSync(path.join(repository, "src/renderer/liquid-presentation.tsx"))).digest("hex");
