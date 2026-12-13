@@ -87,7 +87,10 @@ function parse(distUrl, command) {
   const port = server.address().port;
   const connect = net.Socket.prototype.connect;
   net.Socket.prototype.connect = function (...args) {
-    const options = typeof args[0] === 'object' ? args[0] : { port: args[0], host: args[1] };
+    // net.connect() passes Node's normalized [options, callback] tuple to
+    // Socket.connect(), while a direct Socket call can pass options itself.
+    const call = Array.isArray(args[0]) ? args[0] : args;
+    const options = typeof call[0] === 'object' ? call[0] : { port: call[0], host: call[1] };
     if (options.host !== '127.0.0.1' || Number(options.port) !== port || options.path) {
       throw Error('Non-fixture network connection forbidden');
     }
@@ -174,7 +177,7 @@ describe("reviewed build-security dependency API compatibility, not native compi
   it.each(["good-sha", "bad-sha"] as const)("checks real node-gyp header download integrity against a loopback-only %s fixture", async mode => {
     const result = probe(await headersFixture(), mode);
     expect(result.version).toBe("13.2.0"); expect(result.nativeCompilerInvocations).toBe(0);
-    expect([...result.requests].sort()).toEqual([
+    expect([...result.requests].sort(), result.error ?? "loopback downloads must use only the synthetic routes").toEqual([
       "/v99.0.1/SHASUMS256.txt", "/v99.0.1/node-v99.0.1-headers.tar.gz",
       ...(process.platform === "win32" ? ["/v99.0.1/win-x64/node.lib"] : []),
     ].sort());
