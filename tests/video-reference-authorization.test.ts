@@ -148,9 +148,14 @@ describe("product-wide early video reference authorization", () => {
     const before = reviews().length; await plans.videoReferences(id, [video]); expect(reviews()).toHaveLength(before);
   });
   it("accepts long source names without inventing person metadata", async () => {
-    const long = path.join(root, `${"片段".repeat(45)}.mp4`); fs.writeFileSync(long, "long name video"); enable();
+    const sourceName = `片段-${"long-source-".repeat(11)}.mp4`;
+    expect(sourceName.length).toBeGreaterThan(128);
+    expect(Buffer.byteLength(sourceName, "utf8")).toBeLessThanOrEqual(255);
+    const long = path.join(root, sourceName); fs.writeFileSync(long, "long name video"); enable();
     const { id, plans } = ai(); await plans.videoReferences(id, [long], true);
     const portrait = core.getPortrait(reviews()[0].portraitId!);
+    expect(portrait.name).toBe(sourceName);
+    expect(path.basename(portrait.filePath)).toBe(`${portrait.id}.mp4`);
     expect(portrait.displayName.length).toBeLessThanOrEqual(50);
     expect([portrait.gender, portrait.ageGroup, portrait.ethnicity]).toEqual(["其他", "其他", "其他"]);
   });
