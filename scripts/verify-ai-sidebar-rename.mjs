@@ -9,6 +9,7 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'xinying-sidebar-rename-'));
 fs.mkdirSync(path.join(temporary, 'content'));
 const evidence = path.join(repo, 'test-results', `ai-sidebar-rename-${Date.now()}`);
+fs.mkdirSync(path.dirname(evidence), { recursive: true });
 fs.mkdirSync(evidence);
 const env = { PATH: '', XINYING_DISABLE_AUTO_UPDATE: '1' };
 for (const name of ['SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'DISPLAY', 'XAUTHORITY']) if (process.env[name]) env[name] = process.env[name];
@@ -21,8 +22,7 @@ try {
   const before = await app.evaluate(() => globalThis.fixture.stats());
   await page.evaluate(id => { localStorage.setItem('xinying:ai-conversation', id); localStorage.setItem('xinying:ai-history-collapsed', 'false'); }, feature.id);
   const enter = async () => {
-    await page.getByRole('button', { name: '更多', exact: true }).click();
-    await page.getByRole('button', { name: 'AI 导演', exact: true }).click();
+    await page.getByRole('navigation', { name: '工作空间导航', exact: true }).getByRole('button', { name: 'AI 导演', exact: true }).click();
     await page.getByRole('textbox', { name: '给 AI 导演的消息', exact: true }).waitFor();
   };
   await enter();
@@ -45,10 +45,7 @@ try {
     await page.locator('#ai-history-conversation-rename').waitFor({ state: 'visible' });
     for (const theme of ['light', 'dark']) {
       if (await page.evaluate(() => document.documentElement.dataset.theme) !== theme) {
-        const more = page.getByRole('button', { name: '更多', exact: true });
-        for (let attempt = 0; attempt < 2 && await more.getAttribute('aria-expanded') !== 'true'; attempt++) await more.click();
-        await page.getByRole('button', { name: theme === 'dark' ? '夜间模式' : '日间模式', exact: true }).click();
-        if (await more.getAttribute('aria-expanded') === 'true') await more.click();
+        await page.getByRole('button', { name: theme === 'dark' ? '切换夜间模式' : '切换日间模式', exact: true }).click();
       }
       const form = page.locator('#ai-history-conversation-rename');
       if (await historyToggle.getAttribute('aria-expanded') !== 'true') await historyToggle.click();

@@ -24,8 +24,7 @@ try {
   application = await electron.launch({ args: [path.join(repo, "scripts/fixtures/ai-composer-concurrency.cjs"), repo, temporary, "clipboard"], cwd: temporary, env });
   const page = await application.firstWindow(); page.setDefaultTimeout(12000);
   const errors = []; page.on("pageerror", error => errors.push(error.message));
-  await page.getByRole("button", { name: "更多", exact: true }).click();
-  await page.getByRole("button", { name: "AI 导演", exact: true }).click();
+  await page.getByRole("navigation", { name: "工作空间导航", exact: true }).getByRole("button", { name: "AI 导演", exact: true }).click();
   await page.getByLabel("AI 对话历史", { exact: true }).getByRole("button", { name: "第一段导演创作", exact: true }).click();
   const prompt = page.getByRole("textbox", { name: "给 AI 导演的消息", exact: true }); await prompt.waitFor();
   await application.evaluate((_, files) => globalThis.fixture.clipboard(files), files);
@@ -54,6 +53,7 @@ try {
   stats = await application.evaluate(() => globalThis.fixture.stats()); assert.deepEqual(stats.first.draftAttachments.map(x => x.path), files);
   assert.deepEqual([stats.network, stats.subprocesses, stats.jobs, stats.generationAttempts], [0, 0, 0, 0]); assert.deepEqual(errors, []);
   const evidence = path.join(repo, "test-results/ai-clipboard-ui.json");
+  fs.mkdirSync(path.dirname(evidence), { recursive: true });
   const persisted = await application.evaluate(() => globalThis.fixture.shutdown()); shutDown = true;
   assert.deepEqual(persisted.first.draftAttachments.map(x => x.path), files);
   fs.writeFileSync(evidence, JSON.stringify({ ok: true, checkedAt: new Date().toISOString(), orderedAttachments: 3, duplicatePasteDeduplicated: true,

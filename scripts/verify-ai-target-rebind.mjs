@@ -14,8 +14,7 @@ try {
   application = await electron.launch({ args: [path.join(repo, "scripts/fixtures/ai-target-rebind.cjs"), repo, temporary], cwd: temporary, env });
   page = await application.firstWindow(); page.setDefaultTimeout(12000);
   const errors = []; page.on("pageerror", error => errors.push(error.message));
-  await page.getByRole("button", { name: "更多", exact: true }).click();
-  await page.getByRole("button", { name: "AI 导演", exact: true }).click();
+  await page.getByRole("navigation", { name: "工作空间导航", exact: true }).getByRole("button", { name: "AI 导演", exact: true }).click();
   await page.getByLabel("AI 对话历史", { exact: true }).getByRole("button", { name: "继续使用原来的导演对话", exact: true }).click();
   const before = await application.evaluate(() => globalThis.fixture.stats());
   assert.equal(before.jobs.length, 0); assert.equal(before.plan.target.remoteProjectId, "remote-a");
@@ -31,6 +30,9 @@ try {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(node, value);
     node.dispatchEvent(new Event("input", { bubbles: true }));
   }, edited);
+  // Floating Director keeps its shared generation target in the real header
+  // disclosure; do not click a hidden legacy navigation or change app state.
+  await page.locator('summary[aria-label="导演更多选项"]').click();
   await page.locator(".ai-target-summary").click();
   await page.getByRole("combobox", { name: "选择心影空间", exact: true }).selectOption("space-b");
   await page.locator(".project-target-projects").getByRole("button", { name: /新选的 MCP 项目 B/ }).click();
@@ -46,7 +48,7 @@ try {
   assert.equal(bound.current, bound.selected.id); assert.equal(bound.jobs.length, 0); assert.deepEqual([bound.network, bound.subprocesses, bound.dialogs, bound.remoteSwitches], [0, 0, 0, 1]);
   const agent = process.argv.includes("--agent");
   if (agent) await application.evaluate(() => globalThis.fixture.requestGeneration());
-  else await page.getByRole("button", { name: "确认生成", exact: true }).click();
+  else await page.locator(".ai-generation-plan").getByRole("button", { name: "生成视频", exact: true }).click();
   await page.getByRole("button", { name: "再生成一批", exact: true }).waitFor();
   const submitted = await application.evaluate(() => globalThis.fixture.stats());
   assert.equal(submitted.jobs.length, 1); assert.equal(submitted.jobs[0].promptSnapshot, edited);
