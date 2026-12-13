@@ -26,7 +26,11 @@ try {
     await page.getByRole('textbox', { name: '给 AI 导演的消息', exact: true }).waitFor();
   };
   await enter();
-  await page.locator('summary[aria-label="管理对话：JIN · 演唱企划"]').click();
+  const conversationMenu = page.locator('summary[aria-label="管理对话：JIN · 演唱企划"]');
+  // Floating history reveals its pointer controls on normal row hover/focus.
+  // Keep Playwright's real hit testing rather than forcing a hidden control.
+  await page.locator('.ai-conversation-row').filter({ has: conversationMenu }).hover();
+  await conversationMenu.click();
   await page.getByRole('button', { name: '重命名', exact: true }).click();
   const input = page.locator('#ai-history-conversation-name');
   assert.equal(await input.inputValue(), 'JIN · 演唱企划');
