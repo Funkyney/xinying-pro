@@ -57,10 +57,14 @@ export function verifyModelAdaptationBusinessSnapshot({ manifest, priorManifestB
   }
   // The model adaptation does not authorize a main-window or profile change.
   assert.equal(sha(Buffer.from(projectAuthorizedCoverMain(businessBytes["src/main/main.ts"]))), before.business["src/main/main.ts"]);
-  // This phase proves only inverse-projected historical package bytes. The
-  // current release's exact ws safety patch is separately reviewed/reported.
+  // Business/old package anchors remain historical evidence. The current
+  // security-maintained lock is accepted only by its independent exact-byte
+  // third stage, never disguised as reconstructed old dependency bytes.
   const release = verifyReleaseVersionTransition(packageBytes);
-  for (const name of ["package.json", "package-lock.json"]) assert.equal(sha(release.packageBytes[name]), prior.packages[name], "Historical phase-one package bytes differ after the exact release/ws-security inverse projection");
+  for (const name of ["package.json", "package-lock.json"]) {
+    assert.equal(release.historicalPackageHashes[name], prior.packages[name], "Immutable phase-one package chain anchor changed");
+    if (release.packageBytes) assert.equal(sha(release.packageBytes[name]), prior.packages[name], "Historical inverse-projected package bytes differ");
+  }
   const originalApis = before.apis ?? before.rendererApiReferences;
   const previousApis = { ...originalApis, "window.xinying.generationProgress.stop": 1, "window.xinying.references.mediaUrl": 19 };
   assert.deepEqual(manifest.rendererApiCountChanges, { "window.xinying.generationCapabilities": { before: 6, after: 5 } });
@@ -69,9 +73,10 @@ export function verifyModelAdaptationBusinessSnapshot({ manifest, priorManifestB
   assert.deepEqual(apiCounts, expectedApis, "Unrelated renderer IPC ownership/count changed");
   return { id: baselineId, originalBaselineFiles: anchor.businessFiles, currentFiles: expected.length,
     adaptationChangedFiles: adaptationChangedPaths, adaptationAddedFiles: adaptationAddedPaths, previousTransitionPreserved: true, originalBaselinePreserved: true,
-    historicalPackageProjectionPreserved: true, releaseVersionChanged: release.releaseVersionChanged,
+    historicalPackageProjectionPreserved: release.historicalPackageProjectionPreserved, historicalPackageChainPreserved: release.historicalPackageChainPreserved,
+    packageProofKind: release.proofKind, releaseVersionChanged: release.releaseVersionChanged,
     securityDependencyChanges: release.securityDependencyChanges, securityPatchSeparatelyReviewed: release.securityPatchSeparatelyReviewed,
-    securityPatchAdvisory: release.securityPatchAdvisory };
+    securityTransitionManifestSha256: release.securityTransitionManifestSha256 };
 }
 function ordinary(file, directory = false) {
   const stat = fs.lstatSync(file); assert(!stat.isSymbolicLink() && (directory ? stat.isDirectory() : stat.isFile()) && fs.realpathSync(file) === file, "Adaptation audit rejects links/nonordinary targets"); return stat;
@@ -95,8 +100,9 @@ export function auditModelAdaptationBusinessTransition(root = repository) {
       businessBytes: Object.fromEntries(Object.entries(business).filter(([name]) => anchor.folders.some(folder => name.startsWith(`${folder}/`)))), packageBytes, apiCounts });
   });
   return { schemaVersion: 1, kind: manifest.kind, baselines, manifestSha256: sha(manifestBytes), onlyEnumeratedBusinessChanges: true,
-    historicalPackageProjectionPreserved: true, securityDependencyChanges: baselines[0].securityDependencyChanges,
-    securityPatchSeparatelyReviewed: baselines[0].securityPatchSeparatelyReviewed, securityPatchAdvisory: baselines[0].securityPatchAdvisory };
+    historicalPackageProjectionPreserved: baselines[0].historicalPackageProjectionPreserved, historicalPackageChainPreserved: baselines[0].historicalPackageChainPreserved,
+    packageProofKind: baselines[0].packageProofKind, securityDependencyChanges: baselines[0].securityDependencyChanges,
+    securityPatchSeparatelyReviewed: baselines[0].securityPatchSeparatelyReviewed, securityTransitionManifestSha256: baselines[0].securityTransitionManifestSha256 };
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try { assert.deepEqual(process.argv.slice(2), ["--verify"]); console.log(JSON.stringify(auditModelAdaptationBusinessTransition(), null, 2)); }

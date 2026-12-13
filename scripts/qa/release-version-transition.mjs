@@ -3,6 +3,7 @@ import path from "node:path";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { verifySecurityDependencyTransition, reviewedSecurityBeforePackageHashes } from "./security-dependency-transition.mjs";
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const reviewedDevelopmentVersion = "1.0.6-local.6";
@@ -99,12 +100,31 @@ export function projectReleaseVersionPackages(packageBytes) {
  * All historical package bytes are proven only AFTER reversing the separately
  * reviewed ws safety fix. This is not a claim that dependencies are unchanged.
  * No other dependency/field/format/nested-version change is authorized. */
-export function verifyReleaseVersionTransition(packageBytes) {
+export function verifyHistoricalReleaseVersionTransition(packageBytes) {
   const projected = projectReleaseVersionPackages(packageBytes);
   for (const [name, expected] of Object.entries(reviewedPackageHashes)) assert.equal(sha(projected.packageBytes[name]), expected, `Package bytes exceed the exact release-version transition: ${name}`);
-  return { ...projected, fromVersion: reviewedDevelopmentVersion, releaseVersionChanged: projected.version === authorizedReleaseVersion,
+  return { ...projected, proofKind: "historical-version-ws-inverse-projection", historicalOnly: true, formalReleaseApproved: false,
+    historicalPackageHashes: reviewedPackageHashes, historicalPackageChainPreserved: true,
+    fromVersion: reviewedDevelopmentVersion, releaseVersionChanged: projected.version === authorizedReleaseVersion,
     historicalPackageProjectionPreserved: true, securityPatchSeparatelyReviewed: projected.securityDependencyChanges.length > 0,
     securityPatchAdvisory: reviewedWsSecurityPatch.advisory };
+}
+
+/** Formal 1.0.6 has exactly ONE accepted current lock: the separately reviewed
+ * full security-transition after hash. Never catch its failure and fall back
+ * to the older version/ws-only release (which still had toolchain advisories).
+ * The old projection above remains explicitly historical, not release approval. */
+export function verifyReleaseVersionTransition(packageBytes) {
+  const projection = projectReleaseVersionPackages(packageBytes);
+  if (projection.version === reviewedDevelopmentVersion) return verifyHistoricalReleaseVersionTransition(packageBytes);
+  const security = verifySecurityDependencyTransition(packageBytes);
+  assert.deepEqual(security.previousPackageHashes, reviewedSecurityBeforePackageHashes, "Security maintenance must begin at the reviewed pre-maintenance release package anchors");
+  return { ...security, version: authorizedReleaseVersion, fromVersion: reviewedDevelopmentVersion, releaseVersionChanged: true,
+    historicalOnly: false, formalReleaseApproved: true, historicalPackageHashes: reviewedPackageHashes,
+    // These are chain anchors, NOT hashes of fabricated inverse-projected current bytes.
+    historicalPackageChainPreserved: true, historicalPackageProjectionPreserved: false,
+    securityDependencyChanges: [...new Set(["ws", ...security.securityDependencyChanges])].sort(),
+    previousWsSecurityAdvisory: reviewedWsSecurityPatch.advisory };
 }
 
 export function auditReleaseVersionTransition(root = repository) {
@@ -116,7 +136,7 @@ export function auditReleaseVersionTransition(root = repository) {
   };
   const result = verifyReleaseVersionTransition(Object.fromEntries(Object.keys(reviewedPackageHashes).map(name => [name, read(name)])));
   const { packageBytes: _bytes, ...report } = result;
-  return { ...report, projectedPackageHashes: reviewedPackageHashes, readOnly: true };
+  return { ...report, readOnly: true };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

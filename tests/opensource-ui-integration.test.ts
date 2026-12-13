@@ -51,17 +51,19 @@ describe.skipIf(!baselineExists)("audited open-source UI boundary, without the o
     const suite = JSON.parse(fs.readFileSync(path.join(repository, "artifacts/suite-ui-20261213/source-baseline.json"), "utf8"));
     expect(original.business).toEqual(suite.business);
     const report = auditModelAdaptationBusinessTransition(repository).baselines.find((item: { id: string }) => item.id === "suite")!;
-    expect(report).toMatchObject({ originalBaselineFiles: 307, currentFiles: 317, historicalPackageProjectionPreserved: true, securityDependencyChanges: ["ws"], originalBaselinePreserved: true, previousTransitionPreserved: true });
+    expect(report).toMatchObject({ originalBaselineFiles: 307, currentFiles: 317, historicalPackageChainPreserved: true, historicalPackageProjectionPreserved: false, originalBaselinePreserved: true, previousTransitionPreserved: true });
+    expect(report.securityDependencyChanges).toContain("ws");
     expect(report.adaptationChangedFiles).toHaveLength(17); expect(report.adaptationAddedFiles).toHaveLength(3);
   });
 
   it("permits exactly the selected exact additions and attributes the sole existing transitive update", () => {
     const release = auditReleaseVersionTransition(repository);
-    expect(release.historicalPackageProjectionPreserved).toBe(true);
+    expect(release.historicalPackageChainPreserved).toBe(true);
     if (release.releaseVersionChanged) {
-      // No recapture/waiver: only inverse-projected historical bytes match the
-      // old hashes; the ws security patch is separately reviewed, not unchanged.
-      expect(release.securityDependencyChanges).toEqual(["ws"]);
+      // Immutable history and exact current security-maintained package bytes
+      // are separate proofs, not an assertion that dependencies are unchanged.
+      expect(release.historicalPackageProjectionPreserved).toBe(false);
+      expect(release.securityDependencyChanges).toContain("ws");
       expect(() => auditDependencyChanges(repository)).toThrow(/Non-dependency package metadata/);
       return;
     }

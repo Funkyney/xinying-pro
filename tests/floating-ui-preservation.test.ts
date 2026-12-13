@@ -54,13 +54,16 @@ describe.skipIf(!exists)("Floating Studio real UI business preservation", () => 
   it("preserves the immutable 310-file baseline and verifies only the separately authorized 17-change/7-add feature transition", () => {
     expect(Object.keys(baseline.business)).toHaveLength(310);
     const result = auditModelAdaptationBusinessTransition(repository).baselines.find((item: { id: string }) => item.id === "floating")!;
-    expect(result).toMatchObject({ originalBaselineFiles: 310, currentFiles: 320, historicalPackageProjectionPreserved: true, securityDependencyChanges: ["ws"], originalBaselinePreserved: true, previousTransitionPreserved: true });
+    expect(result).toMatchObject({ originalBaselineFiles: 310, currentFiles: 320, historicalPackageChainPreserved: true, historicalPackageProjectionPreserved: false, originalBaselinePreserved: true, previousTransitionPreserved: true });
+    expect(result.securityDependencyChanges).toContain("ws");
     expect(result.adaptationChangedFiles).toHaveLength(17); expect(result.adaptationAddedFiles).toHaveLength(3);
   });
 
-  it("proves original package bytes only after reversing the separately reviewed release version and ws security patch", () => {
+  it("preserves historical package anchors while separately verifying exact current security-maintained bytes", () => {
     const release = verifyReleaseVersionTransition(Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, fs.readFileSync(path.join(repository, name))])));
-    for (const [name, expected] of Object.entries(baseline.packages)) expect(hash(release.packageBytes[name]), name).toBe(expected);
+    expect(release).toMatchObject({ proofKind: "reviewed-security-dependency-chain", exactCurrentPackageBytesVerified: true, historicalPackageProjectionPreserved: false });
+    for (const [name, expected] of Object.entries(baseline.packages)) expect(release.historicalPackageHashes[name], name).toBe(expected);
+    for (const [name, expected] of Object.entries(release.currentPackageHashes)) expect(hash(fs.readFileSync(path.join(repository, name))), name).toBe(expected);
   });
 
   it("keeps all 247 renderer API kinds with only exact shared-cleanup and display-only media-URI branch allowances", () => {

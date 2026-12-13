@@ -1,0 +1,1380 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-release-security-dependency-transition",
+  "authorization": {
+    "command": "npm audit fix --package-lock-only --ignore-scripts",
+    "force": false,
+    "directDeclarationChanges": false,
+    "existingOverridesChanged": false,
+    "overrideAdditions": {
+      "@electron/rebuild@4.2.1": {
+        "node-gyp": "13.2.0"
+      },
+      "app-builder-lib@26.18.1": {
+        "tar": "$tar"
+      }
+    },
+    "lockMaintenanceScriptsExecuted": false
+  },
+  "previous": {
+    "commit": "53d22d3340dedc05f3f77c53417398d6dd64cc09",
+    "packages": {
+      "package.json": "c6a8c9a6f90dd2518e8f892987f709774547740f95b46ba4ad9ac0f6c33b3b01",
+      "package-lock.json": "28e76555b0b856e567fcff641818bda08ab8b57a5a00efb6af6504b909599144"
+    },
+    "declarationSha256": "e5a33445dfc3ae11dc013d69b3f83259a2e9a0fa385302dcfb8416c64a18727b",
+    "directDeclarationSha256": "4ba9d65f89015c9d56de2a3dc3a4b7d5f280cc2ec040719023b2b3947e5c0725",
+    "packageMetadataWithoutOverridesSha256": "3e904bc425a5dae275e16a02ce4e276b4018bbe86587f452c2e72cceb4484d1d",
+    "lockRootNodeSha256": "610c6624ee40af75e98252a61409308efd29725f0c7471e1f21c9a27441a73b8",
+    "lockMetadataSha256": "378a9573c72902f03aa25ec795467922d08fbd06d5e289b4f91a967b46188696",
+    "lockedNodes": 814
+  },
+  "current": {
+    "packages": {
+      "package.json": "a821d3683656f30a13020e0ff21c7fa6426f1e27df1002dabdc9ca4322c3bf93",
+      "package-lock.json": "7af964d3f4ddfe42595e73d3fc5590369badf0e2a3ef011f1777eafd9cc77063"
+    },
+    "lockedNodes": 811
+  },
+  "lockNodeChanges": [
+    {
+      "path": "node_modules/@electron/asar/node_modules/brace-expansion",
+      "before": {
+        "version": "1.1.18",
+        "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.18.tgz",
+        "integrity": "sha512-Edep/X9fGqVNmzKBVsDYIOtD+z1tuezV70LBjdCst9Tqu76lsnvRiZ6oTic1n+/BIwX6QDGAO94PN4N2SADvtw==",
+        "nodeSha256": "16149e41c8c9cc4b2afa171da614f574d23a17c674ea913e756daa6c97b0831b"
+      },
+      "after": {
+        "version": "1.1.22",
+        "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.22.tgz",
+        "integrity": "sha512-CKLDTuSsN0+r1ThM0WkzzBI7dnPI6xEGfa/JnVYIK9JNBA1N1NyPwXVHor//NKD/y3sDxp764sZdLhFK7pH8XQ==",
+        "nodeSha256": "1907d1c60121672a78f727471dd9933abc3383b5bbb2377c4ab80d20c972ac86"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@electron/rebuild",
+      "before": {
+        "version": "4.2.0",
+        "resolved": "https://registry.npmjs.org/@electron/rebuild/-/rebuild-4.2.0.tgz",
+        "integrity": "sha512-RKL/O+jGoXJMxrx/5771y1n0xTKmFuOYGO3gMmwypBM6rsH0kou0mswwdXA2JrhIkE4xyC7v9vGk0n6NPzgOxQ==",
+        "nodeSha256": "62c8dfd13f3df79267eca75261aaa23c9ccf2dd79ed1b7b92684942cb38d01a1"
+      },
+      "after": {
+        "version": "4.2.1",
+        "resolved": "https://registry.npmjs.org/@electron/rebuild/-/rebuild-4.2.1.tgz",
+        "integrity": "sha512-IS4pG3BysRrCLJ8xTAfvg+IQDbiUoAzdJy2SfjcYKnLDy5DpCdjnPdhS5Zf5UMfrkB24xu0KC+TqcOxg+eG+6w==",
+        "nodeSha256": "99ee2d07f3043fd4bc40a431337d462b8cc7846f820a6dd3e33e34ae3d55d05c"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@electron/universal/node_modules/brace-expansion",
+      "before": {
+        "version": "2.1.4",
+        "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-2.1.4.tgz",
+        "integrity": "sha512-hGfVzPxthbf3+2yjg/RBs60cB0FhqBS/zvdV/4wn4/BmN0bNMMHPc4V/BbFieqf1TKAGGAHnY4eSjajCl0f2Xg==",
+        "nodeSha256": "578262faf46a7305b3ecf1fe0330609ef5f286bc85d3f00093675715abba8e54"
+      },
+      "after": {
+        "version": "2.1.8",
+        "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-2.1.8.tgz",
+        "integrity": "sha512-BnlDzDYQoplTsZSvPi86CNzmbcb07X8ufR8fk1zivaiEJlXJkiq1MQyDCVmlWcsWbj6aWXqHnrwwevbrm/Saig==",
+        "nodeSha256": "ebb07ed3c5ecfb185b483b71c6e57a6cb0640d94ee834fd97820824a94c7ac4a"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@electron/universal/node_modules/fs-extra",
+      "before": {
+        "version": "11.4.0",
+        "resolved": "https://registry.npmjs.org/fs-extra/-/fs-extra-11.4.0.tgz",
+        "integrity": "sha512-EQsFzMUJkCKGr1ePqlYADkIUmHW1s3ZXr5Yqy6wbGrfUCphpl2maM/kyOIRA2HpP3AaFQTZXD4ldjek+nccddA==",
+        "nodeSha256": "b44208a502788e8677eba70d820fde789f82c0d66c1f5bf4a1c701af9ce43142"
+      },
+      "after": {
+        "version": "11.4.1",
+        "resolved": "https://registry.npmjs.org/fs-extra/-/fs-extra-11.4.1.tgz",
+        "integrity": "sha512-KYAb4c9BJQI6QqGKthV68OHe0badztdXJWKo0WtBA9IuCFPTKvE5ZdUBglP833aMjhaSPNO4A5j/EkzZtGlKjA==",
+        "nodeSha256": "13a8594118d71cb45bb54ee149328ddb7e7744a2b456350ddba8f2b182f41973"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@electron/windows-sign/node_modules/fs-extra",
+      "before": {
+        "version": "11.4.0",
+        "resolved": "https://registry.npmjs.org/fs-extra/-/fs-extra-11.4.0.tgz",
+        "integrity": "sha512-EQsFzMUJkCKGr1ePqlYADkIUmHW1s3ZXr5Yqy6wbGrfUCphpl2maM/kyOIRA2HpP3AaFQTZXD4ldjek+nccddA==",
+        "nodeSha256": "5fbde991bc3735bd0c6871050e9886ed64944e294d9b154cf164cf317de5f404"
+      },
+      "after": {
+        "version": "11.4.1",
+        "resolved": "https://registry.npmjs.org/fs-extra/-/fs-extra-11.4.1.tgz",
+        "integrity": "sha512-KYAb4c9BJQI6QqGKthV68OHe0badztdXJWKo0WtBA9IuCFPTKvE5ZdUBglP833aMjhaSPNO4A5j/EkzZtGlKjA==",
+        "nodeSha256": "50052829724403a46182b1df1285782139ec772f33421af6960193eab492a239"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@isaacs/fs-minipass",
+      "before": {
+        "version": "4.0.1",
+        "resolved": "https://registry.npmjs.org/@isaacs/fs-minipass/-/fs-minipass-4.0.1.tgz",
+        "integrity": "sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==",
+        "nodeSha256": "511562876d8f10b1416fbe91ab6cb0124fbd5a0e35cb45afb2b0d95fcef2f616"
+      },
+      "after": null,
+      "reason": "An exact obsolete transitive node removed by no-force lock-only security/toolchain maintenance; the removal and complete final graph hash are separately reviewed, without treating missing nodes as a wildcard."
+    },
+    {
+      "path": "node_modules/@noble/hashes",
+      "before": {
+        "version": "2.3.0",
+        "resolved": "https://registry.npmjs.org/@noble/hashes/-/hashes-2.3.0.tgz",
+        "integrity": "sha512-oN+QwyX7VSHotibwubG3kpzbwKrfnyR6OOO+3Nk/53ADL7FmgHHz4TgrbaYKvvOw09u6QTx0oiH1cNCIOuN0CQ==",
+        "nodeSha256": "eeda312873ff5a1a6414ae6b4221bb376c989746367b0d94a0edb6445f367fa6"
+      },
+      "after": null,
+      "reason": "An exact obsolete transitive node removed by no-force lock-only security/toolchain maintenance; the removal and complete final graph hash are separately reviewed, without treating missing nodes as a wildcard."
+    },
+    {
+      "path": "node_modules/@oxc-project/types",
+      "before": {
+        "version": "0.146.0",
+        "resolved": "https://registry.npmjs.org/@oxc-project/types/-/types-0.146.0.tgz",
+        "integrity": "sha512-XC0QsnnhVe7sLIWmYmdPw7x5P0h4W8vUU3Nv1ySgWXtvCz8NizoAEpGXA0sOYoJQV2Rl13LgURAHQ5cI5ILCSA==",
+        "nodeSha256": "cefe8af50d05b2d84efc729d4a67aabd6d00bfa09e4d43bed3c3e9d93ddb5a3d"
+      },
+      "after": {
+        "version": "0.161.0",
+        "resolved": "https://registry.npmjs.org/@oxc-project/types/-/types-0.161.0.tgz",
+        "integrity": "sha512-9vJdwWhmlmA/bqykS4fdREI7aDvCjoYucXAB8ARsIZWFLx/1NeNXhTPgQab6ZuDp99exJXBlY1mY/oJf7rXYqg==",
+        "nodeSha256": "51deb2715e3756f61e545cf9a9debc5c0ad1eb49b6e7ffaf5c662dbdc1d5e3db"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@peculiar/asn1-schema",
+      "before": {
+        "version": "2.9.4",
+        "resolved": "https://registry.npmjs.org/@peculiar/asn1-schema/-/asn1-schema-2.9.4.tgz",
+        "integrity": "sha512-GjzePcT9Iw8NzeOPf73iNS9xM+TBhd/FilAfP+RQGkTMQJTVWtytN3JHJACCjf/ABNau5S7mS3g+DcuxmRgYEg==",
+        "nodeSha256": "a82b918800e99387b15564af601e3df281f58f07c274eae51984e056b60968cc"
+      },
+      "after": {
+        "version": "2.11.1",
+        "resolved": "https://registry.npmjs.org/@peculiar/asn1-schema/-/asn1-schema-2.11.1.tgz",
+        "integrity": "sha512-jaU9OaCcbZUdyXx9hMETZB9xoNmxTGjOGFqd3cOwKFkpKnyKd9WxF3uqj4PvX4cyOMP9bSdHg5YyML2qtx/d/g==",
+        "nodeSha256": "c239571bed74e97397288fe7bf499c47e774194917973b5f79bd8d01877e0617"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@peculiar/webcrypto",
+      "before": {
+        "version": "1.7.1",
+        "resolved": "https://registry.npmjs.org/@peculiar/webcrypto/-/webcrypto-1.7.1.tgz",
+        "integrity": "sha512-ODOov0sGMJMf3jPonOkgGqPknTsu+DdQ7kD++gz8aI+aFMOMHFbWAA2taqXXVTdP+OTOQR/znGvSpmkeI0WTYQ==",
+        "nodeSha256": "05cbaa8ccce8203f0252bac919fad395c0b41bd1cd39792e1d00c00574b30940"
+      },
+      "after": {
+        "version": "1.7.2",
+        "resolved": "https://registry.npmjs.org/@peculiar/webcrypto/-/webcrypto-1.7.2.tgz",
+        "integrity": "sha512-ktTSACRJ5WdpfjHjFT2EWJQQPacGv1cPCDfEbdmpAHOxdFiYqPe4lfnXGA3D8Dg9/0kHPYSvyRlgujIOVlTdvQ==",
+        "nodeSha256": "6a6c122c17af7f68575c9bc4630ddc00b7b0afcc7e1f78f20016274ededae0b4"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-android-arm-eabi",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-android-arm-eabi/-/binding-android-arm-eabi-1.2.5.tgz",
+        "integrity": "sha512-DLe/i+l8ynIBY7XEQ191TeZvCoowIGa18R+dIV30GW7DiOtp74i/xX8hs8GUjW5ARV7VZuie3d6AumSmCwbeRA==",
+        "nodeSha256": "41f9ae80ab4ad47125e72f484b6e2e41cf839116d67e324359040d01f6517d00"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-android-arm-eabi/-/binding-android-arm-eabi-1.4.0.tgz",
+        "integrity": "sha512-XvouOmCwiV6erLhn4u3gtzT3RE/tXmtG+0HS4r7t1sbUmSLzK4ZUsi8/dexfb/jGEgmjdh+9vWjsOz6pjpHw0Q==",
+        "nodeSha256": "d7d322ec0fbd33d3b90f40e4547cf6f97b7da519ba63256b9d10133ad88c2aed"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-android-arm64",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-android-arm64/-/binding-android-arm64-1.2.5.tgz",
+        "integrity": "sha512-zXcwKlQApYAOELHd8PwKDFkagYF9Wy4e0RJ+0qnzl9Pjnpj75TEG8ufv40p2J7kCEfwZAsNiuzRIyNNMWT38ig==",
+        "nodeSha256": "fc6b8264e3b7bf5b05605b1ae07dda7dddfba0f7b02fb0a75292811d9bdad5d6"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-android-arm64/-/binding-android-arm64-1.4.0.tgz",
+        "integrity": "sha512-Yp+iVZ3jPyljcLjH+0uJvcWZ4Gn92+hSoWyEJ76YL7LlPT1D5jxIdhi7tFdAJcszVVHn0bE3XnjWtoeMrQnGjA==",
+        "nodeSha256": "f5bad3eb89574b6391e29c02b7e7214b05970c6c6907ae6dae9ed90a43333c12"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-darwin-arm64",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-darwin-arm64/-/binding-darwin-arm64-1.2.5.tgz",
+        "integrity": "sha512-dK4QakI42nzWgJT5sm4y4y/O//D4OxM75/cH28RLV+nzIN9AY+YsbuUVrUTjlLjXR6vpyxFbSsbmNuJ6BP9sww==",
+        "nodeSha256": "8b7fc55d401819886ed7feab682c23e511652c4fbaf85b3d4758a7102cafc51b"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-darwin-arm64/-/binding-darwin-arm64-1.4.0.tgz",
+        "integrity": "sha512-vROGxLbehwpEJznzoVmAt6unArrRCBVTXAaBnldxHCASDhenMULoPjqZzkWwnQ3/20C/pERj/adTTr9PQynl6w==",
+        "nodeSha256": "066f10c514068d04c79e4633fd68b108399344ad26bc6171f0134444f70c1425"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-darwin-x64",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-darwin-x64/-/binding-darwin-x64-1.2.5.tgz",
+        "integrity": "sha512-fqSALaUu1Wjd1nK2uW2kJDWdLCc8lx1IcY+MTY26Aurfdx19anlzhqXOgCFbBFQnlFDTn4TC1/7Nz4Bl2mLP3A==",
+        "nodeSha256": "68d9ef195391a604114c0698b6451c08fb7c3526621e3370f48e03310f4a3c21"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-darwin-x64/-/binding-darwin-x64-1.4.0.tgz",
+        "integrity": "sha512-A12NhHpNYUBQn6zyQ3Di58VvGdcJID2Knd0+fjOiEA9AnOYl/A4D61skc/J/2DNU4XUB6v59ALhuJQwPUFxXXw==",
+        "nodeSha256": "d38738d9e6c09ae7978d02945c8a8a4a6c81db657f1dc62eea3cfe5e8f16a03b"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-freebsd-x64",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-freebsd-x64/-/binding-freebsd-x64-1.2.5.tgz",
+        "integrity": "sha512-/vCnNxlkxs9tKxNDcyWUePpJ/PgTzxIaVhoM5SmG8UV+GR/IcPam4VYxi7GIMo7PSDuNqlJqvprqii9NqqVCMw==",
+        "nodeSha256": "53af1749f8d58496dd24b74fca39af8728a3bb642ff0a45e0e2bf3f43681feb5"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-freebsd-x64/-/binding-freebsd-x64-1.4.0.tgz",
+        "integrity": "sha512-JQEGbCIyh3JiOZwWd4R4AJUSo0g6f4jdsJIkgFizVqw/57rc8j4a3VAw8gJUehSXTH0ZDPSUJWTvuexqZj63lQ==",
+        "nodeSha256": "7fe0e4a8a3780a20c49313c74e64f478945be4bba0200bba2cbfdfd6a5326a6c"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-linux-arm-gnueabihf",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-arm-gnueabihf/-/binding-linux-arm-gnueabihf-1.2.5.tgz",
+        "integrity": "sha512-abk0NLA519LxRCszmbE0jYKuQ9YPocOXTiOXOo6Yr+YAT95VH+PtqYAjOJvGKt3viEd/x4qzabAlwd5bHOOARg==",
+        "nodeSha256": "8d0443dbdde2af8398e1f5ed605202d9a279d40f70f239f2d0a5df5ed0b710b3"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-arm-gnueabihf/-/binding-linux-arm-gnueabihf-1.4.0.tgz",
+        "integrity": "sha512-uIqIOaVL+fXepn9456vCfc6kd1Vej9juCiQHP55tifjtKOvl6k4zVTeEUNcJUHXCSSmDgcTuvMtQU8o9SaDQrQ==",
+        "nodeSha256": "4162986c0ff21f9aa17dfbf41d7c34e13493ab26b82f10349ef127088701daa7"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-linux-arm64-gnu",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-arm64-gnu/-/binding-linux-arm64-gnu-1.2.5.tgz",
+        "integrity": "sha512-Y7eALiJ8lr0M2HH103Js+g7V34wf6snlpZLAsHI90uLhr3PVlNsbFVAXJC9d/V6BnPyKtpSwI+NcB/RLxsQxuA==",
+        "nodeSha256": "457121a0ad553a4e2728a16ef94407665ff1233bac0d3f74cb4b9a6d0360548a"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-arm64-gnu/-/binding-linux-arm64-gnu-1.4.0.tgz",
+        "integrity": "sha512-OLLIjbthXdV25tvt0t/Jg1lOQb3BIIBRd3FwBpIR8w5pLJW5RkWwEEU6izcmh8kTBFOz79MKukqNrt5BNuYLCw==",
+        "nodeSha256": "acc76cf8990009b992a26236a159487c3b402699462d6d89ca4194f9d7d61ebe"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-linux-arm64-musl",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-arm64-musl/-/binding-linux-arm64-musl-1.2.5.tgz",
+        "integrity": "sha512-xMvZgnbZg4YVnR/AX2b3oOPDTFYJvUVaJg5FedA/LuvexAtXibZQej4cnTkw3rjsJ/ggUROB64TdtETiim+FYA==",
+        "nodeSha256": "2d3a66fdf94438d393ae3dbe33c0bb0922b2e630d2b33090d4cbc756845b45a6"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-arm64-musl/-/binding-linux-arm64-musl-1.4.0.tgz",
+        "integrity": "sha512-m82cq/8eVjEwNHiqY50PWlMUH7H41PJVuj4B5i6oHjRLvst5uelqfE4ssd+pOcRW0bFn4cyzZ50gXimZghlwSg==",
+        "nodeSha256": "05ca1f918b03ba15e8c562a07a22e034f70dd4cb77d3646bd9e2dda37758a4e9"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-linux-ppc64-gnu",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-ppc64-gnu/-/binding-linux-ppc64-gnu-1.2.5.tgz",
+        "integrity": "sha512-GRjeqTUDHTo5GwntsLaAMcBahG3nlpjftXWZLN73HiYQlhwEowvarFgQnRnQZtIp4keXX7quXFbG38uPZBa2EA==",
+        "nodeSha256": "256b5e3dcb5d00279a579fd591429ebd2e4d8720b0f8832ab5f50d2685e516ca"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-ppc64-gnu/-/binding-linux-ppc64-gnu-1.4.0.tgz",
+        "integrity": "sha512-PE0c4F0YSFEu8Ce0QnCoI63gtFQqT2WrJM2PGN3lcR0iXL6CNLMx9h2NrGf4nOWurIvjKBUx8SJ0ol11jNvj+Q==",
+        "nodeSha256": "5239207d5fc3ea5884ad72f22b77e4a0e6cc9ec8ad78ab8b474faf9d4cd3b652"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-linux-s390x-gnu",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-s390x-gnu/-/binding-linux-s390x-gnu-1.2.5.tgz",
+        "integrity": "sha512-vLNTR45F2Uwc8AufkNXPmB4VliaXs+FvcheEogIzOXzO4l+LzieXF5A/TWxLy5HtqpsRCHUfd0lPVrrdgXdLHQ==",
+        "nodeSha256": "9c070f21ee59808f5eb5c46b68b25b08832228fc8485d0564901f0f4e8cf7377"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-s390x-gnu/-/binding-linux-s390x-gnu-1.4.0.tgz",
+        "integrity": "sha512-dZdyz6Jopus+HPoGUnFu+y2zJoBdueWw+WV1B3nOaKi//sUnxp6gjLNYlb/srfPnFR/aSX4n3JbdhclzZgDRDA==",
+        "nodeSha256": "fcc741cc320e3854686970ce23fb25e7373bf64745a25326b50ca215eb54bd28"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-linux-x64-gnu",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-x64-gnu/-/binding-linux-x64-gnu-1.2.5.tgz",
+        "integrity": "sha512-Mgj59/HTuYeK9Gz2MA+mBWKnHsAgkBSec15ZMb1st3oIfFbX7gCjOae7GydHhzcyQi9Z/7M1QuN9bR3oFqF0jQ==",
+        "nodeSha256": "9ed9cab2a93d2e01404d9468a422a50e7813291ca2a1e3b664ead5fc219cb7d4"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-x64-gnu/-/binding-linux-x64-gnu-1.4.0.tgz",
+        "integrity": "sha512-ORhO42q6+vHmpu9jns2WB3WoBYGLJLJYqtFJLRow0J+WqdGls0W6WTfYIPS6U0/j4JRzkcdH/KEAi1Pa83mcjQ==",
+        "nodeSha256": "ce4895641c268bd7a92528ef48c7c01bde70f788997ed7d433458f0b5aea1061"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-linux-x64-musl",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-x64-musl/-/binding-linux-x64-musl-1.2.5.tgz",
+        "integrity": "sha512-mY8AP0/ichsbhAxGnLa3d3+MwV0EfgrPND2bplI3Ym8T6R2pJ0N87bvrKVwNXmdy3jnr6eQBecdqx/HMknBmpA==",
+        "nodeSha256": "d561ee37c78c26ec2f99e3d2c2a7297974de12f6c9ea5d9f54d659eaff460877"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-linux-x64-musl/-/binding-linux-x64-musl-1.4.0.tgz",
+        "integrity": "sha512-7vfFdVAExGFf2Kh9RDJKtID/M/p/BDohXjWXHonANmFu+cPgYqpTFjsm7KgBkKnBo1LYcz4yTn1QISl+W9GGzw==",
+        "nodeSha256": "7a0e389d0706c9293aeb73d2dfeb8924b53729bba8f8ba808c0a7e00478c284c"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-openharmony-arm64",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-openharmony-arm64/-/binding-openharmony-arm64-1.2.5.tgz",
+        "integrity": "sha512-8SLssA2oweAxyRgDp789ACfRb/3P+zNRJpzZxSizxF9m8NUDQ4+3xjo8ttjhVGGw6Qxb70oZiEtIjaKikCO7Yw==",
+        "nodeSha256": "9636dfb731a695aad92926e8aa49daee3f8a53b8a0c86ee131e5ff6265dca91e"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-openharmony-arm64/-/binding-openharmony-arm64-1.4.0.tgz",
+        "integrity": "sha512-xR9cPk5OrPYlvVfbnI9VdomeeGweeuVAlcZ+KepplkhRkmG3+ySWW7tAvdPCfH0qXprZUSYUrK5zeGH8/YsyEw==",
+        "nodeSha256": "7c281e4095c287f25461171c3b118ac0e4cc4589c9d62e1a64c3bddba3ba290b"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-wasm32-wasi",
+      "before": null,
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-wasm32-wasi/-/binding-wasm32-wasi-1.4.0.tgz",
+        "integrity": "sha512-Bi7qc/VJz4duyeXTJ1nI0HO/D+maonNcInrCFx3llXWWVJvZWRWpWUPNnGcdmf9X+cZtX0vJaFWC7dVUKFGpvw==",
+        "nodeSha256": "cb4f99978820eb13cc2d3ce50efd0861f2561464acfecc96643bbe3b19da9f29"
+      },
+      "reason": "An exact new transitive node introduced by no-force lock-only security/toolchain maintenance within existing direct ranges; reviewed as part of its parent graph change, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-win32-arm64-msvc",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-win32-arm64-msvc/-/binding-win32-arm64-msvc-1.2.5.tgz",
+        "integrity": "sha512-vGbruD5zquhoc8D9SViXgN2FBJtNdTyQ4DtG+SWiEGlJiAzoKcZ2xp+xuXCffhubVdt0NJlTZqkeRuERy7g8Cw==",
+        "nodeSha256": "557a8356792cc453a13c872daec0b6d543fc1435328affb8790f51a77bd635c9"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-win32-arm64-msvc/-/binding-win32-arm64-msvc-1.4.0.tgz",
+        "integrity": "sha512-/MMbq8Mi+juPmbS28EBuGF9ehP3iN2ExyxuZFae8msWHV0bOsxGD4/9GS/awOTy351CakTPUMBWRHFXdKYjFgw==",
+        "nodeSha256": "624bd65b64be1c88707f0e4e0b043848cf1d93e58ffcb9b952271d5d9ab74ab8"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@rolldown/binding-win32-x64-msvc",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-win32-x64-msvc/-/binding-win32-x64-msvc-1.2.5.tgz",
+        "integrity": "sha512-e/SXpgISz+IoqVcSSI0rx/d/he8zqLex+/rCWpnHpmVfmPIUjag9H6P7zotf0gJHwPUhQxZ/mF8tr6acebT9yw==",
+        "nodeSha256": "91952d960fda978a5f1a65605af7c09624c9e7bc41b57185488a1de891841cd0"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@rolldown/binding-win32-x64-msvc/-/binding-win32-x64-msvc-1.4.0.tgz",
+        "integrity": "sha512-5o9rlhYacTJjg6lmW/FxDNzVUhXja0OIsEZ0eexT5aauCaFlWu4bv5zCt2ZcXq3Wq2C6RWSEHjBemldmwIOj4A==",
+        "nodeSha256": "99de3bff8cce87cccaffbf1c0a331c7a879ef272fcffa3352780a5147078ed71"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@vitest/expect",
+      "before": {
+        "version": "4.1.11",
+        "resolved": "https://registry.npmjs.org/@vitest/expect/-/expect-4.1.11.tgz",
+        "integrity": "sha512-VX2x5vNJXET47KAFzwERI+KRMtTTCSWTfSMKsW7JsUsXV4psq++e3DvZpuTDOpHcxytiDs6p2nhVb2tVDiiUYw==",
+        "nodeSha256": "9c30ae0d0107fe97d3c5e65cae3288c690cdfaf3c7ec301163eedc9dbaef1400"
+      },
+      "after": {
+        "version": "4.1.12",
+        "resolved": "https://registry.npmjs.org/@vitest/expect/-/expect-4.1.12.tgz",
+        "integrity": "sha512-vFlTt+YEu9WBpNjdGayNmlMVzrWPi1+sv853/7t2FU7hpO5gAFBKHzQmkCq5Xjpr+evegF2994LQT3hF3mRlqQ==",
+        "nodeSha256": "a3f01f9fda63daf2ffd9b7b9834eb07b31657472c5077ede133f43364793b890"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@vitest/mocker",
+      "before": {
+        "version": "4.1.11",
+        "resolved": "https://registry.npmjs.org/@vitest/mocker/-/mocker-4.1.11.tgz",
+        "integrity": "sha512-2XJVD55d1o5AZous5CCGKS74g/riOj9odEt2bQpCVZeblHyHdnMeFl4jl0XjU21stf4mbjUkew2eXQZt65g5CQ==",
+        "nodeSha256": "89a76059209d4533be5221b109fbbaa7ea151ba37be4956e78413d0e66b53927"
+      },
+      "after": {
+        "version": "4.1.12",
+        "resolved": "https://registry.npmjs.org/@vitest/mocker/-/mocker-4.1.12.tgz",
+        "integrity": "sha512-fKShNpKZzupWZuY0z7egydvL0sqW4INEZBEExMBMAa6izlENEVHwoXgdaTCaBZ5fwlr4xf2o1wXC83n9RpO+NA==",
+        "nodeSha256": "519b0250a7ffe788e01e7c393b3d5fa5bdda7023895035fdd1edeebf9da2a415"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@vitest/pretty-format",
+      "before": {
+        "version": "4.1.11",
+        "resolved": "https://registry.npmjs.org/@vitest/pretty-format/-/pretty-format-4.1.11.tgz",
+        "integrity": "sha512-yiZzPbGTS9Sr/JpFl8zHrcIkAofNbFV6k21vIgQN/cY/oxZeXhJv5sc/MBJ5jFKWmWs+oJHw0UXLZjmf931+Vw==",
+        "nodeSha256": "19f1a1624efde61ed1df3c1dd1a1ec3d0c880b5e00ea3e3eb490dba85ebef458"
+      },
+      "after": {
+        "version": "4.1.12",
+        "resolved": "https://registry.npmjs.org/@vitest/pretty-format/-/pretty-format-4.1.12.tgz",
+        "integrity": "sha512-XW9O8+Mxx4VpCtkYdMJLZQQwsVryP9wk7cPKDxtXFfwSak6yRh5+2fep/Y0XF/ElBvJHq8bcYdi6aeuai0opZA==",
+        "nodeSha256": "bbcc98f8f4549fd9bd3b86c87814c5de92047196e7ba4674c879e49ae6ba321a"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@vitest/runner",
+      "before": {
+        "version": "4.1.11",
+        "resolved": "https://registry.npmjs.org/@vitest/runner/-/runner-4.1.11.tgz",
+        "integrity": "sha512-LztvUgdwMNJMIkj3hQnnxiC2Xy1zNxq928W/xhjCLaNCzqTZOudjwbQf6v9IntZGPw132i2Lq2rgTRZHD3JHNw==",
+        "nodeSha256": "69be484a8c96a3ea729a7e12be313314ea28b48d27c6f31a519d6ad676f26493"
+      },
+      "after": {
+        "version": "4.1.12",
+        "resolved": "https://registry.npmjs.org/@vitest/runner/-/runner-4.1.12.tgz",
+        "integrity": "sha512-NKlVKCr5QnCe8jijdMnmkpHHU+WTqiLFR6G0pHji9uRjXK9xJl1k1nTw6F3pOOj2PDcsDt2GKQMI7wIsaT491w==",
+        "nodeSha256": "46860087523570c3669ea5dea41ff6dbbe88c4af751fdc4b6ad77a3d97426a79"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@vitest/snapshot",
+      "before": {
+        "version": "4.1.11",
+        "resolved": "https://registry.npmjs.org/@vitest/snapshot/-/snapshot-4.1.11.tgz",
+        "integrity": "sha512-pN7ikn1ON7h8ee4gIAp4AzyK+zBtJPzVbqOgu5LCEh4VaJVbPQcgYQYJIMGQPXVeJJq1fnfazis7a5pFNPahog==",
+        "nodeSha256": "adfd21e65864bae5c820b16669b2ac5d5cbb29114ce862f9ebd6ac0ea5522ec2"
+      },
+      "after": {
+        "version": "4.1.12",
+        "resolved": "https://registry.npmjs.org/@vitest/snapshot/-/snapshot-4.1.12.tgz",
+        "integrity": "sha512-ko1y1Qgb/slzQ9mr+b89Cuqud8WG1TKtsPD8r7ZUBdvVOGt85Af2HwCqHujrhwJq95hs/9RM7fcAPg57o1vlzw==",
+        "nodeSha256": "8b363653f917f99abc183482c4ddbeaadbfdbc4ccbc1f03c0af6c002ee964ef7"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@vitest/spy",
+      "before": {
+        "version": "4.1.11",
+        "resolved": "https://registry.npmjs.org/@vitest/spy/-/spy-4.1.11.tgz",
+        "integrity": "sha512-apNa/prQy2qCeywhnixOHPRCgGNhvg7T4Dapfl1GahLp/R+uhBm5cPyFoNVyqsNd2h1nJxL6BqqdIjiABL60YA==",
+        "nodeSha256": "3f4870ec71b9820f7ba5ea76daa730d89b9f9cf50ecc6f27b11f75d78a3c9c04"
+      },
+      "after": {
+        "version": "4.1.12",
+        "resolved": "https://registry.npmjs.org/@vitest/spy/-/spy-4.1.12.tgz",
+        "integrity": "sha512-RGq9x4JNGNTZHEJxvN0oSiJjeSCExm0n2gZKKJZHY9cX5AVA6M7VJILBT3ZJ/tJ/0J9uWT7fETV9/btoi//vSg==",
+        "nodeSha256": "3067256980898e5db7ed669ebe59236c2296b9ba71558e6de650081ca206715a"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/@vitest/utils",
+      "before": {
+        "version": "4.1.11",
+        "resolved": "https://registry.npmjs.org/@vitest/utils/-/utils-4.1.11.tgz",
+        "integrity": "sha512-zTCVGpyFsGWBhllOyKlTw/vnr6D9qxsfSDyfbyZmTyjHw5N/VuvzHpHoQjm2ZJzn4RJgx5w4r7V0er69CmLgPQ==",
+        "nodeSha256": "90ce84a91b1fe539c7af51c5c91a5b07cbf2d52d474b2d8147191028dabb23c3"
+      },
+      "after": {
+        "version": "4.1.12",
+        "resolved": "https://registry.npmjs.org/@vitest/utils/-/utils-4.1.12.tgz",
+        "integrity": "sha512-Q3awXrwOfEV+qc3WmO5ONyE0yO7Q1gQ9/oyHxGLZ/pl7N3NO/ZztqQwKLuwMkV+CA1JYSIeO3gkHnRDIo4AVaA==",
+        "nodeSha256": "2a142268a2c2a36c84684738141109fca085a127924c6a6f5da36ae075812734"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/abbrev",
+      "before": {
+        "version": "4.0.0",
+        "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-4.0.0.tgz",
+        "integrity": "sha512-a1wflyaL0tHtJSmLSOVybYhy22vRih4eduhhrkcjgrWGnRfrZtovJ2FRjxuTtkkj47O/baf0R86QU5OuYpz8fA==",
+        "nodeSha256": "c32b9f0280af95364e887a72685a6b484c34ea44194963fd765aeb196bf70943"
+      },
+      "after": {
+        "version": "5.0.0",
+        "resolved": "https://registry.npmjs.org/abbrev/-/abbrev-5.0.0.tgz",
+        "integrity": "sha512-/XrFJgzQQQHpti1raDJC6m4ws6aNktmjBlhk8Fdlk7LwCEuDoieEJJY9OFHjfiFJFFRM2tK+Ky/IsfbbmlMu1w==",
+        "nodeSha256": "ad9ae23ca9e7bc1b71caf57f09345731f6e74dad9448fe11bea072834fb265da"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/app-builder-lib",
+      "before": {
+        "version": "26.15.3",
+        "resolved": "https://registry.npmjs.org/app-builder-lib/-/app-builder-lib-26.15.3.tgz",
+        "integrity": "sha512-2VnyWkqsP5v5XbBhL3tD5Syx8iNPBYsoU7kY4S2fz7wg8Rj/nztWKCUzGKaFRTv0Xwf3/H058CR1Kvtd/3lRow==",
+        "nodeSha256": "71e0c063b09921f4e69e685e0700f630b7bded473140fa9d039d6b25282ed092"
+      },
+      "after": {
+        "version": "26.18.1",
+        "resolved": "https://registry.npmjs.org/app-builder-lib/-/app-builder-lib-26.18.1.tgz",
+        "integrity": "sha512-HxHcSQoy8RmiFCSxgKyt5Lrwx8HCURh5834TRaHEjkDkVS2wVt3RnkQDkG0zaQZfhz3d8WQtF8zv914xSm0ZpA==",
+        "nodeSha256": "fa8deff48a29ff3f50f3b4beffa1258abb719b56e5e18fd67a8de6570385d80e"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/app-builder-lib/node_modules/@electron/get/node_modules/semver",
+      "before": {
+        "version": "6.3.1",
+        "resolved": "https://registry.npmjs.org/semver/-/semver-6.3.1.tgz",
+        "integrity": "sha512-BR7VvDCVHO+q2xBEWskxS6DJE1qRnb7DxzUrogb71CWoSficBxYsiAGd+Kl0mmq/MprG9yArRkyrQxTO6XjMzA==",
+        "nodeSha256": "0b382a7a89d9860c97f0e7bf6fac22a62a6b08f50b8daf14f21bd9276bf88a53"
+      },
+      "after": {
+        "version": "6.3.2",
+        "resolved": "https://registry.npmjs.org/semver/-/semver-6.3.2.tgz",
+        "integrity": "sha512-GYrCADwpu6yV5OAvchkQ27Z5wwMxWAEMg5NNWjyHh/5DboFFqbdbvYNIvZouQpxXyeMPoTOh0vdPYKlf0ZswdQ==",
+        "nodeSha256": "7eb23bc160b11cb2426a9fb90a72bfdd216fd6470ca7ae93d2bff72b5f59ed28"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/app-builder-lib/node_modules/@noble/hashes",
+      "before": null,
+      "after": {
+        "version": "1.8.2",
+        "resolved": "https://registry.npmjs.org/@noble/hashes/-/hashes-1.8.2.tgz",
+        "integrity": "sha512-VikVyIydzTgljeRv24Tm3dC6OlUzV9maz6WNtXgNsXXqSWsLggZ5SiVRjnIOuPIscCxpV/8PszvRW2mpsVgKBA==",
+        "nodeSha256": "199c31b2dbf959b973c4931c950cd444143a98172af2a9f50b9ee58114aea279"
+      },
+      "reason": "An exact new transitive node introduced by no-force lock-only security/toolchain maintenance within existing direct ranges; reviewed as part of its parent graph change, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/app-builder-lib/node_modules/builder-util-runtime",
+      "before": null,
+      "after": {
+        "version": "9.7.1",
+        "resolved": "https://registry.npmjs.org/builder-util-runtime/-/builder-util-runtime-9.7.1.tgz",
+        "integrity": "sha512-LLAn0Ddqz0YIyysCysBkg18qEdAzMASiADSZl5G8gpxsqu1RJrdFAqoAW9suwg0GHKMqrycISFSD/9RqSm5d6g==",
+        "nodeSha256": "4e0535180608e4bc626b58cad6a66ca8297ea0dd8087100a77b6e684946571b2"
+      },
+      "reason": "An exact new transitive node introduced by no-force lock-only security/toolchain maintenance within existing direct ranges; reviewed as part of its parent graph change, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/app-builder-lib/node_modules/tar",
+      "before": {
+        "version": "7.5.24",
+        "resolved": "https://registry.npmjs.org/tar/-/tar-7.5.24.tgz",
+        "integrity": "sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w==",
+        "nodeSha256": "01261aa6cdfab8a0af86a38fe7372dab86005cc67efab648ebd1ffe9ca0d1ff4"
+      },
+      "after": null,
+      "reason": "The separately reviewed app-builder-lib@26.18.1 tar override reuses the existing root tar declaration through $tar; this obsolete vulnerable nested tar node is removed, not silently exempted."
+    },
+    {
+      "path": "node_modules/app-builder-lib/node_modules/yallist",
+      "before": {
+        "version": "5.0.0",
+        "resolved": "https://registry.npmjs.org/yallist/-/yallist-5.0.0.tgz",
+        "integrity": "sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==",
+        "nodeSha256": "79d7526084b9b903233e6c1ba64fe27a32bd020e00c3bbb9a9dd2ccf44503680"
+      },
+      "after": null,
+      "reason": "An exact obsolete transitive node removed by no-force lock-only security/toolchain maintenance; the removal and complete final graph hash are separately reviewed, without treating missing nodes as a wildcard."
+    },
+    {
+      "path": "node_modules/asn1js",
+      "before": {
+        "version": "3.0.10",
+        "resolved": "https://registry.npmjs.org/asn1js/-/asn1js-3.0.10.tgz",
+        "integrity": "sha512-S2s3aOytiKdFRdulw2qPE51MzjzVOisppcVv7jVFR+Kw0kxwvFrDcYA0h7Ndqbmj0HkMIXYWaoj7fli8kgx1eg==",
+        "nodeSha256": "c09bf61c51b9f57479bb5c5dc319e3d0c5f83708577f81bddec1773d606d3561"
+      },
+      "after": {
+        "version": "3.1.0",
+        "resolved": "https://registry.npmjs.org/asn1js/-/asn1js-3.1.0.tgz",
+        "integrity": "sha512-HWYi1THkOqguCiO+vwj09ZkQFD2kKEsejYHAYCtX0D80WVdoDnvRc9IukXX/jeb0T9NRWJnRtqwdbHltnFjwXA==",
+        "nodeSha256": "07dc799181c80ac9921cdc1398b7a3efdd421e1d6cf8a4ee46c552620a132709"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/axios",
+      "before": {
+        "version": "1.19.0",
+        "resolved": "https://registry.npmjs.org/axios/-/axios-1.19.0.tgz",
+        "integrity": "sha512-ht/iuYZXEjFxLH/Hkezgd7m6JKlHHXEUSneaDz8uZe1Gj5QZtCnpyDsckvAiEnT89OEbCLmnte4R4sn7P0EKFw==",
+        "nodeSha256": "effb6cf3aa7b465706e9417974a1864c0380f3d756a59ebc4eb1f79908865ee8"
+      },
+      "after": {
+        "version": "1.22.0",
+        "resolved": "https://registry.npmjs.org/axios/-/axios-1.22.0.tgz",
+        "integrity": "sha512-lVasoE0YvI6ep7jo1dAsukB7lV6VO7uqQZv03ylIc4g7Y2Vamnl0Fim+EBPgp24gUPgqbDXRAMvynAW4KK119g==",
+        "nodeSha256": "e616c899e6a849239f4d5becee9635a0e1c7a1dc8e3713ff22d5e08945062444"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/brace-expansion",
+      "before": {
+        "version": "5.0.9",
+        "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.0.9.tgz",
+        "integrity": "sha512-ScQ4IuvIEF1TMlP7Zt+vjJ//9zlPb2SDcxWxM3bk8s6t6GGdJ7KO1dCcTidOPJKePW30LE/2cT7wCyPho9/Wxg==",
+        "nodeSha256": "f9f9be2d75ffa6c65dbada8c6b9eacf93f975897641f6866c0d42f0c3328a29f"
+      },
+      "after": {
+        "version": "5.1.4",
+        "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.1.4.tgz",
+        "integrity": "sha512-67xbBmHsLUybwUsV3GakzDq/IcaE7bdwqj3BVasf47RkxthHS8jWUTDVydoODGiIUJbsgqDlII9SAIA83YlfHQ==",
+        "nodeSha256": "4cb9a676bce81cb7dacce0eb66c0b4aeebca2890dbf8672e1a77a5c57e5b8437"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/builder-util",
+      "before": {
+        "version": "26.15.3",
+        "resolved": "https://registry.npmjs.org/builder-util/-/builder-util-26.15.3.tgz",
+        "integrity": "sha512-q2hn7Mbo2nFNkVekPiHFx6Nfo3hURmES3tfBn+k5Pqxl2RkmP3QGqZUhH/q9Pch/4G05NRhPjDlVj1O8q4Txvw==",
+        "nodeSha256": "a723b3bf0095d5fb82b5905c7c0e8c9f5cee1c6364281e7485a9cf32c2e28c58"
+      },
+      "after": {
+        "version": "26.18.1",
+        "resolved": "https://registry.npmjs.org/builder-util/-/builder-util-26.18.1.tgz",
+        "integrity": "sha512-t+1Xnzj8jQ2FnJWtQOKVCuzv3QGjvNhE6er757omlKFysQexdrCVI9eM/uu4+39IiMCtM2l/30O1Yrqqbt4HQw==",
+        "nodeSha256": "a7006034a3391ca0b473723d84afec14c845384f83a419219b10c97e122e392b"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/builder-util/node_modules/builder-util-runtime",
+      "before": null,
+      "after": {
+        "version": "9.7.1",
+        "resolved": "https://registry.npmjs.org/builder-util-runtime/-/builder-util-runtime-9.7.1.tgz",
+        "integrity": "sha512-LLAn0Ddqz0YIyysCysBkg18qEdAzMASiADSZl5G8gpxsqu1RJrdFAqoAW9suwg0GHKMqrycISFSD/9RqSm5d6g==",
+        "nodeSha256": "4e0535180608e4bc626b58cad6a66ca8297ea0dd8087100a77b6e684946571b2"
+      },
+      "reason": "An exact new transitive node introduced by no-force lock-only security/toolchain maintenance within existing direct ranges; reviewed as part of its parent graph change, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/chai",
+      "before": {
+        "version": "6.2.2",
+        "resolved": "https://registry.npmjs.org/chai/-/chai-6.2.2.tgz",
+        "integrity": "sha512-NUPRluOfOiTKBKvWPtSD4PhFvWCqOi0BGStNWs57X9js7XGTprSmFoz5F0tWhR4WPjNeR9jXqdC7/UpSJTnlRg==",
+        "nodeSha256": "ff99a4b88737c65fb48727517b9c88a84649536fd8098a44882ad8db9e12e526"
+      },
+      "after": {
+        "version": "6.3.0",
+        "resolved": "https://registry.npmjs.org/chai/-/chai-6.3.0.tgz",
+        "integrity": "sha512-XWAtwJ6OHO+tj0EKCs0Y2UamnyOxseZWltU4x2U2wh8g4AigdjwvtUjvLP2tqkA/avxHEtzxNaqGq/YGNwckKg==",
+        "nodeSha256": "c044a4782689c0fda83dc7c707c0bd3ac7cd7a0753d7476830926c941e42c520"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/chownr",
+      "before": {
+        "version": "3.0.0",
+        "resolved": "https://registry.npmjs.org/chownr/-/chownr-3.0.0.tgz",
+        "integrity": "sha512-+IxzY9BZOQd/XuYPRmrvEVjF/nqj5kgT4kEq7VofrDoM1MxoRjEWkrCC3EtLi59TVawxTAn+orJwFQcrqEN1+g==",
+        "nodeSha256": "ab953d113a2a91e2607765235dc5faf3a14b97e1dbc4afbef9efc62a05e62e13"
+      },
+      "after": null,
+      "reason": "An exact obsolete transitive node removed by no-force lock-only security/toolchain maintenance; the removal and complete final graph hash are separately reviewed, without treating missing nodes as a wildcard."
+    },
+    {
+      "path": "node_modules/concurrently",
+      "before": {
+        "version": "9.2.4",
+        "resolved": "https://registry.npmjs.org/concurrently/-/concurrently-9.2.4.tgz",
+        "integrity": "sha512-TZ0CEhyzvFjgtAvHTusDMgj7wNdihCh7LLLrzdUOXIhdlnL2JBBGA9eJxR24rtqgmdjh3OA3hrN1rCHj6HM8qA==",
+        "nodeSha256": "dd32fa2dc22ac5fcf247f6d657ecc48f2335642718b5b0adb4af16be3c0249a9"
+      },
+      "after": {
+        "version": "9.2.5",
+        "resolved": "https://registry.npmjs.org/concurrently/-/concurrently-9.2.5.tgz",
+        "integrity": "sha512-YMZlvWrTPQEhjKp60XSmMGt60+pffbv6DyRnOMvVO98+J7aF8w8Ui9FhdcOwvSixc/kyR6SoVvmejcn/2lZBqg==",
+        "nodeSha256": "b2146bb7f2cc1ec19ac38b4c989af2f0b4abbc11d9a057c1b7779484ef5898e5"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/cross-spawn",
+      "before": {
+        "version": "7.0.6",
+        "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz",
+        "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
+        "nodeSha256": "f13eee87f17961f0232dc5ca9aa0f4724832a47503ff61f383a05db16a2ed3b8"
+      },
+      "after": {
+        "version": "7.1.2",
+        "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz",
+        "integrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==",
+        "nodeSha256": "b7e38fb41b9a5d50591df19963bdac517ea9d0be879c879297819ea735688272"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/dir-compare/node_modules/brace-expansion",
+      "before": {
+        "version": "1.1.18",
+        "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.18.tgz",
+        "integrity": "sha512-Edep/X9fGqVNmzKBVsDYIOtD+z1tuezV70LBjdCst9Tqu76lsnvRiZ6oTic1n+/BIwX6QDGAO94PN4N2SADvtw==",
+        "nodeSha256": "16149e41c8c9cc4b2afa171da614f574d23a17c674ea913e756daa6c97b0831b"
+      },
+      "after": {
+        "version": "1.1.22",
+        "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.22.tgz",
+        "integrity": "sha512-CKLDTuSsN0+r1ThM0WkzzBI7dnPI6xEGfa/JnVYIK9JNBA1N1NyPwXVHor//NKD/y3sDxp764sZdLhFK7pH8XQ==",
+        "nodeSha256": "1907d1c60121672a78f727471dd9933abc3383b5bbb2377c4ab80d20c972ac86"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/dmg-builder",
+      "before": {
+        "version": "26.15.3",
+        "resolved": "https://registry.npmjs.org/dmg-builder/-/dmg-builder-26.15.3.tgz",
+        "integrity": "sha512-O3zJUFUYHJKgzPqioHxfxzBzlSC1eXCSr79gMSBKBP5AgjjpmrydMsMLotEg9fAJF36vdUncb+4ndRNxoPdlSQ==",
+        "nodeSha256": "90ad743cdd476d832390d7c6c412f3681164d5447a4ba201f8277adee2e1823a"
+      },
+      "after": {
+        "version": "26.18.1",
+        "resolved": "https://registry.npmjs.org/dmg-builder/-/dmg-builder-26.18.1.tgz",
+        "integrity": "sha512-ihBAAhXUQiO+fIQGirYSLuKfgGa81zIrIzgSSkbm1fPcE0cXqnxNLtUQgxYHpezxWOaeXxmh9AuPemONZuMKbg==",
+        "nodeSha256": "72a6d24c6e88956a93eb8717bb099429867cf95e2ed5ad454c9d6c9b6aa572b8"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/electron",
+      "before": {
+        "version": "43.4.1",
+        "resolved": "https://registry.npmjs.org/electron/-/electron-43.4.1.tgz",
+        "integrity": "sha512-5b+EuiwkgG5iRcsEL34rimgRpkYp15SsfZOa0pC5kXs0Tb82TH4n95rpQzTZa7yRCbA7tm0WoEbuBL6NaAhAcA==",
+        "nodeSha256": "9d241b492bc74d88ac0e85d682c9f13586441bfd3752801d7fe3b8af89b95b4a"
+      },
+      "after": {
+        "version": "43.9.2",
+        "resolved": "https://registry.npmjs.org/electron/-/electron-43.9.2.tgz",
+        "integrity": "sha512-0s0xoFMXRjMxIxNauEzpkuViNI5OdFYXBcaEI1pEJ/nDWRIuFafs8ZNBdNcRZYhAo2CCvvVeW6JkKGWsGul2RQ==",
+        "nodeSha256": "75b9af26f2f90d50911c6874c083a3660522ad53b26cadc6b6b4c68d14422695"
+      },
+      "reason": "Electron is advanced from 43.4.1 to 43.9.2 inside the existing ^43.4.1 declaration to address audited runtime advisories; the entire exact node and final lock bytes are separately reviewed."
+    },
+    {
+      "path": "node_modules/electron-builder",
+      "before": {
+        "version": "26.15.3",
+        "resolved": "https://registry.npmjs.org/electron-builder/-/electron-builder-26.15.3.tgz",
+        "integrity": "sha512-a1KM5heqS3gQCZzizXEI8RjJy3QVogULPdeSknt76uLDpBIW/HDGsMg/XgP0riP6PI9COsRvFITKKGDqA8fJxA==",
+        "nodeSha256": "03ca24060d7832ca82b89934a16a9ad8607b75b87a731c66040f09dc2c58c8ca"
+      },
+      "after": {
+        "version": "26.18.1",
+        "resolved": "https://registry.npmjs.org/electron-builder/-/electron-builder-26.18.1.tgz",
+        "integrity": "sha512-uA3To9X/D4ozwP8k/o/MCfKi/xETyPV0FkhTaqdgIT679uexsQ8QFE+PhF8x6PY8W1jIJrw9/yadTuOWTpmAew==",
+        "nodeSha256": "303bb0676dca3ac9854acceb54dbb9595ed7b3d39fbf05bb3e52de7c8ed6d50e"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/electron-builder-squirrel-windows",
+      "before": {
+        "version": "26.15.3",
+        "resolved": "https://registry.npmjs.org/electron-builder-squirrel-windows/-/electron-builder-squirrel-windows-26.15.3.tgz",
+        "integrity": "sha512-Jc19XPV9y9+2bAdZPkXuVNGNIEFBq9poHC61l8Kv6FdK7DRG3+Ic0rerC0DXOaeHNz8yW0fg/JnF8GQROOF5MA==",
+        "nodeSha256": "8a1760e26c63af34a04687ea76986b038c698c8469016d1124d8b9206cb3656b"
+      },
+      "after": {
+        "version": "26.18.1",
+        "resolved": "https://registry.npmjs.org/electron-builder-squirrel-windows/-/electron-builder-squirrel-windows-26.18.1.tgz",
+        "integrity": "sha512-EZmCBoO1nJbtzTPTPcbQEqo1IGiu2iGID/qeFTQZsJ1ETPPdXHZSxvu9ie0+XhjjQWbK4JxzYyUtRB/qw+lSVQ==",
+        "nodeSha256": "2dfb7c42b7f72f68e8ea38aed2ed3ae4e9599cd805257756d09c731de748ca02"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/electron-builder/node_modules/builder-util-runtime",
+      "before": null,
+      "after": {
+        "version": "9.7.1",
+        "resolved": "https://registry.npmjs.org/builder-util-runtime/-/builder-util-runtime-9.7.1.tgz",
+        "integrity": "sha512-LLAn0Ddqz0YIyysCysBkg18qEdAzMASiADSZl5G8gpxsqu1RJrdFAqoAW9suwg0GHKMqrycISFSD/9RqSm5d6g==",
+        "nodeSha256": "4e0535180608e4bc626b58cad6a66ca8297ea0dd8087100a77b6e684946571b2"
+      },
+      "reason": "An exact new transitive node introduced by no-force lock-only security/toolchain maintenance within existing direct ranges; reviewed as part of its parent graph change, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/electron-publish",
+      "before": {
+        "version": "26.15.3",
+        "resolved": "https://registry.npmjs.org/electron-publish/-/electron-publish-26.15.3.tgz",
+        "integrity": "sha512-g/2bn8YTavY4cuS5F+jOS7zmZbXXBV8KZ8yHKfJjFPoKtzBqrpCdNPxBd3tqdBwP7BVd0lGzf7Bk2s0KesWZ4Q==",
+        "nodeSha256": "16ea2bfea0c159f0c4692bad8ac6887c991c87575149b2ebe940865a00ec44b3"
+      },
+      "after": {
+        "version": "26.18.1",
+        "resolved": "https://registry.npmjs.org/electron-publish/-/electron-publish-26.18.1.tgz",
+        "integrity": "sha512-VlAkMx9kgPP/TGn5q5sgCSYwKtMUXBGhXT2XwFi3p3lMJZDgCIWErikWBaI6tJg8PbMeXZ6vK1eR2+DzcZsb5w==",
+        "nodeSha256": "df436d1dfe877745c77cb9f4a6c74f718ff0891538fbfbc482805e16f8111836"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/electron-publish/node_modules/builder-util-runtime",
+      "before": null,
+      "after": {
+        "version": "9.7.1",
+        "resolved": "https://registry.npmjs.org/builder-util-runtime/-/builder-util-runtime-9.7.1.tgz",
+        "integrity": "sha512-LLAn0Ddqz0YIyysCysBkg18qEdAzMASiADSZl5G8gpxsqu1RJrdFAqoAW9suwg0GHKMqrycISFSD/9RqSm5d6g==",
+        "nodeSha256": "4e0535180608e4bc626b58cad6a66ca8297ea0dd8087100a77b6e684946571b2"
+      },
+      "reason": "An exact new transitive node introduced by no-force lock-only security/toolchain maintenance within existing direct ranges; reviewed as part of its parent graph change, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/filelist/node_modules/brace-expansion",
+      "before": {
+        "version": "2.1.4",
+        "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-2.1.4.tgz",
+        "integrity": "sha512-hGfVzPxthbf3+2yjg/RBs60cB0FhqBS/zvdV/4wn4/BmN0bNMMHPc4V/BbFieqf1TKAGGAHnY4eSjajCl0f2Xg==",
+        "nodeSha256": "578262faf46a7305b3ecf1fe0330609ef5f286bc85d3f00093675715abba8e54"
+      },
+      "after": {
+        "version": "2.1.8",
+        "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-2.1.8.tgz",
+        "integrity": "sha512-BnlDzDYQoplTsZSvPi86CNzmbcb07X8ufR8fk1zivaiEJlXJkiq1MQyDCVmlWcsWbj6aWXqHnrwwevbrm/Saig==",
+        "nodeSha256": "ebb07ed3c5ecfb185b483b71c6e57a6cb0640d94ee834fd97820824a94c7ac4a"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/follow-redirects",
+      "before": {
+        "version": "1.16.0",
+        "resolved": "https://registry.npmjs.org/follow-redirects/-/follow-redirects-1.16.0.tgz",
+        "integrity": "sha512-y5rN/uOsadFT/JfYwhxRS5R7Qce+g3zG97+JrtFZlC9klX/W5hD7iiLzScI4nZqUS7DNUdhPgw4xI8W2LuXlUw==",
+        "nodeSha256": "63df3344e0598b105767ec08ff87c760f960417afc69be7d8e4d11c772872be7"
+      },
+      "after": {
+        "version": "1.16.3",
+        "resolved": "https://registry.npmjs.org/follow-redirects/-/follow-redirects-1.16.3.tgz",
+        "integrity": "sha512-toOSoqN6d51Wjf1aOFJYcoVv1aND9rj/CwjLU0Vz40oDuSpWDayCeKe4JpL5NL0WdFvoOOCI3BRo69HahjbR1A==",
+        "nodeSha256": "5d539ac61f922604577931e054a5bd74a9a2ca982215f91911c5b8edda75b28d"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/glob/node_modules/brace-expansion",
+      "before": {
+        "version": "1.1.18",
+        "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.18.tgz",
+        "integrity": "sha512-Edep/X9fGqVNmzKBVsDYIOtD+z1tuezV70LBjdCst9Tqu76lsnvRiZ6oTic1n+/BIwX6QDGAO94PN4N2SADvtw==",
+        "nodeSha256": "16149e41c8c9cc4b2afa171da614f574d23a17c674ea913e756daa6c97b0831b"
+      },
+      "after": {
+        "version": "1.1.22",
+        "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-1.1.22.tgz",
+        "integrity": "sha512-CKLDTuSsN0+r1ThM0WkzzBI7dnPI6xEGfa/JnVYIK9JNBA1N1NyPwXVHor//NKD/y3sDxp764sZdLhFK7pH8XQ==",
+        "nodeSha256": "1907d1c60121672a78f727471dd9933abc3383b5bbb2377c4ab80d20c972ac86"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/http-cache-semantics",
+      "before": {
+        "version": "4.2.0",
+        "resolved": "https://registry.npmjs.org/http-cache-semantics/-/http-cache-semantics-4.2.0.tgz",
+        "integrity": "sha512-dTxcvPXqPvXBQpq5dUr6mEMJX4oIEFv6bwom3FDwKRDsuIjjJGANqhBuoAn9c1RQJIdAKav33ED65E2ys+87QQ==",
+        "nodeSha256": "7d26170bfa38a26e7b32464a035a9988bb54a347b8aba2d18e9a94865c0e1f54"
+      },
+      "after": {
+        "version": "4.3.0",
+        "resolved": "https://registry.npmjs.org/http-cache-semantics/-/http-cache-semantics-4.3.0.tgz",
+        "integrity": "sha512-M5t5LlJpS1UHMjvwRQVdFHvPISGeLAxNcrWuJkeGh0KxsqCHZ1O3NXZU/8x7cD0BDcGW8kapxMKTvwlqrNkHkA==",
+        "nodeSha256": "d0f13e7d92bd141af5d43e5f519d0adde8626132c196242df97d84637cdf02fc"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/joi",
+      "before": {
+        "version": "18.2.5",
+        "resolved": "https://registry.npmjs.org/joi/-/joi-18.2.5.tgz",
+        "integrity": "sha512-+gEA7rLfaNWx9JzawWPrPetSZwT16NUqHtECDgjyAJreXcs4TM7tx2Pa+VVJJK0YHM83ybrVdaT6UekHH50FJQ==",
+        "nodeSha256": "066f40eae0f64a980f24da9ad43c01b11b7d0ce85ebdfbb9a588c94de07c9971"
+      },
+      "after": {
+        "version": "18.3.2",
+        "resolved": "https://registry.npmjs.org/joi/-/joi-18.3.2.tgz",
+        "integrity": "sha512-iUivApKYw5GpZmq2Sy6El99j7noo8QSUFZlyQtr3HCkosC/b5wKF6/Y3teiHIlaM8WI38sAT3P+51rB0lhAhJA==",
+        "nodeSha256": "7bef43df7387b5966007b008260008b6d8c60141812201e19277debb143580c1"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/minipass",
+      "before": {
+        "version": "7.1.3",
+        "resolved": "https://registry.npmjs.org/minipass/-/minipass-7.1.3.tgz",
+        "integrity": "sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==",
+        "nodeSha256": "b243b4399c8c9c8743e8680c9fa192b8d2c41cb382cc930a7c531d7a8191d29b"
+      },
+      "after": null,
+      "reason": "An exact obsolete transitive node removed by no-force lock-only security/toolchain maintenance; the removal and complete final graph hash are separately reviewed, without treating missing nodes as a wildcard."
+    },
+    {
+      "path": "node_modules/minizlib",
+      "before": {
+        "version": "3.1.0",
+        "resolved": "https://registry.npmjs.org/minizlib/-/minizlib-3.1.0.tgz",
+        "integrity": "sha512-KZxYo1BUkWD2TVFLr0MQoM8vUUigWD3LlD83a/75BqC+4qE0Hb1Vo5v1FgcfaNXvfXzr+5EhQ6ing/CaBijTlw==",
+        "nodeSha256": "82ad90057a6f55fcce621a4f195725c843ceac3248330317a05e2e0c5b581056"
+      },
+      "after": null,
+      "reason": "An exact obsolete transitive node removed by no-force lock-only security/toolchain maintenance; the removal and complete final graph hash are separately reviewed, without treating missing nodes as a wildcard."
+    },
+    {
+      "path": "node_modules/nanoid",
+      "before": {
+        "version": "3.3.18",
+        "resolved": "https://registry.npmjs.org/nanoid/-/nanoid-3.3.18.tgz",
+        "integrity": "sha512-DTg4MJbGMWkfi6VZFdNt2/caMbQy4Ou+Op/hJQvGEWcnVfoA1QA+xzRKAzw9jD6+GVOOeYr/mIcuDSdug6F6+w==",
+        "nodeSha256": "92a66cfa7df48e3aff7633d68d71ca82292597dfef3616754d74bbfc649fe8d6"
+      },
+      "after": {
+        "version": "3.3.20",
+        "resolved": "https://registry.npmjs.org/nanoid/-/nanoid-3.3.20.tgz",
+        "integrity": "sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==",
+        "nodeSha256": "f751d1ca35a00498e2ceb9bb53a0765e053ef51367fd58d5762e6538f925b8cb"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/napi-windows-process-start-time",
+      "before": null,
+      "after": {
+        "version": "0.1.0",
+        "resolved": "https://registry.npmjs.org/napi-windows-process-start-time/-/napi-windows-process-start-time-0.1.0.tgz",
+        "integrity": "sha512-zHxhzKsIFu3elch3eFw69WEUGc79DFhbc3nD/WEOzWL/pFFLZRW13EHnuO0c+0YjncE5uCaS9ICHxOBXkb6vPw==",
+        "nodeSha256": "5379533e4b600e5d798436fc2080f4d1d51d9d567cf57fd62fcb0f4438e92830"
+      },
+      "reason": "An exact new transitive node introduced by no-force lock-only security/toolchain maintenance within existing direct ranges; reviewed as part of its parent graph change, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/node-abi",
+      "before": {
+        "version": "4.33.0",
+        "resolved": "https://registry.npmjs.org/node-abi/-/node-abi-4.33.0.tgz",
+        "integrity": "sha512-vLBWCKb+7LWsX+TbfzWOkw0W81m377tyx3hOweBTjO43CXZnRGS1/JPWs20fr0PgZyDXk6ROYrylsEycK8raDA==",
+        "nodeSha256": "d4293ce728ceb8a5e41ae8a897166d8549e7324b5772401e771c3181adcea3b5"
+      },
+      "after": {
+        "version": "4.43.0",
+        "resolved": "https://registry.npmjs.org/node-abi/-/node-abi-4.43.0.tgz",
+        "integrity": "sha512-sey5XPoGJ2VBCcwtHhvwSbMMkYvXyvZkn+FjHsoFij3bcWjJRN4+3Zt7GsZOkgZ8J0maJFCWsYtralZDJVQncg==",
+        "nodeSha256": "49a3722b4d8a865dba8cfcf01107ea9711ccd2fcd0c8bdb821c7f9997ed63b08"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/node-gyp",
+      "before": {
+        "version": "12.4.0",
+        "resolved": "https://registry.npmjs.org/node-gyp/-/node-gyp-12.4.0.tgz",
+        "integrity": "sha512-OMcPNvqTCFUnNaBlmdgq+lfNqY7gTiSmNRDjY3uAXRyudeKZEZxu3CLtjMQrx4zZxCX2b/mpNqTtwuCJgXhHkw==",
+        "nodeSha256": "2e2104da251d2d38ecb4eab91f6621792da6e22018dce77b309fe7c956e0ea20"
+      },
+      "after": {
+        "version": "13.2.0",
+        "resolved": "https://registry.npmjs.org/node-gyp/-/node-gyp-13.2.0.tgz",
+        "integrity": "sha512-hRNGzgl+ikdZourc5ci/X+xs4bsIi3XspJtdTTpUDWO4k9S5vJAFh/QH6PffFt229Gyl+YlO+U5pGK4ujkY/GA==",
+        "nodeSha256": "709625e0fc1cb5523fdf2ac2876a731ce36c2bc2b6d9d8a71ada77aca0100fde"
+      },
+      "reason": "Separately reviewed override @electron/rebuild@4.2.1 pins node-gyp 13.2.0, removing the older vulnerable tar chain without changing any existing direct dependency range."
+    },
+    {
+      "path": "node_modules/node-gyp/node_modules/tar",
+      "before": {
+        "version": "7.5.24",
+        "resolved": "https://registry.npmjs.org/tar/-/tar-7.5.24.tgz",
+        "integrity": "sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w==",
+        "nodeSha256": "01261aa6cdfab8a0af86a38fe7372dab86005cc67efab648ebd1ffe9ca0d1ff4"
+      },
+      "after": null,
+      "reason": "The separately reviewed @electron/rebuild@4.2.1 node-gyp 13.2.0 override changes this exact transitive node as part of removing its older tar chain; final complete node metadata and lock bytes are pinned."
+    },
+    {
+      "path": "node_modules/node-gyp/node_modules/undici",
+      "before": {
+        "version": "6.28.0",
+        "resolved": "https://registry.npmjs.org/undici/-/undici-6.28.0.tgz",
+        "integrity": "sha512-LIY910g9TI13YS95lrMFrs8Rm/u/irgHeTWoKCoteeJ04CUJ92eEfj0rVn+7VKMPBpUPiUoBKfhNyLI23EE/KA==",
+        "nodeSha256": "0cef0bb0e53548634dc5c18da11a3e532e9102793f5407767ce9aba4e3ae99eb"
+      },
+      "after": {
+        "version": "8.14.1",
+        "resolved": "https://registry.npmjs.org/undici/-/undici-8.14.1.tgz",
+        "integrity": "sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==",
+        "nodeSha256": "a1b96eef89cf410216f793f547dca83ff6184bfa2fd04db45635df482d65ed2f"
+      },
+      "reason": "The separately reviewed @electron/rebuild@4.2.1 node-gyp 13.2.0 override changes this exact transitive node as part of removing its older tar chain; final complete node metadata and lock bytes are pinned."
+    },
+    {
+      "path": "node_modules/node-gyp/node_modules/which",
+      "before": {
+        "version": "6.0.1",
+        "resolved": "https://registry.npmjs.org/which/-/which-6.0.1.tgz",
+        "integrity": "sha512-oGLe46MIrCRqX7ytPUf66EAYvdeMIZYn3WaocqqKZAxrBpkqHfL/qvTyJ/bTk5+AqHCjXmrv3CEWgy368zhRUg==",
+        "nodeSha256": "d4ceccf657dffabacec42a2de65d77342f6fac3bd1ca1e70f6c6c2f30e0cc7ba"
+      },
+      "after": {
+        "version": "7.0.0",
+        "resolved": "https://registry.npmjs.org/which/-/which-7.0.0.tgz",
+        "integrity": "sha512-RancgH2dmbLdHl6LRhEqvklWMgl/Hdnun0Y90KhBOLkMefg8Qa7/Zel8Sm+8HEcP6DEjzsWzpkuBQEZok58isA==",
+        "nodeSha256": "16b74ec209fe87ec58eb123d7eafaa4f576eb07cf89bfdd1d06c5941f99dcbf4"
+      },
+      "reason": "The separately reviewed @electron/rebuild@4.2.1 node-gyp 13.2.0 override changes this exact transitive node as part of removing its older tar chain; final complete node metadata and lock bytes are pinned."
+    },
+    {
+      "path": "node_modules/node-gyp/node_modules/yallist",
+      "before": {
+        "version": "5.0.0",
+        "resolved": "https://registry.npmjs.org/yallist/-/yallist-5.0.0.tgz",
+        "integrity": "sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==",
+        "nodeSha256": "79d7526084b9b903233e6c1ba64fe27a32bd020e00c3bbb9a9dd2ccf44503680"
+      },
+      "after": null,
+      "reason": "The separately reviewed @electron/rebuild@4.2.1 node-gyp 13.2.0 override changes this exact transitive node as part of removing its older tar chain; final complete node metadata and lock bytes are pinned."
+    },
+    {
+      "path": "node_modules/nopt",
+      "before": {
+        "version": "9.0.0",
+        "resolved": "https://registry.npmjs.org/nopt/-/nopt-9.0.0.tgz",
+        "integrity": "sha512-Zhq3a+yFKrYwSBluL4H9XP3m3y5uvQkB/09CwDruCiRmR/UJYnn9W4R48ry0uGC70aeTPKLynBtscP9efFFcPw==",
+        "nodeSha256": "4a6ffdfdcf43ba56008e3ea975cfd9f952cf34cb5995aa8796f4f7aaf8cf4fae"
+      },
+      "after": {
+        "version": "10.0.1",
+        "resolved": "https://registry.npmjs.org/nopt/-/nopt-10.0.1.tgz",
+        "integrity": "sha512-df3sBr/6ax9hSGuC3CspvLlbnX8cP5L5nZwXF8cGN8l0zSWR6BvzmQ6jPUKjvo6+/xdpkNvEcucBNUdBeeV13g==",
+        "nodeSha256": "9cd4be04b8e4c4637e7f6094d4cf513bd683de20ae6519506dfa98a32b6041f2"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/picomatch",
+      "before": {
+        "version": "4.0.5",
+        "resolved": "https://registry.npmjs.org/picomatch/-/picomatch-4.0.5.tgz",
+        "integrity": "sha512-RvwwcruNjI1ncT5xRakeyS9Lf8lcItv34KD+aif+VH9kduAyfYBipGh12274xtenIPZ119/R9BdTBa8gAwSh0A==",
+        "nodeSha256": "d1600b57ff2e77bdb5c88dc4fbfcaaf5c466b3c7a5e664aff5e3f416a64365f0"
+      },
+      "after": {
+        "version": "4.0.7",
+        "resolved": "https://registry.npmjs.org/picomatch/-/picomatch-4.0.7.tgz",
+        "integrity": "sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==",
+        "nodeSha256": "bb1bf90584f1d2febc28d3bf9e0f0cba2ea591897d5588c1590ae2045dde4ff4"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/pkijs",
+      "before": {
+        "version": "3.4.0",
+        "resolved": "https://registry.npmjs.org/pkijs/-/pkijs-3.4.0.tgz",
+        "integrity": "sha512-emEcLuomt2j03vxD54giVB4SxTjnsqkU692xZOZXHDVoYyypEm+b3jpiTcc+Cf+myooc+/Ly0z01jqeNHVgJGw==",
+        "nodeSha256": "704e80f76e182b6760ff42508c651929456253d6c45f0bc03dcc977aa43116e7"
+      },
+      "after": {
+        "version": "3.4.3",
+        "resolved": "https://registry.npmjs.org/pkijs/-/pkijs-3.4.3.tgz",
+        "integrity": "sha512-V9kOzaItwDgqlryhXysQsAXUEKi5O7kqWUaP3dXI7MLvkPqWWMb4wVb1QAtmEDCKI+XIAINsZoNKMFF7sZb1eg==",
+        "nodeSha256": "b4f73fbd0cbeb041571fe2fa970e7870e8d569600d9573595d227743bf4ff3e3"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/pkijs/node_modules/@noble/hashes",
+      "before": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/@noble/hashes/-/hashes-1.4.0.tgz",
+        "integrity": "sha512-V1JJ1WTRUqHHrOSh597hURcMqVKVGL/ea3kv0gSnEdsEZ0/+VyPghM1lMNGc00z7CIQorSvbKpuJkxvuHbvdbg==",
+        "nodeSha256": "720ff01e20e33001564efbb1e359295418a185c2101458826b217c5c8b18f44e"
+      },
+      "after": {
+        "version": "1.8.0",
+        "resolved": "https://registry.npmjs.org/@noble/hashes/-/hashes-1.8.0.tgz",
+        "integrity": "sha512-jCs9ldd7NwzpgXDIf6P3+NrHh9/sD6CQdxHyjQI+h/6rDNo88ypBxxz45UDuZHz9r3tNz7N/VInSVoVdtXEI4A==",
+        "nodeSha256": "5fbf4bf65d12f281b5ed3923e9420ae7c9aa3107a1802fee9de1178c26c5d54c"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/postcss",
+      "before": {
+        "version": "8.5.26",
+        "resolved": "https://registry.npmjs.org/postcss/-/postcss-8.5.26.tgz",
+        "integrity": "sha512-u82N74LFzG8ca+dD8puPnplTXoGH4fTPpVGuIbt36G3qvNlkvfD0lEAZSxaly3KX8TS/L1A1gsCEmvKmBcVbkQ==",
+        "nodeSha256": "55890fcb06f42d3257221830539305e233e75e40eadb7f583c418b42b024f93a"
+      },
+      "after": {
+        "version": "8.5.35",
+        "resolved": "https://registry.npmjs.org/postcss/-/postcss-8.5.35.tgz",
+        "integrity": "sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA==",
+        "nodeSha256": "b0d4e8b03821a648a04338c3eda566d6f5d702819c99fd509f58e0e94f2fd04d"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/proc-log",
+      "before": {
+        "version": "6.1.0",
+        "resolved": "https://registry.npmjs.org/proc-log/-/proc-log-6.1.0.tgz",
+        "integrity": "sha512-iG+GYldRf2BQ0UDUAd6JQ/RwzaQy6mXmsk/IzlYyal4A4SNFw54MeH4/tLkF4I5WoWG9SQwuqWzS99jaFQHBuQ==",
+        "nodeSha256": "6def4fe67790d3c64c3046564585eba1c4268d4ea7f9bf731519cfa31d172690"
+      },
+      "after": {
+        "version": "7.0.0",
+        "resolved": "https://registry.npmjs.org/proc-log/-/proc-log-7.0.0.tgz",
+        "integrity": "sha512-FYgfaA69XZ93zaXLoMNQ+ViDXGGBgR8aLh03txzcFhV+9xOXx7+8DLCULrKKpR9+GsH9ZfHm82aSUPpozX0Ztg==",
+        "nodeSha256": "e5f1dea3e882060937aaceab8837ee8f5d56042558318a7a39196938f31fc9fa"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/proxy-from-env",
+      "before": {
+        "version": "2.1.0",
+        "resolved": "https://registry.npmjs.org/proxy-from-env/-/proxy-from-env-2.1.0.tgz",
+        "integrity": "sha512-cJ+oHTW1VAEa8cJslgmUZrc+sjRKgAKl3Zyse6+PV38hZe/V6Z14TbCuXcan9F9ghlz4QrFr2c92TNF82UkYHA==",
+        "nodeSha256": "ac2c9af478b70f4c236d6c5e84a911471722bd4175434623fa04fc4c0d337978"
+      },
+      "after": null,
+      "reason": "An exact obsolete transitive node removed by no-force lock-only security/toolchain maintenance; the removal and complete final graph hash are separately reviewed, without treating missing nodes as a wildcard."
+    },
+    {
+      "path": "node_modules/rolldown",
+      "before": {
+        "version": "1.2.5",
+        "resolved": "https://registry.npmjs.org/rolldown/-/rolldown-1.2.5.tgz",
+        "integrity": "sha512-VD2IE5PUG4Oj8zz2VGykiYd5wbnjdIiSsNQb8Qu5B+noEp+A78mu2iVvpp27g8es14Tk9rofNs5Tku9iQCS4fA==",
+        "nodeSha256": "6ca97a68360be7b10f02df90e8862d5f13f909562641dc6d60dd3fc2f3593629"
+      },
+      "after": {
+        "version": "1.4.0",
+        "resolved": "https://registry.npmjs.org/rolldown/-/rolldown-1.4.0.tgz",
+        "integrity": "sha512-Ta8smLdthVphb6Zmlyv4YisqDiIYDEbBq1YredOKKeZ2BiA20iQNdXH2Ox6k8y0g+sqH3JOu46rvnaU2MmO8nQ==",
+        "nodeSha256": "e147d9973fb1983d59cc8631d4b8d3f2206f9a8b08ef2ceb561c85488dc9f0d5"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/rolldown/node_modules/@rolldown/pluginutils",
+      "before": {
+        "version": "1.0.1",
+        "resolved": "https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.0.1.tgz",
+        "integrity": "sha512-2j9bGt5Jh8hj+vPtgzPtl72j0yRxHAyumoo6TNfAjsLB04UtpSvPbPcDcBMxz7n+9CYB0c1GxQFxYRg2jimqGw==",
+        "nodeSha256": "e45fb2ca552230cb79a94de7c60fcaa547495cda51c29fbafc8188114e05876c"
+      },
+      "after": {
+        "version": "1.1.2",
+        "resolved": "https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.1.2.tgz",
+        "integrity": "sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA==",
+        "nodeSha256": "f928201b407a527b12957ced4befcc12ebb42583c2dfde74de0c8689b46c8089"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/sanitize-filename",
+      "before": {
+        "version": "1.6.4",
+        "resolved": "https://registry.npmjs.org/sanitize-filename/-/sanitize-filename-1.6.4.tgz",
+        "integrity": "sha512-9ZyI08PsvdQl2r/bBIGubpVdR3RR9sY6RDiWFPreA21C/EFlQhmgo20UZlNjZMMZNubusLhAQozkA0Od5J21Eg==",
+        "nodeSha256": "de33434bbe9dcaee8e4d64497bf31e9ae987dc9f629123cfb8d6167bc1272310"
+      },
+      "after": {
+        "version": "1.6.5",
+        "resolved": "https://registry.npmjs.org/sanitize-filename/-/sanitize-filename-1.6.5.tgz",
+        "integrity": "sha512-+dVApt46/oAFWRP0KBSnYNLRw1peY7o/b12tmpllPNFpjfwkPuZut1+DiKaD9zYx5r2SHwc+XMLSBaDiyUJw3g==",
+        "nodeSha256": "6ea7360085c11980df10f9a2821591745a361e085e320b895e3214441645d16c"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/shell-quote",
+      "before": {
+        "version": "1.9.0",
+        "resolved": "https://registry.npmjs.org/shell-quote/-/shell-quote-1.9.0.tgz",
+        "integrity": "sha512-Iov+JwFv/2HcTpcwNMKd8+IWNb8tboQJNQTkAY/LLVK7gGH9jy+LGkVqPxfekHl+yMmiqXszdGWXgkfml7hjqA==",
+        "nodeSha256": "6407abbfa87bbe357708369b32991279b98832489cff8a1b399dbf3d4e78aaa8"
+      },
+      "after": {
+        "version": "1.12.0",
+        "resolved": "https://registry.npmjs.org/shell-quote/-/shell-quote-1.12.0.tgz",
+        "integrity": "sha512-PcByqNyT/38F2kDNi006HAMRJaULuBzq/FOsw3qdZvX/GA9W/jamDaRskgHjubHiftXK5sIFxLNkvrXUwcof6Q==",
+        "nodeSha256": "03ee73d95969cc4c51e9f5e72cf5fc6f336e1dc60480a67de34192448fff0018"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/source-map-js",
+      "before": {
+        "version": "1.2.1",
+        "resolved": "https://registry.npmjs.org/source-map-js/-/source-map-js-1.2.1.tgz",
+        "integrity": "sha512-UXWMKhLOwVKb728IUtQPXxfYU+usdybtUrK/8uGE8CQMvrhOpwvzDBwj0QhSL7MQc7vIsISBG8VQ8+IDQxpfQA==",
+        "nodeSha256": "018c631a3b366b38d12d95f5a3a35589e4161b49c50d83366987d5d00fa5e817"
+      },
+      "after": {
+        "version": "1.3.0",
+        "resolved": "https://registry.npmjs.org/source-map-js/-/source-map-js-1.3.0.tgz",
+        "integrity": "sha512-pdUVfIWcK0kCgK831ibqkZDcL7I9zljjOu0TQFnA+fiQ6y1CYqYB7RkTOHHO45FGMg5P/Mvk/+4ToQ7gAYAL5Q==",
+        "nodeSha256": "b8a9ebe9b3996b6229a941ff68191f34b0caa54d15605c65cb98e0043138b751"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/tiny-async-pool/node_modules/semver",
+      "before": {
+        "version": "5.7.2",
+        "resolved": "https://registry.npmjs.org/semver/-/semver-5.7.2.tgz",
+        "integrity": "sha512-cBznnQ9KjJqU67B52RMC65CMarK2600WFnbkcaiwWq3xy/5haFJlshgnpjovMVJ+Hff49d8GEn0b87C5pDQ10g==",
+        "nodeSha256": "3e932547f8d27a882a8919929f1c0d535adcef080f0e1d61977d8a39b60f76c8"
+      },
+      "after": {
+        "version": "5.7.3",
+        "resolved": "https://registry.npmjs.org/semver/-/semver-5.7.3.tgz",
+        "integrity": "sha512-kM18BPOqTi0+TB68703/GJRpAML5Me+IDQsR1J26YB3EFKKNEyHIVZuWDX7+WKQB3tHwDwgk24BfhdpWUbytvQ==",
+        "nodeSha256": "020cb729913aefb47ab5d45608aeeff95c834229c524c85f6b0f0f99b3c57018"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/tinyrainbow",
+      "before": {
+        "version": "3.1.1",
+        "resolved": "https://registry.npmjs.org/tinyrainbow/-/tinyrainbow-3.1.1.tgz",
+        "integrity": "sha512-yau8yJdTt989Mm0Bd/236QnzEiPf2xLLTqUZRUJOo/3CB078LSwzei343DgtJVmfJKJE3TMINY1u42SQsP6mXw==",
+        "nodeSha256": "7479e0b1a3fcd304e181edb878be3d9e0632730f383c5b46aa74a1f2972c768e"
+      },
+      "after": {
+        "version": "3.2.1",
+        "resolved": "https://registry.npmjs.org/tinyrainbow/-/tinyrainbow-3.2.1.tgz",
+        "integrity": "sha512-r3yUlyWK2Y942xGPwo7OOb0Qsb6/XtFfcyZxbCbvHjhg5BsyjbWwaWIrubnOprzT22aJQo5JgC4ChRlg6AscgA==",
+        "nodeSha256": "980164cd3bca975315c6e1a2a475e1197c89d94fce8d833f1fda06bcde37c24f"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/undici",
+      "before": {
+        "version": "7.29.0",
+        "resolved": "https://registry.npmjs.org/undici/-/undici-7.29.0.tgz",
+        "integrity": "sha512-IDxfleLmmbSskfWSUATiN1nfn2rDuvnMOqb5CWR92iIfojA0Ud+ulOAAEQ57LPr9rWmsreUyf5lwyao+7GNNVw==",
+        "nodeSha256": "bf0161996629f9b94fa8ec2d5f5361993938d3884b5e1f79a557c863009b36ed"
+      },
+      "after": {
+        "version": "7.30.5",
+        "resolved": "https://registry.npmjs.org/undici/-/undici-7.30.5.tgz",
+        "integrity": "sha512-i3Q7zyqV+qOwVSWUtILr0mXTQt0oUevFobbyCKiQ2MZKgYufbel4+RtdTcfvFt89g0kIaLkTzuYsNZNrUNnwHA==",
+        "nodeSha256": "c42589ab89509073eddfaed2ecc2b0f5a151a5f1ccf8b7fada420873f57a6df5"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/vite",
+      "before": {
+        "version": "8.2.2",
+        "resolved": "https://registry.npmjs.org/vite/-/vite-8.2.2.tgz",
+        "integrity": "sha512-cFKLV/PRgAUlIRm5WjMjJ86jrftzpqcgH+Us+DS8mI3CDNiH30Whrz8uHL3+MOLPAgqbMBAqWdAHAphOAM+z/Q==",
+        "nodeSha256": "29fdd4ce820cce284e62a466a24698eaf63c48025fa5ec85440988b0508ebfb2"
+      },
+      "after": {
+        "version": "8.4.2",
+        "resolved": "https://registry.npmjs.org/vite/-/vite-8.4.2.tgz",
+        "integrity": "sha512-d4dCHvfwICKgIMhjM/z7jeDck0b8i/Wx+gXXKNPeJ/kWiwssd8b0euHVSV1AXPJfnT/WcTIaxsueWBemexUpzw==",
+        "nodeSha256": "3381996bb53e882806e479c36525319884f9d78a24d5611d03b4775e9025d6d2"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    },
+    {
+      "path": "node_modules/vitest",
+      "before": {
+        "version": "4.1.11",
+        "resolved": "https://registry.npmjs.org/vitest/-/vitest-4.1.11.tgz",
+        "integrity": "sha512-fhACrNXUidIbGSBr5FlbuBkO7VWC1ZyLl0DO4CU2DrQoAPxX84Ysxs+HeGQpii5lZWV1Q4gBZTTu49mF+A6Edw==",
+        "nodeSha256": "0d5b89293925c0d3c90849b33419c332c775d633ddeb79df78e13834dd49459f"
+      },
+      "after": {
+        "version": "4.1.12",
+        "resolved": "https://registry.npmjs.org/vitest/-/vitest-4.1.12.tgz",
+        "integrity": "sha512-5eWdz2yb3ajxWF3C8C4TjkXl7FGm3n2E/VlazALrQHzK7nYMSGFnCZto0bbPNl77AwkOZVLk0YnBAejUu0NiWA==",
+        "nodeSha256": "28cef883a5f585a02fb5adf369282b5b50d27fae50ddb14e2c2ce8a54d99c0c0"
+      },
+      "reason": "Exact toolchain/transitive metadata refreshed by no-force lock-only audit maintenance within existing direct ranges, except the two explicitly listed scoped overrides; reviewed and pinned, not claimed to have an individual advisory."
+    }
+  ]
+}

@@ -3,13 +3,15 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { auditReleaseVersionTransition, authorizedReleaseVersion, projectReleaseVersionPackages, reviewedDevelopmentVersion,
-  reviewedPackageHashes, reviewedWsSecurityPatch, verifyReleaseVersionTransition } from "../scripts/qa/release-version-transition.mjs";
+  reviewedPackageHashes, reviewedWsSecurityPatch, verifyHistoricalReleaseVersionTransition, verifyReleaseVersionTransition } from "../scripts/qa/release-version-transition.mjs";
 
 const repository = path.resolve(import.meta.dirname, "..");
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 type Packages = Record<string, Buffer>;
 const readPackages = (): Packages => Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, fs.readFileSync(path.join(repository, name))]));
-const oldPackages = (): Packages => projectReleaseVersionPackages(readPackages()).packageBytes;
+// A token projection of the CURRENT security-maintained lock is not a claim
+// that those bytes equal the old lock; the old strict proof must reject it.
+const projectedCurrentPackages = (): Packages => projectReleaseVersionPackages(readPackages()).packageBytes;
 function wsFields(packages: Packages, patch: Record<string, string>): Packages {
   const text = packages["package-lock.json"].toString("utf8"), start = text.indexOf('"node_modules/ws": {'), end = text.indexOf("}", start);
   expect(start).toBeGreaterThan(-1); expect(end).toBeGreaterThan(start);
@@ -22,7 +24,7 @@ function wsFields(packages: Packages, patch: Record<string, string>): Packages {
   return { ...packages, "package-lock.json": Buffer.from(text.slice(0, start) + block + text.slice(end)) };
 }
 function releasedPackages(): Packages {
-  const packages = Object.fromEntries(Object.entries(oldPackages()).map(([name, bytes]) => {
+  const packages = Object.fromEntries(Object.entries(projectedCurrentPackages()).map(([name, bytes]) => {
     const before = `"version": "${reviewedDevelopmentVersion}"`, after = `"version": "${authorizedReleaseVersion}"`;
     const text = bytes.toString("utf8");
     expect(text.split(before)).toHaveLength(name === "package.json" ? 2 : 3);
@@ -80,27 +82,22 @@ describe("strict release-version token projection", () => {
 });
 
 describe("immutable reviewed package byte proof", () => {
-  it("proves historical phase-one bytes after reversing the separately reviewed release/ws security patch", () => {
+  it("keeps historical anchors but proves current bytes through the separately reviewed exact-hash security chain", () => {
     const prior = JSON.parse(fs.readFileSync(path.join(repository, "scripts/qa/ui-models-covers-transition-20261214.json"), "utf8"));
     expect(reviewedPackageHashes).toEqual(prior.packages);
-    for (const packages of [oldPackages(), releasedPackages()]) {
-      const result = verifyReleaseVersionTransition(packages);
-      expect(result.historicalPackageProjectionPreserved).toBe(true); expect(result).not.toHaveProperty("dependenciesUnchanged");
-      for (const [name, hash] of Object.entries(reviewedPackageHashes)) expect(sha(result.packageBytes[name]), name).toBe(hash);
-    }
-    expect(verifyReleaseVersionTransition(oldPackages()).releaseVersionChanged).toBe(false);
-    expect(verifyReleaseVersionTransition(oldPackages()).securityDependencyChanges).toEqual([]);
-    expect(verifyReleaseVersionTransition(releasedPackages())).toMatchObject({ releaseVersionChanged: true, securityDependencyChanges: ["ws"],
-      securityPatchSeparatelyReviewed: true, securityPatchAdvisory: "GHSA-37g9-w4hg-h9qr" });
-    // The fixed whole-file hashes above are the independent historical anchor;
-    // do not require a private local acceptance/cache directory in clean CI.
-    const captured = JSON.parse(oldPackages()["package-lock.json"].toString("utf8"));
-    for (const [field, value] of Object.entries(reviewedWsSecurityPatch.before)) expect(captured.packages["node_modules/ws"][field]).toBe(value);
+    const result = verifyReleaseVersionTransition(readPackages());
+    expect(result).toMatchObject({ proofKind: "reviewed-security-dependency-chain", historicalPackageChainPreserved: true,
+      historicalPackageProjectionPreserved: false, releaseVersionChanged: true, formalReleaseApproved: true, securityPatchSeparatelyReviewed: true });
+    expect(result.securityDependencyChanges).toContain("ws"); expect(result).not.toHaveProperty("dependenciesUnchanged"); expect(result).not.toHaveProperty("packageBytes");
+    expect(result.historicalPackageHashes).toEqual(reviewedPackageHashes);
+    for (const [name, bytes] of Object.entries(readPackages())) expect(sha(bytes), name).toBe(result.currentPackageHashes[name]);
+    expect(sha(projectedCurrentPackages()["package-lock.json"])).not.toBe(reviewedPackageHashes["package-lock.json"]);
+    expect(() => verifyHistoricalReleaseVersionTransition(readPackages())).toThrow(/exceed the exact release-version/);
   });
 
   it("rejects an unpatched formal release and a patched local.6 pretending to be unchanged historical evidence", () => {
     expect(() => verifyReleaseVersionTransition(wsFields(releasedPackages(), reviewedWsSecurityPatch.before))).toThrow(/release requires the complete ws 8.23.0/);
-    expect(() => verifyReleaseVersionTransition(wsFields(oldPackages(), reviewedWsSecurityPatch.after))).toThrow(/only unchanged as historical evidence/);
+    expect(() => verifyReleaseVersionTransition(wsFields(projectedCurrentPackages(), reviewedWsSecurityPatch.after))).toThrow(/only unchanged as historical evidence/);
   });
 
   it.each([1, 2, 3, 4, 5, 6])("rejects every partial ws security patch combination: %s", mask => {
@@ -133,19 +130,21 @@ describe("immutable reviewed package byte proof", () => {
     if (mutation === "ws-range") change("package.json", '"ws": "^8.21.3"', '"ws": "^8.23.0"');
     if (mutation === "ws-license") packages["package-lock.json"] = wsFields(packages, { license: "unreviewed-license" })["package-lock.json"];
     if (mutation === "script") change("package.json", '"dev":', '"unreviewed-dev":');
-    expect(() => verifyReleaseVersionTransition(packages)).toThrow(/exceed the exact release-version/);
+    expect(() => verifyReleaseVersionTransition(packages)).toThrow(/exact reviewed security transition/);
   });
 
   it("does not let a caller supply replacement hashes or use a synthetic lock as reviewed evidence", () => {
-    expect(() => verifyReleaseVersionTransition(synthetic())).toThrow(/exceed the exact release-version/);
+    expect(() => verifyReleaseVersionTransition(synthetic())).toThrow(/exact reviewed security transition/);
     expect(() => verifyReleaseVersionTransition({ ...readPackages(), hashes: reviewedPackageHashes })).toThrow(/Exactly the two/);
   });
 
   it("audits the real files read-only without rewriting historical package or baseline evidence", () => {
     const guards = (["writeFileSync", "appendFileSync", "mkdirSync", "renameSync", "rmSync", "unlinkSync", "copyFileSync"] as const).map(name => vi.spyOn(fs, name).mockImplementation(() => { throw Error("Release audit must remain read-only"); }));
     try {
-      expect(auditReleaseVersionTransition(repository)).toMatchObject({ fromVersion: reviewedDevelopmentVersion, historicalPackageProjectionPreserved: true,
-        securityDependencyChanges: ["ws"], securityPatchSeparatelyReviewed: true, projectedPackageHashes: reviewedPackageHashes, readOnly: true });
+      const report = auditReleaseVersionTransition(repository);
+      expect(report).toMatchObject({ fromVersion: reviewedDevelopmentVersion, historicalPackageChainPreserved: true, historicalPackageProjectionPreserved: false,
+        securityPatchSeparatelyReviewed: true, historicalPackageHashes: reviewedPackageHashes, readOnly: true });
+      expect(report.securityDependencyChanges).toContain("ws");
       for (const guard of guards) expect(guard).not.toHaveBeenCalled();
     } finally { for (const guard of guards) guard.mockRestore(); }
   });

@@ -50,17 +50,19 @@ describe.skipIf(!exists)("Suite UI presentation-only preservation gate", () => {
   it("retains the immutable 307-file baseline with only the separately reviewed 17-change/7-add feature transition", () => {
     expect(Object.keys(baseline.business)).toHaveLength(307);
     const result = auditModelAdaptationBusinessTransition(repository).baselines.find((item: { id: string }) => item.id === "suite")!;
-    expect(result).toMatchObject({ originalBaselineFiles: 307, currentFiles: 317, historicalPackageProjectionPreserved: true, securityDependencyChanges: ["ws"], originalBaselinePreserved: true, previousTransitionPreserved: true });
+    expect(result).toMatchObject({ originalBaselineFiles: 307, currentFiles: 317, historicalPackageChainPreserved: true, historicalPackageProjectionPreserved: false, originalBaselinePreserved: true, previousTransitionPreserved: true });
+    expect(result.securityDependencyChanges).toContain("ws");
     expect(result.adaptationChangedFiles).toHaveLength(17); expect(result.adaptationAddedFiles).toHaveLength(3);
   });
 
   it("retains existing package metadata/declarations and allows only the audited exact UI additions", () => {
     const release = auditReleaseVersionTransition(repository);
-    expect(release.historicalPackageProjectionPreserved).toBe(true);
+    expect(release.historicalPackageChainPreserved).toBe(true);
     if (release.releaseVersionChanged) {
-      // The old byte proof applies only after inverse-projecting the separately
-      // reviewed ws security fix. The historical helper must still reject release metadata.
-      expect(release.securityDependencyChanges).toEqual(["ws"]);
+      // Current security-maintained bytes are independently pinned; the old
+      // reviewed stage remains a historical chain rather than a fake projection.
+      expect(release.historicalPackageProjectionPreserved).toBe(false);
+      expect(release.securityDependencyChanges).toContain("ws");
       expect(() => auditDependencyChanges(repository)).toThrow(/Non-dependency package metadata/);
       return;
     }

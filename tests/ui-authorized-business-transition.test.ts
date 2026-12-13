@@ -25,7 +25,8 @@ describe("explicit feature transition without replacing UI-only evidence", () =>
     const guards = (["writeFileSync", "appendFileSync", "mkdirSync", "renameSync", "rmSync", "unlinkSync", "copyFileSync"] as const).map(name => vi.spyOn(fs, name).mockImplementation(() => { throw Error("Transition audit must remain read-only"); }));
     try {
       const result = auditModelAdaptationBusinessTransition(repository);
-      expect(result).toMatchObject({ onlyEnumeratedBusinessChanges: true, historicalPackageProjectionPreserved: true, securityDependencyChanges: ["ws"], securityPatchSeparatelyReviewed: true });
+      expect(result).toMatchObject({ onlyEnumeratedBusinessChanges: true, historicalPackageChainPreserved: true, historicalPackageProjectionPreserved: false, securityPatchSeparatelyReviewed: true });
+      expect(result.securityDependencyChanges).toContain("ws");
       expect(result).not.toHaveProperty("dependenciesUnchanged");
       expect(result.baselines.map((item: any) => [item.id, item.originalBaselineFiles, item.currentFiles])).toEqual([["floating", 310, 320], ["liquid", 307, 317], ["suite", 307, 317]]);
       for (const item of result.baselines) { expect(item.adaptationChangedFiles).toHaveLength(17); expect(item.adaptationAddedFiles).toHaveLength(3); expect(item.originalBaselinePreserved).toBe(true); expect(item.previousTransitionPreserved).toBe(true); }
