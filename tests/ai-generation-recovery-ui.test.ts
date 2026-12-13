@@ -24,6 +24,17 @@ describe("explicit official receipt recovery controls", () => {
     window.xinying = { ai: api } as XinyingApi;
   });
   afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+  it("labels a blocked portrait review accurately without automatically retrying or submitting", async () => {
+    value = { ...value, stage: "authorizing", authorizationJobIds: ["original-review"], generationJobIds: [], jobs: [],
+      error: "这份素材的上次人像注册尚无可核验的正式审核回执（授权任务 original-review）；原记录保留，未重复注册或提交生成" };
+    await render();
+    expect(host.querySelector('[role="status"] strong')?.textContent).toBe("素材授权待核实");
+    expect(host.textContent).toContain("original-review");
+    expect(host.textContent).not.toContain("已提交心影");
+    expect(api.generationSubmission).not.toHaveBeenCalled();
+    expect(api.generationReceiptCandidates).not.toHaveBeenCalled();
+    expect(api.continueGenerationSubmission).not.toHaveBeenCalled();
+  });
   it("shows the executor's actual upload and review step rather than only submitting", async () => {
     value.status = "running";
     value.jobs[0] = { ...value.jobs[0], status: "submitting", progressLabel: "心影参考素材 1/2：正在上传/解析" };

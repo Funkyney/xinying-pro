@@ -2,12 +2,14 @@ import type { Job } from "../../shared/contracts";
 import type { OfficialContext, OfficialPlan } from "./plan";
 import type { JsonObject } from "./transport";
 import { validImageBackground } from "../../shared/image-background";
+import { modelProfile } from "../../shared/model-profiles";
 import { officialToolOption, setOfficialBooleanOption } from "./boolean-options";
 import { officialPromptContractFailure, officialPromptHistoryContractFailure } from "./prompt-contract";
-import { officialMaterialContractFailure, officialMaterialUploadFailure } from "./material-contract";
+import { officialImageFunction, officialMaterialContractFailure, officialMaterialUploadFailure } from "./material-contract";
 import { officialRequestTarget } from "./request-target";
 import { officialSelectedMaterials } from "./history-materials";
 import { setOfficialNetworkOption } from "./network-option";
+import { officialModelAdaptationFailure, officialRequiredModelBodyFailure } from "./model-adaptation-contract";
 
 /** The image request is deliberately not the video request with a new model.
  * Validate live contracts before uploading, and never pass duration/audio/video
@@ -15,11 +17,14 @@ import { setOfficialNetworkOption } from "./network-option";
 export function planOfficialImageJob(job: Job, context: OfficialContext, models: JsonObject[], properties: JsonObject): OfficialPlan {
   const decline = (reason: string): OfficialPlan => ({ supported: false, reason });
   const p = job.parameters;
-  const matches = models.filter(model => model.model_name === p.modelName && typeof model.model_variant === "string" && model.model_variant.endsWith(":txt2img"));
+  const profile = modelProfile(typeof p.modelName === "string" ? p.modelName : undefined);
+  const matches = models.filter(model => model.model_name === p.modelName && typeof model.model_variant === "string"
+    && (!profile?.officialModelVariant || model.model_variant === profile.officialModelVariant) && officialImageFunction(model, profile?.officialTaskType));
   if (matches.length !== 1) return decline("官方目录无法唯一确认所选图片模型，未替换模型");
   const model = matches[0], params = model.agent_schema?.params, slots = model.agent_schema?.input_slots;
-  const functions = Array.isArray(model.function_list) ? model.function_list.filter((item: JsonObject) => item.inner_task_type === "txt2img") : [];
-  const fn = functions.length === 1 ? functions[0] : undefined;
+  const adaptationFailure = officialModelAdaptationFailure(model);
+  if (adaptationFailure) return decline(adaptationFailure);
+  const fn = officialImageFunction(model, profile?.officialTaskType);
   if (!params || !Array.isArray(slots) || !fn?.inputConfig || !fn.outputConfig) return decline("官方图片模型的输入和参数契约不完整");
   const output = fn.outputConfig;
   const network = officialToolOption(output.toolList, "web_search");
@@ -27,7 +32,7 @@ export function planOfficialImageJob(job: Job, context: OfficialContext, models:
   if (!properties.model_variant || !properties.prompt) return decline("官方生成接口缺少图片模型或提示词入口");
   const historyFailure = officialPromptHistoryContractFailure(properties);
   if (historyFailure) return decline(historyFailure);
-  if (!job.promptSnapshot.trim()) return decline("图片生成需要非空提示词");
+  if (slots.find((slot: JsonObject) => slot.slot === "prompt")?.required !== false && !job.promptSnapshot.trim()) return decline("图片生成需要非空提示词");
   const promptFailure = officialPromptContractFailure(job.promptSnapshot, properties.prompt, slots);
   if (promptFailure) return decline(promptFailure);
   const body: JsonObject = { ...officialRequestTarget(context, properties), model_variant: model.model_variant, prompt: job.promptSnapshot };
@@ -37,8 +42,22 @@ export function planOfficialImageJob(job: Job, context: OfficialContext, models:
     if (!properties.background_color || spec?.supported !== true || !Array.isArray(spec.options) || !spec.options.includes(p.imageBackground)) return decline("官方图片模型或生成接口不能等效传递所选背景模式，未关闭透明背景或改用默认值");
     body.background_color = p.imageBackground;
   }
+  if (model.model_variant === "adobe_remove_bg:remove_bg") {
+    const trim = params.trim, property = properties.trim;
+    const declared = Object.hasOwn(properties, "trim") && (property === true || property && typeof property === "object" && !Array.isArray(property));
+    if (!declared || !trim || !["bool", "boolean"].includes(trim.type) || trim.supported !== true || trim.default !== false
+      || p.trim !== undefined && p.trim !== false) return decline("Adobe 去背景的原图尺寸裁切设置尚未确认或未适配，未采用默认值或改写所选项");
+    // Only the documented preserve-original-dimensions flow is mapped. The
+    // default transparent RGBA background is deliberately omitted; existing
+    // opaque/transparent strings above must never impersonate an RGBA tuple.
+    body.trim = false;
+  }
   for (const [key, value] of Object.entries({ aspect: p.aspectRatio, resolution: p.resolution })) {
     const spec = params[key];
+    const listKey = key === "aspect" ? "aspectRatioList" : "resolutionList";
+    // A processing function can explicitly omit a creative control. Preserve
+    // its old draft value locally but never invent or send that parameter.
+    if (spec?.supported === false || spec === undefined && Object.hasOwn(output, listKey) && output[listKey] === null) continue;
     if (!properties[key] || !spec || spec.supported === false || !Array.isArray(spec.options)) return decline(`官方图片模型未声明 ${key} 的可用值`);
     const canonical = spec.options.find((option: unknown) => String(option).toLowerCase() === String(value).toLowerCase());
     if (canonical === undefined) return decline(`官方图片模型不支持所选 ${key}，请明确选择规格，未采用默认值替换`);
@@ -91,5 +110,6 @@ export function planOfficialImageJob(job: Job, context: OfficialContext, models:
     if (uploadFailure) return decline(uploadFailure);
     materials.push({ slot: "image", reference, kind: "image", sourceKey: selection.key });
   }
-  return { supported: true, body, materials };
+  const requiredFailure = officialRequiredModelBodyFailure(model, body);
+  return requiredFailure ? decline(requiredFailure) : { supported: true, body, materials };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { planOfficialJob } from "../src/main/official-mcp/plan";
-import { officialImageUploadIssue } from "../src/main/official-mcp/material-contract";
+import { officialImageUploadIssue, officialMaterialContractFailure, officialMaterialUploadFailure } from "../src/main/official-mcp/material-contract";
 import { context, job, model, properties, reference } from "./official-mcp-fixture";
 
 function example(kind: "video" | "image") {
@@ -24,10 +24,33 @@ describe("image picker preflight is directory evidence, not file authorization",
   it("explains unverifiable uploads without rejecting text-only selection or guessing a size", () => {
     const h = example("image");
     expect(officialImageUploadIssue([h.directory], h.directory.model_name)).toBeUndefined();
-    h.rule.maxSize = null;
+    delete h.rule.maxSize;
     expect(officialImageUploadIssue([h.directory], h.directory.model_name)).toContain("上传限制");
     expect(officialImageUploadIssue([], h.directory.model_name)).toContain("唯一确认");
     expect(officialImageUploadIssue([h.directory, structuredClone(h.directory)], h.directory.model_name)).toContain("唯一确认");
+  });
+  it("does not mistake a declared minimum upload size for an unusable model, but checks actual originals", () => {
+    const h = example("image"); h.rule.minSize = .25;
+    expect(officialImageUploadIssue([h.directory], h.directory.model_name)).toBeUndefined();
+    expect(officialMaterialUploadFailure({ name: "tiny.png", fileSize: 100 }, h.rule)).toContain("小于");
+    expect(officialMaterialUploadFailure({ name: "valid.PNG", fileSize: 256 * 1024 }, h.rule)).toBeNull();
+    h.rule.minSize = h.rule.maxSize + 1;
+    expect(officialImageUploadIssue([h.directory], h.directory.model_name)).toContain("上传限制");
+  });
+});
+
+describe("declared material slot dependencies", () => {
+  const slots = () => [{ slot: "prompt", required: true }, { slot: "firstFrame", max_count: 1 }, { slot: "tailFrame", max_count: 1, requires: "firstFrame" }];
+  it("requires the first frame only when its dependent tail frame is actually present", () => {
+    expect(officialMaterialContractFailure(slots(), [])).toBeNull();
+    expect(officialMaterialContractFailure(slots(), [{ slot: "firstFrame" }])).toBeNull();
+    expect(officialMaterialContractFailure(slots(), [{ slot: "tailFrame" }])).toContain("firstFrame");
+    expect(officialMaterialContractFailure(slots(), [{ slot: "tailFrame" }, { slot: "firstFrame" }])).toBeNull();
+    expect(officialMaterialContractFailure(slots(), [{ slot: "firstFrame" }, { slot: "firstFrame" }])).toContain("数量");
+  });
+  it.each([null, "", " firstFrame", "missing", "tailFrame", "prompt", ["firstFrame"]])("rejects malformed or unresolved dependency %#", requires => {
+    const value: any = slots(); value[2].requires = requires;
+    expect(officialMaterialContractFailure(value, [])).toContain("契约");
   });
 });
 
@@ -62,7 +85,7 @@ describe.each(["video", "image"] as const)("official %s material contract before
     expect(result.supported && result.materials.map(item => item.reference?.id)).toEqual(["second", "first"]);
     expect({ task: h.task, directory: h.directory }).toEqual(before);
   });
-  it.each([Infinity, Number.NaN, 0, -1, "30", null])("rejects an invalid upload size declaration %#", maxSize => {
+  it.each([Infinity, Number.NaN, 0, -1, "30", undefined])("rejects an invalid upload size declaration %#", maxSize => {
     const h = example(kind); h.rule.maxSize = maxSize;
     expect(h.plan()).toMatchObject({ supported: false, reason: expect.stringContaining("上传限制") });
   });
@@ -120,5 +143,14 @@ describe.each(["video", "audio"] as const)("official reference-to-video %s slot"
   it("enforces the original 500-MiB local hard limit even if the model is looser", () => {
     const h = setup(); h.mediaRule.maxSize = 1000; h.task.references[0].fileSize = 500 * 1024 * 1024 + 1;
     expect(h.plan()).toMatchObject({ supported: false, reason: expect.stringContaining("单文件") });
+  });
+  it("uses the declared official uploader cap for explicit null, never for absent model fields", () => {
+    const h = setup(); h.mediaRule.maxSize = null;
+    h.task.references[0].fileSize = 500 * 1024 * 1024;
+    expect(h.plan()).toMatchObject({ supported: true });
+    h.task.references[0].fileSize++;
+    expect(h.plan()).toMatchObject({ supported: false, reason: expect.stringContaining("单文件") });
+    h.task.references[0].fileSize = 1024; delete h.mediaRule.maxSize;
+    expect(h.plan()).toMatchObject({ supported: false, reason: expect.stringContaining("上传限制") });
   });
 });

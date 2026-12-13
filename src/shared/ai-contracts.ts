@@ -1,7 +1,7 @@
 export const AI_MODEL = "gpt-6.1-sol" as const;
 export const AI_RUNTIME_VERSION = "0.172.0" as const;
 
-export interface AiSettingsInput { baseUrl: string; apiKey?: string }
+export interface AiSettingsInput { baseUrl: string; apiKey?: string; api?: import("./ai-harness-contracts").AiApiProtocol; engineMode?: import("./ai-harness-contracts").AiEngineMode }
 export interface AiPythonCacheStatus {
   supported: boolean; path: string | null; exists: boolean; token: string | null;
   bytes: number; files: number; directories: number; environments: number; staging: number;
@@ -17,7 +17,16 @@ export interface AiStatus {
   secureStorageAvailable: boolean;
   baseUrl: string;
   maskedKey: string;
-  model: typeof AI_MODEL;
+  model: string;
+  availableModels?: string[];
+  /** Multi-model / multi-provider Harness extensions */
+  apiProtocol?: import("./ai-harness-contracts").AiApiProtocol;
+  activeProtocol?: Exclude<import("./ai-harness-contracts").AiApiProtocol, "auto">;
+  engineMode?: import("./ai-harness-contracts").AiEngineMode;
+  activeProviderId?: string | null;
+  savedModels?: import("./ai-harness-contracts").AiSavedModelEntry[];
+  discoveredModels?: import("./ai-harness-contracts").AiDiscoveredModel[];
+  providers?: import("./ai-harness-contracts").AiProviderProfile[];
   runtimeVersion: string;
   runtimeAvailable: boolean;
   /** Engine process presence, not whether an AI operation is active. */
@@ -88,6 +97,8 @@ export interface AiMessage {
   /** Exact original-image quick edit. Written only by the trusted host. */
   imageEdit?: import("./ai-image-edit").AiImageEditJournal;
   attachments?: AiAttachment[];
+  /** Harness reasoning & tool call trace for transparent execution playback. */
+  harness?: import("./ai-harness-contracts").AiHarnessMessageTrace;
   status: "streaming" | "completed" | "failed" | "interrupted";
   createdAt: string;
 }
@@ -156,13 +167,14 @@ export interface AiAttachmentArchivePreview {
   source: "archive"; sha256: string; createdAt: string;
   image?: AiImagePreview; file?: AiFileText; media?: AiMediaInfo;
 }
-export interface AiSendInput { conversationId: string; text: string; attachmentIds?: string[]; effort?: string; skillName?: string | null; expectedGenerationModelsRevision?: number }
+export interface AiSendInput { conversationId: string; text: string; attachmentIds?: string[]; effort?: string; skillName?: string | null; expectedGenerationModelsRevision?: number; planMode?: boolean; model?: string; providerId?: string }
 export interface AiConversationDetail {
   conversation: AiConversation; messages: AiMessage[]; executions?: AiExecutionRecord[]; olderCursor?: string | null;
   generationPlan?: AiGenerationPlan | null; generationSubmission?: AiGenerationSubmission | null;
   /** Process-local IPC watermark, not a durable task or database revision. */
   eventSequence?: number;
   activity?: { stage: string; error: string };
+  harnessState?: import("./ai-harness-contracts").AiHarnessState;
 }
 export type AiExecutionStageName = "prepare" | "engine" | "thread" | "archive" | "agent";
 export interface AiTokenCounter { tokens: number | null; reportedRequests: number }
@@ -176,7 +188,7 @@ export interface AiRequestPayloadTotals extends AiRequestPayloadShape { reported
 /** Bounded local diagnostics; never contains prompts, paths, tool arguments or credentials. */
 export interface AiExecutionRecord {
   /** Also the assistant message ID, when preparation reached message persistence. */
-  id: string; conversationId: string; model: typeof AI_MODEL; revision: number;
+  id: string; conversationId: string; model: string; revision: number;
   status: "running" | "completed" | "failed" | "interrupted";
   startedAt: string; updatedAt: string; elapsedMs: number; recovered?: boolean; persistenceUnavailable?: boolean;
   stages: Array<{ name: AiExecutionStageName; elapsedMs: number }>;
@@ -562,6 +574,9 @@ export type AiEvent = { sequence?: number } & (
   | { type: "generation-plan"; conversationId: string; plan: AiGenerationPlan }
   | { type: "message"; message: AiMessage }
   | { type: "delta"; conversationId: string; messageId: string; text: string; offset?: number }
+  | { type: "thinking-delta"; conversationId: string; messageId: string; text: string; offset?: number }
+  | { type: "tool-trace"; conversationId: string; messageId: string; trace: import("./ai-harness-contracts").AiHarnessToolTrace }
+  | { type: "harness-state"; conversationId: string; state: import("./ai-harness-contracts").AiHarnessState }
   | { type: "stage"; conversationId: string; label: string }
   | { type: "execution"; conversationId: string; execution: AiExecutionRecord }
   | { type: "error"; conversationId: string; message: string });
@@ -583,8 +598,18 @@ export interface AiApi {
   recycleAttachmentStorage(conversationId: string, messageId: string, token: string, confirm: true): Promise<void>;
   recoverAttachmentStorage(conversationId: string, messageId: string): Promise<AiAttachmentStorageInspection>;
   configure(input: AiSettingsInput): Promise<AiStatus>;
+  pullModels(providerId?: string): Promise<AiStatus>;
+  selectModel(model: string, providerId?: string): Promise<AiStatus>;
+  saveModels(models: import("./ai-harness-contracts").AiSavedModelEntry[], providerId?: string): Promise<AiStatus>;
+  saveProvider(input: import("./ai-harness-contracts").AiProviderProfileInput): Promise<AiStatus>;
+  removeProvider(providerId: string): Promise<AiStatus>;
+  setEngineMode(mode: import("./ai-harness-contracts").AiEngineMode): Promise<AiStatus>;
+  setPlanMode(conversationId: string, enabled: boolean): Promise<import("./ai-harness-contracts").AiHarnessState>;
+  answerQuestion(conversationId: string, requestId: string, answers: import("./ai-harness-contracts").AiHarnessQuestionAnswer[]): Promise<void>;
+  enqueueMessage(conversationId: string, text: string): Promise<import("./ai-harness-contracts").AiHarnessState>;
+  clearQueue(conversationId: string): Promise<import("./ai-harness-contracts").AiHarnessState>;
   clearKey(): Promise<AiStatus>;
-  test(): Promise<AiStatus>;
+  test(model?: string, providerId?: string): Promise<AiStatus>;
   apiDiagnostics(): Promise<import("./ai-api-diagnostics").AiApiDiagnosticReport | null>;
   runApiDiagnostics(confirm: true): Promise<import("./ai-api-diagnostics").AiApiDiagnosticReport>;
   stopApiDiagnostics(id: string): Promise<import("./ai-api-diagnostics").AiApiDiagnosticReport | null>;
@@ -697,6 +722,7 @@ export interface AiApi {
   reconcileGenerationReceipt(conversationId: string, submissionId: string, jobId: string, selectionId: string): Promise<AiGenerationSubmission>;
   continueGenerationSubmission(conversationId: string, submissionId: string, confirm: true): Promise<AiGenerationSubmission>;
   pickGenerationMaterials(conversationId: string, single?: boolean): Promise<string[]>;
+  videoReferenceAuthorization(conversationId: string, paths: string[], start?: boolean): Promise<Record<string, import("./video-reference-authorization").VideoReferenceAuthorization>>;
   onEvent(listener: (event: AiEvent) => void): () => void;
 }
 import type { DirectorManifest, Project, ReferenceAsset } from "./contracts";

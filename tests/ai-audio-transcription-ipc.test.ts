@@ -47,7 +47,7 @@ describe("trusted native paid-audio IPC", () => {
     expect(await call(IPC.aiTranscriptionStatus)).toMatchObject({ enabled: false, model: "gpt-transcribe" }); await enable();
     expect((await request()).status).toBe("cancelled"); expect(fetcher).not.toHaveBeenCalled();
     const options = electron.showMessageBox.mock.calls[0][1]; expect(options).toMatchObject({ defaultId: 0, cancelId: 0, title: "确认辅助音频转写（可能收费）" });
-    expect(options.detail).toContain(file); expect(options.detail).toContain("不上传视频画面"); expect(options.detail).toContain("gpt-6.1-sol"); expect(options.detail).not.toContain("fixture-only-secret-key");
+    expect(options.detail).toContain(file); expect(options.detail).toContain("不上传视频画面"); expect(options.detail).toContain("此设置仅用于辅助转写"); expect(options.detail).not.toContain("fixture-only-secret-key");
     electron.showMessageBox.mockResolvedValueOnce({ response: 1 }); expect((await request()).status).toBe("completed"); expect(fetcher).toHaveBeenCalledOnce();
   });
   it("labels historical attachment provenance in the actual native gate, without exposing its private storage path", async () => {

@@ -1,0 +1,197 @@
+{
+  "generator": "offline-lake-loop-v2",
+  "theme": "light",
+  "createdAt": "2026-12-13T16:38:28Z",
+  "method": "Offline deterministic CPU periodic water remap and original-PNG filament light modulation; existing static composite is the exact first frame before codec compression; no AI/API/network/GPU shader.",
+  "sourceComposite": {
+    "path": "src/renderer/assets/floating-logo-lake-flow-day.webp",
+    "sha256": "b68c2c89e15cfeb07dc9611f27f37dc04c54a3676d7703a50ec1a864c5fffdd4"
+  },
+  "sourceProvenance": {
+    "path": "src/renderer/assets/floating-logo-lake-flow-day.webp.json",
+    "sha256": "bd98dc6691153e225bf1d53bd8eca8df3fa3a1c859046f2e4d689dfda0fbf978"
+  },
+  "sourceLogo": {
+    "path": "src/renderer/assets/dashboard-logo-reference.png",
+    "sha256": "362ddefd73d57d3da8c1467fbf2e0f0f7a8e8ff4aa44d34b6660715ebf37f055",
+    "geometryPreserved": true
+  },
+  "output": {
+    "path": "src/renderer/assets/floating-logo-lake-loop-day.mp4",
+    "sha256": "e1e4c9f7d0cee192767e520b797d80567316829adb6e97379f0506b9aba524eb",
+    "bytes": 5146820,
+    "durationSeconds": 8,
+    "width": 1600,
+    "height": 668,
+    "fps": 24,
+    "frames": 192,
+    "codec": "h264",
+    "profile": "High",
+    "pixelFormat": "yuv420p",
+    "audioStreams": 0,
+    "fastStart": true
+  },
+  "encoding": {
+    "quantizer": 7,
+    "equalIpBpQuantization": true,
+    "adaptiveQuantization": false,
+    "gopFrames": 192,
+    "preset": "slow",
+    "reason": "One GOP and equal fixed quantization reduce compression-texture resets in a nearly static loop; decoded residual is measured, not assumed zero."
+  },
+  "loop": {
+    "periodicPhase": "2*pi*(frameIndex % 192)/192; all temporal frequencies are integer harmonics",
+    "duplicateFinalFrame": false,
+    "rawEvidence": {
+      "raw_period_endpoint_vs_first": {
+        "mae_8bit": 0.0,
+        "p99_8bit": 0.0,
+        "max_8bit": 0,
+        "changed_pixel_fraction": 0.0
+      },
+      "raw_loop_step_last_to_first": {
+        "mae_8bit": 0.011325785928143713,
+        "p99_8bit": 1.0,
+        "max_8bit": 6,
+        "changed_pixel_fraction": 0.014658495508982036
+      },
+      "raw_adjacent_penultimate_to_last": {
+        "mae_8bit": 0.035550149700598804,
+        "p99_8bit": 1.0,
+        "max_8bit": 6,
+        "changed_pixel_fraction": 0.05387069610778443
+      },
+      "raw_first_to_middle": {
+        "mae_8bit": 1.9914492889221558,
+        "p99_8bit": 20.0,
+        "max_8bit": 169,
+        "changed_pixel_fraction": 0.4846023577844311
+      },
+      "stable_upper_sky_band_first_to_middle": {
+        "mae_8bit": 0.0,
+        "p99_8bit": 0.0,
+        "max_8bit": 0,
+        "changed_pixel_fraction": 0.0
+      },
+      "limitations": "Frame/byte evidence only. A contact sheet does not establish playback smoothness, GPU cost or reduced-motion UI behavior."
+    },
+    "decodedLastToFirst": {
+      "mae_8bit": 0.4257996506986028,
+      "p99_8bit": 3.0,
+      "max_8bit": 9,
+      "changed_pixel_fraction": 0.35396145209580837
+    },
+    "decodedPenultimateToLast": {
+      "mae_8bit": 0.07443612774451097,
+      "p99_8bit": 2.0,
+      "max_8bit": 7,
+      "changed_pixel_fraction": 0.06354509730538922
+    },
+    "decodedSeamToAdjacentMaeRatio": 5.720335858416573,
+    "decodedFirstVsRawFirst": {
+      "mae_8bit": 1.7504509730538922,
+      "p99_8bit": 8.0,
+      "max_8bit": 36,
+      "changed_pixel_fraction": 0.9935974925149701
+    }
+  },
+  "runtimeContract": [
+    "Static WebP is the reduced-motion/failure/default fallback",
+    "Stop nonessential video offscreen, on hidden document and when paused",
+    "No sound or user generation channel",
+    "Keep original camera/crop/logo composition and all business UI unchanged"
+  ],
+  "verification": {
+    "ffprobe": {
+      "streams": [
+        {
+          "index": 0,
+          "codec_name": "h264",
+          "codec_long_name": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+          "profile": "High",
+          "codec_type": "video",
+          "codec_tag_string": "avc1",
+          "codec_tag": "0x31637661",
+          "width": 1600,
+          "height": 668,
+          "coded_width": 1600,
+          "coded_height": 668,
+          "closed_captions": 0,
+          "film_grain": 0,
+          "has_b_frames": 2,
+          "pix_fmt": "yuv420p",
+          "level": 41,
+          "color_range": "tv",
+          "color_space": "bt709",
+          "color_transfer": "bt709",
+          "color_primaries": "bt709",
+          "chroma_location": "left",
+          "field_order": "progressive",
+          "refs": 1,
+          "is_avc": "true",
+          "nal_length_size": "4",
+          "id": "0x1",
+          "r_frame_rate": "24/1",
+          "avg_frame_rate": "24/1",
+          "time_base": "1/24000",
+          "start_pts": 0,
+          "start_time": "0.000000",
+          "duration_ts": 192000,
+          "duration": "8.000000",
+          "bit_rate": "5145073",
+          "bits_per_raw_sample": "8",
+          "nb_frames": "192",
+          "extradata_size": 51,
+          "disposition": {
+            "default": 1,
+            "dub": 0,
+            "original": 0,
+            "comment": 0,
+            "lyrics": 0,
+            "karaoke": 0,
+            "forced": 0,
+            "hearing_impaired": 0,
+            "visual_impaired": 0,
+            "clean_effects": 0,
+            "attached_pic": 0,
+            "timed_thumbnails": 0,
+            "captions": 0,
+            "descriptions": 0,
+            "metadata": 0,
+            "dependent": 0,
+            "still_image": 0
+          },
+          "tags": {
+            "language": "und",
+            "handler_name": "VideoHandler",
+            "vendor_id": "[0][0][0][0]",
+            "encoder": "Lavc59.37.100 libx264"
+          }
+        }
+      ],
+      "format": {
+        "filename": "artifacts/lake-loop-20261214/render-pvmnd_mk/day/floating-logo-lake-loop-day.mp4",
+        "nb_streams": 1,
+        "nb_programs": 0,
+        "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+        "format_long_name": "QuickTime / MOV",
+        "start_time": "0.000000",
+        "duration": "8.000000",
+        "size": "5146820",
+        "bit_rate": "5146820",
+        "probe_score": 100,
+        "tags": {
+          "major_brand": "isom",
+          "minor_version": "512",
+          "compatible_brands": "isomiso2avc1mp41",
+          "encoder": "Lavf59.27.100"
+        }
+      }
+    },
+    "evidenceDirectory": "artifacts/lake-loop-20261214/render-pvmnd_mk/day",
+    "renderSeconds": 22.95,
+    "nativePlaybackReviewed": false,
+    "macPlaybackTested": false,
+    "uiReducedMotionCapture": false
+  }
+}

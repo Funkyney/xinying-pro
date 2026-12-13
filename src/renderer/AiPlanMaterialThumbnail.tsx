@@ -13,9 +13,10 @@ function pump() {
   void queue.shift()!().finally(() => { running = false; pump(); });
 }
 
-export function AiPlanMaterialThumbnail({ conversationId, planId, revision, index, label, path, kind, enabled }: {
+export function AiPlanMaterialThumbnail({ conversationId, planId, revision, index, label, path, kind, enabled, onImageReady }: {
   conversationId: string; planId: string; revision: number; index: number; label: string;
   path?: string; kind: string; enabled: boolean;
+  onImageReady?(url: string | null): void;
 }) {
   const element = useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = useState(false);
@@ -55,6 +56,7 @@ export function AiPlanMaterialThumbnail({ conversationId, planId, revision, inde
     };
   }, [binding, visible, enabled, kind]);
   const url = image?.binding === binding ? image.url : null;
+  useEffect(() => { onImageReady?.(url); }, [url, onImageReady]);
   const failure = error?.binding === binding ? error.text : null;
   const Icon = failure ? ImageOff : !path ? UserRound : kind === "video" ? Film : kind === "audio" ? Music2 : ImageIcon;
   return <span ref={element} className={`ai-plan-thumbnail-content ai-plan-thumbnail-${kind}`} title={failure ?? undefined}>

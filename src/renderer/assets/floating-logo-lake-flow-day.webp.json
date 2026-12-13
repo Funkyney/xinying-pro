@@ -1,0 +1,47 @@
+{
+  "method": "deterministic original-PNG continuous-alpha filament compositing with original daylight photograph; no image model or API used",
+  "theme": "light",
+  "daylightFinish": {
+    "whiteMix": 0.8,
+    "alphaPower": 0.55,
+    "alphaGain": 1.12,
+    "glow": 0.72,
+    "bloom": 0.58,
+    "reflectionFalloff": 1.1
+  },
+  "sourcePhoto": {
+    "path": "suite-landscape.jpg",
+    "sha256": "61d73f4025920c9634f0915dfbad8664922fdbe3107fc95d4f6cf68f0afaeb85"
+  },
+  "sourceLogo": {
+    "path": "dashboard-logo-reference.png",
+    "sha256": "362ddefd73d57d3da8c1467fbf2e0f0f7a8e8ff4aa44d34b6660715ebf37f055",
+    "originalPreserved": true,
+    "vectorSubstitution": false
+  },
+  "output": {
+    "path": "src/renderer/assets/floating-logo-lake-flow-day.webp",
+    "sha256": "b68c2c89e15cfeb07dc9611f27f37dc04c54a3676d7703a50ec1a864c5fffdd4",
+    "width": 2400,
+    "height": 1000
+  },
+  "placement": {
+    "centredHorizontally": true,
+    "logoCanvas": {
+      "left": 660,
+      "top": 118,
+      "width": 1080,
+      "height": 608
+    },
+    "waterline": 660,
+    "reflectionHeight": 285
+  },
+  "invariants": [
+    "Original PNG light-ribbon geometry retained; daylight-only white finish",
+    "No opaque metallic face or extruded vector",
+    "Light-only compositing preserves empty interior and fine strands",
+    "Water reflection mirrored, ripple-displaced and distance-faded",
+    "Original sources and previous silver composite retained",
+    "No user/account data or network used"
+  ]
+}

@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { AiEvent } from "../shared/ai-contracts";
-import type { DirectorRunRequest, PlatformAutomationState, PlatformPortraitDeleteProgress, PlatformProjectCreateInput, PlatformResultSource, PlatformViewBounds, PortraitMetadataInput, ProjectInput, ReferenceRole, ResultReuseInput, XinyingApi } from "../shared/contracts";
+import type { AccountGenerationProgress, DirectorRunRequest, PlatformAutomationState, PlatformPortraitDeleteProgress, PlatformProjectCreateInput, PlatformResultSource, PlatformViewBounds, PortraitMetadataInput, ProjectInput, ReferenceRole, ResultReuseInput, XinyingApi } from "../shared/contracts";
 
 // Sandboxed Electron preload scripts cannot require arbitrary local modules.
 // Keep this runtime channel table self-contained; src/shared/ipc.ts is the
@@ -40,6 +40,16 @@ const IPC = {
   aiPythonCacheStatus: "ai:python-cache-status",
   aiPythonCacheRecycle: "ai:python-cache-recycle",
   aiConfigure: "ai:configure",
+  aiPullModels: "ai:pull-models",
+  aiSelectModel: "ai:select-model",
+  aiSaveModels: "ai:save-models",
+  aiSaveProvider: "ai:save-provider",
+  aiRemoveProvider: "ai:remove-provider",
+  aiSetEngineMode: "ai:set-engine-mode",
+  aiSetPlanMode: "ai:set-plan-mode",
+  aiAnswerQuestion: "ai:answer-question",
+  aiEnqueueMessage: "ai:enqueue-message",
+  aiClearQueue: "ai:clear-queue",
   aiClearKey: "ai:clear-key",
   aiTest: "ai:test",
   aiApiDiagnostics: "ai:api-diagnostics",
@@ -150,8 +160,18 @@ const IPC = {
   aiGenerationReceiptReconcile: "ai:generation-receipt-reconcile",
   aiGenerationSubmissionContinue: "ai:generation-submission-continue",
   aiGenerationMaterialsPick: "ai:generation-materials-pick",
+  aiVideoReferenceAuthorization: "ai:video-reference-authorization",
   dashboard: "dashboard:get",
   generationCapabilities: "generation:capabilities",
+  generationModelsStatus: "generation-models:status",
+  generationModelsRefresh: "generation-models:refresh",
+  generationModelsConfigure: "generation-models:configure",
+  homeCoverGet: "home-cover:get",
+  homeCoverImport: "home-cover:import",
+  homeCoverUpdate: "home-cover:update",
+  homeCoverReset: "home-cover:reset",
+  homeCoverChanged: "home-cover:changed",
+  homeCoverVisibility: "home-cover:visibility",
   projectsList: "projects:list",
   projectsCreate: "projects:create",
   projectsUpdate: "projects:update",
@@ -211,6 +231,9 @@ const IPC = {
   jobsRemove: "jobs:remove",
   jobsRemoveMany: "jobs:remove-many",
   jobsDownload: "jobs:download",
+  generationProgressStart: "generation-progress:start",
+  generationProgressStop: "generation-progress:stop",
+  generationProgressChanged: "generation-progress:changed",
   resultsList: "results:list",
   resultsLibrary: "results:library",
   resultsProjectLibrary: "results:project-library",
@@ -243,6 +266,12 @@ const IPC = {
   updateDownload: "update:download",
   updateInstall: "update:install",
   updateStateChanged: "update:state-changed",
+  dshExtensionStatus: "dsh-extension:status",
+  dshExtensionInstall: "dsh-extension:install",
+  dshExtensionMobileInstall: "dsh-extension:install-mobile",
+  mobileAccessStatus: "mobile-access:status",
+  mobileAccessRequest: "mobile-access:request",
+  mobileAccessClientBundle: "mobile-access:client-bundle",
   codexExtensionStatus: "codex-extension:status",
   codexExtensionInstall: "codex-extension:install",
   codexExtensionOpenFolder: "codex-extension:open-folder",
@@ -324,8 +353,18 @@ const api: XinyingApi = {
     clearAudioTranscriptionText: (requestId, token, confirm) => ipcRenderer.invoke(IPC.aiAudioTranscriptionStorageClear, requestId, token, confirm),
     recyclePythonCache: (token, confirm) => ipcRenderer.invoke(IPC.aiPythonCacheRecycle, token, confirm),
     configure: (input) => ipcRenderer.invoke(IPC.aiConfigure, input),
+    pullModels: (providerId) => ipcRenderer.invoke(IPC.aiPullModels, providerId),
+    selectModel: (model, providerId) => ipcRenderer.invoke(IPC.aiSelectModel, model, providerId),
+    saveModels: (models, providerId) => ipcRenderer.invoke(IPC.aiSaveModels, models, providerId),
+    saveProvider: (input) => ipcRenderer.invoke(IPC.aiSaveProvider, input),
+    removeProvider: (providerId) => ipcRenderer.invoke(IPC.aiRemoveProvider, providerId),
+    setEngineMode: (mode) => ipcRenderer.invoke(IPC.aiSetEngineMode, mode),
+    setPlanMode: (conversationId, enabled) => ipcRenderer.invoke(IPC.aiSetPlanMode, conversationId, enabled),
+    answerQuestion: (conversationId, requestId, answers) => ipcRenderer.invoke(IPC.aiAnswerQuestion, conversationId, requestId, answers),
+    enqueueMessage: (conversationId, text) => ipcRenderer.invoke(IPC.aiEnqueueMessage, conversationId, text),
+    clearQueue: (conversationId) => ipcRenderer.invoke(IPC.aiClearQueue, conversationId),
     clearKey: () => ipcRenderer.invoke(IPC.aiClearKey),
-    test: () => ipcRenderer.invoke(IPC.aiTest),
+    test: (model, providerId) => ipcRenderer.invoke(IPC.aiTest, model, providerId),
     apiDiagnostics: () => ipcRenderer.invoke(IPC.aiApiDiagnostics),
     runApiDiagnostics: confirm => ipcRenderer.invoke(IPC.aiApiDiagnosticsRun, confirm),
     stopApiDiagnostics: id => ipcRenderer.invoke(IPC.aiApiDiagnosticsStop, id),
@@ -434,6 +473,7 @@ const api: XinyingApi = {
     reconcileGenerationReceipt: (id, submissionId, jobId, selectionId) => ipcRenderer.invoke(IPC.aiGenerationReceiptReconcile, id, submissionId, jobId, selectionId),
     continueGenerationSubmission: (id, submissionId, confirm) => ipcRenderer.invoke(IPC.aiGenerationSubmissionContinue, id, submissionId, confirm),
     pickGenerationMaterials: (id, single) => ipcRenderer.invoke(IPC.aiGenerationMaterialsPick, id, single),
+    videoReferenceAuthorization: (id, paths, start) => ipcRenderer.invoke(IPC.aiVideoReferenceAuthorization, id, paths, start),
     onEvent: (listener) => {
       const handler = (_event: Electron.IpcRendererEvent, event: AiEvent) => listener(event);
       ipcRenderer.on(IPC.aiEvent, handler);
@@ -458,6 +498,27 @@ const api: XinyingApi = {
     boundConversation: (projectId, localProjectId) => ipcRenderer.invoke(IPC.officialMcpBoundConversation, projectId, localProjectId),
   },
   generationCapabilities: (mode) => ipcRenderer.invoke(IPC.generationCapabilities, mode),
+  generationModels: {
+    status: () => ipcRenderer.invoke(IPC.generationModelsStatus),
+    refresh: (input) => ipcRenderer.invoke(IPC.generationModelsRefresh, input),
+    configure: (input) => ipcRenderer.invoke(IPC.generationModelsConfigure, input),
+  },
+  homeCover: {
+    get: () => ipcRenderer.invoke(IPC.homeCoverGet),
+    import: (input) => ipcRenderer.invoke(IPC.homeCoverImport, input),
+    update: (input) => ipcRenderer.invoke(IPC.homeCoverUpdate, input),
+    reset: (input) => ipcRenderer.invoke(IPC.homeCoverReset, input),
+    onChanged: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, state: import("../shared/home-cover").HomeCoverState) => listener(state);
+      ipcRenderer.on(IPC.homeCoverChanged, handler);
+      return () => ipcRenderer.removeListener(IPC.homeCoverChanged, handler);
+    },
+    onVisibility: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, visible: boolean) => listener(visible);
+      ipcRenderer.on(IPC.homeCoverVisibility, handler);
+      return () => ipcRenderer.removeListener(IPC.homeCoverVisibility, handler);
+    },
+  },
   inspectWebComposer: (projectId, expectedPlatformUrl) => ipcRenderer.invoke(IPC.inspectWebComposer, projectId, expectedPlatformUrl),
   dashboard: (options) => ipcRenderer.invoke(IPC.dashboard, options),
   projects: {
@@ -553,6 +614,15 @@ const api: XinyingApi = {
     discardEditReferences: (id, requestId) => ipcRenderer.invoke(IPC.resultsDiscardEditReferences, id, requestId),
     reuseState: (id, requestId) => ipcRenderer.invoke(IPC.resultsReuseState, id, requestId),
   },
+  generationProgress: {
+    start: () => ipcRenderer.invoke(IPC.generationProgressStart),
+    stop: () => ipcRenderer.invoke(IPC.generationProgressStop),
+    onChange: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, progress: AccountGenerationProgress) => listener(progress);
+      ipcRenderer.on(IPC.generationProgressChanged, handler);
+      return () => ipcRenderer.removeListener(IPC.generationProgressChanged, handler);
+    },
+  },
   session: {
     status: () => ipcRenderer.invoke(IPC.sessionStatus),
     openLogin: () => ipcRenderer.invoke(IPC.sessionOpenLogin),
@@ -585,6 +655,16 @@ const api: XinyingApi = {
       ipcRenderer.on(IPC.updateStateChanged, handler);
       return () => ipcRenderer.removeListener(IPC.updateStateChanged, handler);
     },
+  },
+  dshExtension: {
+    status: () => ipcRenderer.invoke(IPC.dshExtensionStatus),
+    install: () => ipcRenderer.invoke(IPC.dshExtensionInstall),
+    installMobile: () => ipcRenderer.invoke(IPC.dshExtensionMobileInstall),
+  },
+  mobileAccess: {
+    status: () => ipcRenderer.invoke(IPC.mobileAccessStatus),
+    request: (apiPath: string, method = "GET", bodyText?: string) => ipcRenderer.invoke(IPC.mobileAccessRequest, apiPath, method, bodyText),
+    clientBundle: () => ipcRenderer.invoke(IPC.mobileAccessClientBundle),
   },
   codexExtension: {
     status: () => ipcRenderer.invoke(IPC.codexExtensionStatus),

@@ -124,15 +124,37 @@ describe("official result material library", () => {
     { material_id: "42" }, { material_id: 0 }, { material_id: 1.5 }, { material_type: "audio" },
     { cdn_url: "file:///private/clip.mov" }, { cdn_url: "https://user:password@media.example/a.mov" },
     { tag_list: "liked" }, { tag_list: [1] }, { task_create_parmas: [] },
-    { project_id: "different" }, { task_create_parmas: { project_id: "different" } },
-    { task_create_parmas: { avp_session_id: "different" } }, { show_updated_time: "not-a-date" },
-  ])("rejects malformed or wrong-scope material records: %j", async patch => {
+    { show_updated_time: "not-a-date" },
+  ])("rejects malformed material records: %j", async patch => {
     const { input } = setup([libraryPage([{ ...libraryItem(42), ...patch }])]);
     await expect(readOfficialMaterialLibrary(input)).rejects.toMatchObject({ code: "OFFICIAL_LIBRARY_INVALID" });
   });
+  // A shared/reused original keeps the project or conversation that created it.
+  // The query is already scoped, so a foreign origin must not abort the sync and
+  // its snapshot must never be adopted as this project's prompt.
+  it.each([
+    { project_id: "different" },
+    { task_create_parmas: { project_id: "different", prompt: "foreign-prompt" } },
+    { task_create_parmas: { avp_session_id: "different", prompt: "foreign-prompt" } },
+  ])("keeps a reused material whose recorded origin differs from the query scope: %j", async patch => {
+    const { input } = setup([libraryPage([{ ...libraryItem(42), ...patch }]), libraryPage()]);
+    const [row] = await readOfficialMaterialLibrary(input);
+    expect(row.prompt).toBe("");
+    expect(row.officialMaterial).toMatchObject({ materialId: 42, remoteProjectId: "remote-project" });
+  });
+  it("accepts an echoed workspace project that differs from the requested one", async () => {
+    const page = { ...libraryPage([libraryItem(42)]), data: { ...libraryPage([libraryItem(42)]).data, project_id: "workspace-project" } };
+    const { input } = setup([page, libraryPage()]);
+    expect((await readOfficialMaterialLibrary(input))[0].officialMaterial).toMatchObject({ remoteProjectId: "remote-project" });
+  });
+  it("treats the reported page count as advisory when the server rounds it with another page size", async () => {
+    const page = libraryPage([libraryItem(42)], 1, false, 25);
+    (page.data.page_info as any).total_page = 2; // ceil(1 / 25) is 1; the count is advisory
+    const { input } = setup([page, libraryPage()]);
+    expect(await readOfficialMaterialLibrary(input)).toHaveLength(1);
+  });
   it.each([
     { code: 3 }, { data: { items: [] } },
-    { data: { ...libraryPage().data, project_id: "different" } },
     { data: { ...libraryPage().data, avp_session_id: "different" } },
     { data: { ...libraryPage().data, page_info: { total_count: 10, total_page: 1, count: 0, page_index: 1 } } },
     { data: { ...libraryPage().data, has_more_after: true } },

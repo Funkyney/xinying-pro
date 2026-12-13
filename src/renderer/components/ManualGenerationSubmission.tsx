@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Send, ShieldAlert } from "lucide-react";
+import { ChevronDown, Send, ShieldAlert } from "lucide-react";
 import type { ManualSubmissionPreview, ManualSubmissionState } from "../../shared/contracts";
 import { validGenerationCount, validManualRequest } from "../../shared/manual-generation";
 import { forgetManualIntent, persistManualIntent, readManualIntent, type ManualSubmissionIntent } from "../manual-submission-intent";
+import { useDismissableDetails } from "../hooks/use-dismissable-details";
 
 export function ManualGenerationSubmission({ projectId, preview, count, onCount, onClose, beforeSubmit, run, onDetails, blockingIssues = [], autoSubmit = true, onBusyChange }: {
   projectId: string; preview: ManualSubmissionPreview | null; count: number; onCount: (count: number) => void;
@@ -14,6 +15,9 @@ export function ManualGenerationSubmission({ projectId, preview, count, onCount,
   autoSubmit?: boolean;
   onBusyChange?: (busy: boolean) => void;
 }) {
+  const countDisclosure = useRef<HTMLDetailsElement>(null);
+  const floating = document.documentElement.dataset.design === "floating";
+  useDismissableDetails(countDisclosure, floating);
   const [initial] = useState(() => {
     try { return { intent: readManualIntent(projectId), error: "" }; }
     catch (error) { return { intent: null, error: (error as Error).message }; }
@@ -95,7 +99,7 @@ export function ManualGenerationSubmission({ projectId, preview, count, onCount,
     void submit();
   }, [preview, autoSubmit]);
   return <>
-    <label className="generation-count-control"><span><strong>生成条数</strong><small>按所选条数直接提交，可能计费</small></span><input aria-label="生成条数" type="number" min={1} max={20} value={effectiveCount} disabled={busy || Boolean(intent)} onChange={event => onCount(Math.min(20, Math.max(1, Number(event.target.value) || 1)))} /></label>
+    <details ref={countDisclosure} className="floating-generation-count-disclosure" open={!floating || undefined}><summary hidden={!floating} aria-label={`生成条数：${effectiveCount} 条`}>{effectiveCount} 条<ChevronDown size={12} aria-hidden="true" /></summary><label className="generation-count-control"><span><strong>生成条数</strong><small>按所选条数直接提交，可能计费</small></span><input aria-label="生成条数" type="number" min={1} max={20} value={effectiveCount} disabled={busy || Boolean(intent)} onChange={event => onCount(Math.min(20, Math.max(1, Number(event.target.value) || 1)))} /></label></details>
     {(intent || error) && <div className="manual-submission-recovery" role="status">
       <small>{state?.state === "queued" ? "上一批已入队，未重复提交。" : state?.state === "abandoned" ? "上次未入队请求已取消。" : "有一批提交尚待核对；预览后将复用原标识，不会另开一批。"}{error && ` ${error}`}</small>
       <button type="button" className="button ghost" onClick={onDetails}>查看任务队列</button>

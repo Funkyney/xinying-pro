@@ -7,6 +7,34 @@ import { directorDockTabAfterClose } from "../src/renderer/ai-director-dock-tabs
 
 const ids = ["plan", "files", "media", "notes", "preview:a", "preview:b", "result:a", "result:b", "result-edit:a", "plan-preview:a"];
 describe("director dock closes one tab without collapsing its neighbours", () => {
+  it("uses real Liqui tabs while retaining arrow activation, wraparound and click-only ordinary focus", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const host = document.createElement("div"), root = createRoot(host), selected = vi.fn(); document.body.append(host);
+    function Harness() {
+      const [active, select] = useState<string | null>("plan");
+      return createElement(AiDirectorDock, { tabs: ["plan", "files", "notes"].map(id => ({ id, label: id, content: createElement("textarea", { "aria-label": `draft:${id}`, defaultValue: id }) })), active, onSelect: id => { selected(id); select(id); }, onCollapse: vi.fn() });
+    }
+    const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    try {
+      act(() => root.render(createElement(Harness)));
+      expect(host.querySelector(".product-dock-tablist")).not.toBeNull();
+      act(() => tabs()[2].focus()); expect(selected).not.toHaveBeenCalled();
+      act(() => tabs()[0].focus());
+      for (const [key, expected] of [["ArrowRight", "files"], ["End", "notes"], ["ArrowRight", "plan"], ["ArrowLeft", "notes"], ["Home", "plan"]]) {
+        const count = selected.mock.calls.length;
+        await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); await new Promise(resolve => requestAnimationFrame(resolve)); });
+        expect(selected).toHaveBeenCalledTimes(count + 1); expect(selected).toHaveBeenLastCalledWith(expected);
+        expect(host.querySelector('[role="tab"][aria-selected="true"]')).toBe(document.activeElement);
+      }
+      const draft = host.querySelector<HTMLTextAreaElement>('[aria-label="draft:plan"]')!; draft.value = "原计划未保存草稿";
+      selected.mockClear();
+      act(() => { tabs()[1].dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); tabs()[1].focus(); tabs()[1].click(); });
+      expect(selected).toHaveBeenCalledExactlyOnceWith("files");
+      expect(host.querySelector('[aria-label="draft:plan"]')).toBe(draft); expect(draft.value).toBe("原计划未保存草稿");
+      await act(async () => { tabs()[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true })); await new Promise(resolve => requestAnimationFrame(resolve)); });
+      selected.mockClear(); act(() => tabs()[2].focus()); expect(selected).not.toHaveBeenCalled();
+    } finally { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
+  });
   it.each(ids)("selects a surviving neighbour when closing active %s", closing => {
     const index = ids.indexOf(closing), remaining = ids.filter(id => id !== closing);
     const selected = directorDockTabAfterClose(ids, closing, closing);

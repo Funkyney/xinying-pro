@@ -247,10 +247,10 @@ export async function resolveDirectorMaterialRouting(
     if (containsPerson !== undefined) {
       if (
         !containsPerson
-        && (material.role === "character" || material.authorizeAsPortrait || material.personCheck?.verdict === "person")
+        && (material.role === "character" || material.authorizeAsPortrait || material.characterType === "real-person" || material.personCheck?.verdict === "person")
       ) containsPerson = true;
       summary.explicit += 1;
-    } else if (material.role === "character" || material.personCheck?.verdict === "person") {
+    } else if (material.role === "character" || material.characterType === "real-person" || material.personCheck?.verdict === "person") {
       containsPerson = true;
       summary.deterministic += 1;
     } else if (cached.hit && cached.containsPerson !== null) {

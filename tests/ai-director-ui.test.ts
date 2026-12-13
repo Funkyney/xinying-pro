@@ -151,17 +151,22 @@ describe("single Agent with human-owned generation model choices", () => {
   it("has only Agent, and defaults to Banana 2.1 stable and Seedance 2.5 domestic", async () => {
     prepare(); await render();
     expect(host.querySelector('[aria-label="创作模式"]')).toBeNull();
-    expect(host.querySelector(".ai-agent-badge")!.textContent).toBe("Agent");
+    expect(host.querySelector(".ai-agent-badge")).toBeNull();
+    expect(host.querySelector(".ai-plan-mode-toggle")).toBeNull();
     expect(host.querySelector<HTMLSelectElement>('[aria-label="生图模型"]')!.value).toBe("Nanobanana 2.1 稳定版");
     expect(host.querySelector<HTMLSelectElement>('[aria-label="视频模型"]')!.value).toBe("Seedance 2.5 全能参考");
     expect(host.querySelector("textarea")!.compareDocumentPosition(host.querySelector(".ai-agent-models")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(api.send).not.toHaveBeenCalled(); expect(api.quickGenerate).not.toHaveBeenCalled();
   });
-  it("keeps both generation models in the shared toolbar, with Skill and effort under more", async () => {
+  it("keeps generation models and Skill inline in the shared toolbar, with effort under more", async () => {
     prepare(); vi.mocked(api.status).mockResolvedValue({ configured: true, supportedEfforts: ["medium", "high"] } as any); await render();
     const toolbar = host.querySelector(".ai-composer-toolbar")!;
-    for (const selector of ['[aria-label="生图模型"]', '[aria-label="视频模型"]', '[aria-label="添加对话附件"]', '[role="switch"][aria-label="完全访问"]', 'button[type="submit"]']) expect(toolbar.querySelector(selector)).not.toBeNull();
-    for (const label of ["本次对话 Skill", "推理强度"]) expect(toolbar.querySelector(`[aria-label="${label}"]`)!.closest("details")).toBe(toolbar.querySelector(".ai-composer-reasoning"));
+    for (const selector of ['[aria-label="生图模型"]', '[aria-label="视频模型"]', '[aria-label="本次对话 Skill"]', '[aria-label="添加对话附件"]', '[role="switch"][aria-label="完全访问"]', 'button[type="submit"]']) expect(toolbar.querySelector(selector)).not.toBeNull();
+    const videoSelect = toolbar.querySelector('[aria-label="视频模型"]')!;
+    const skillSelect = toolbar.querySelector('[aria-label="本次对话 Skill"]')!;
+    expect(skillSelect.closest("details")).toBeNull();
+    expect(videoSelect.compareDocumentPosition(skillSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(toolbar.querySelector('[aria-label="推理强度"]')!.closest("details")).toBe(toolbar.querySelector(".ai-composer-reasoning"));
     expect(host.querySelector('[aria-label="AI 执行状态"]')!.className).toBe("sr-only");
     expect(api.setFullAccess).not.toHaveBeenCalled();
   });

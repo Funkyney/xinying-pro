@@ -58,6 +58,7 @@ interface ReferenceRow {
   position: number;
   role: ReferenceAsset["role"];
   sha256: string;
+  character_type?: string;
   created_at: string;
 }
 
@@ -318,6 +319,7 @@ export class XinyingDatabase {
         position INTEGER NOT NULL,
         role TEXT NOT NULL DEFAULT 'other',
         sha256 TEXT NOT NULL,
+        character_type TEXT NOT NULL DEFAULT 'unknown',
         created_at TEXT NOT NULL
       );
       CREATE UNIQUE INDEX IF NOT EXISTS idx_reference_position
@@ -473,6 +475,9 @@ export class XinyingDatabase {
       this.db.exec("ALTER TABLE reference_assets ADD COLUMN source_shared_media_id TEXT");
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS idx_reference_shared_media ON reference_assets(source_shared_media_id)");
+    if (!referenceColumns.has("character_type")) {
+      this.db.exec("ALTER TABLE reference_assets ADD COLUMN character_type TEXT NOT NULL DEFAULT 'unknown'");
+    }
 
     const platformPortraitColumns = new Set(
       (this.db.prepare("PRAGMA table_info(platform_portraits)").all() as Array<{ name: string }>).map((column) => column.name),
@@ -635,6 +640,7 @@ export class XinyingDatabase {
       position: row.position,
       role: row.role,
       sha256: row.sha256,
+      characterType: (row.character_type ?? "unknown") as ReferenceAsset["characterType"],
       createdAt: row.created_at,
     };
   }
@@ -846,7 +852,7 @@ export class XinyingDatabase {
     queuedJobs: () =>
       this.db.prepare("SELECT * FROM jobs WHERE status = 'queued' ORDER BY created_at ASC").all() as JobRow[],
     nextQueuedJob: () =>
-      this.db.prepare("SELECT * FROM jobs WHERE status = 'queued' AND (next_retry_at IS NULL OR next_retry_at <= ?) ORDER BY created_at ASC LIMIT 1").get(new Date().toISOString()) as JobRow | undefined,
+      this.db.prepare("SELECT * FROM jobs WHERE status = 'queued' AND (next_retry_at IS NULL OR next_retry_at <= ?) ORDER BY CASE WHEN json_extract(parameters_json, '$.videoReferenceAuthorization') IS NULL THEN 0 ELSE 1 END, created_at ASC LIMIT 1").get(new Date().toISOString()) as JobRow | undefined,
     job: (id: string) => this.db.prepare("SELECT * FROM jobs WHERE id = ?").get(id) as JobRow | undefined,
     events: (jobId: string) =>
       this.db.prepare("SELECT * FROM job_events WHERE job_id = ? ORDER BY id ASC").all(jobId) as EventRow[],

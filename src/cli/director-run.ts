@@ -10,6 +10,7 @@ import { directorBatchApproval, directorManifestDigest, type DirectorBatchApprov
 import { requireGenerationRequestId } from "../core/generation-batch-requests";
 import { manualSnapshotDigest } from "../core/generation-snapshot";
 import { inspectGenerationReceiptTarget } from "../shared/generation-receipt-target";
+import { portraitReviewRecovery, portraitReviewRecoveryMessage } from "../shared/portrait-review-recovery";
 
 const BLOCKING_STATUSES = new Set<JobStatus>(["failed", "needs-login", "needs-human", "cancelled"]);
 
@@ -90,6 +91,10 @@ async function waitForJobs(
     }
     const blocked = jobs.filter((job) => BLOCKING_STATUSES.has(job.status) && !(stage === "generation" && hasConfirmedGenerationReceipt(job)));
     if (blocked.length) {
+      if (stage === "authorization") {
+        const unknown = blocked.find(job => ["upload-unconfirmed", "registration-unconfirmed"].includes(portraitReviewRecovery(job)));
+        if (unknown) throw new AppError("DIRECTOR_AUTHORIZATION_BLOCKED", portraitReviewRecoveryMessage(unknown), blocked.map(compactJob));
+      }
       throw new AppError(
         stage === "authorization" ? "DIRECTOR_AUTHORIZATION_BLOCKED" : "DIRECTOR_SUBMISSION_BLOCKED",
         stage === "authorization" ? "至少一项人物素材授权需要处理" : "至少一条生成任务未能确认提交",
@@ -219,9 +224,15 @@ async function executeDirectorManifest(
   const reusedAuthorizationCount = authorizationJobs.filter((job) => job.status === "completed").length;
   authorizationJobs = authorizationJobs.map((job) => {
     if (job.status !== "needs-human") return job;
+    const recovery = portraitReviewRecovery(job);
+    // A NEW generation batch is not authorization to replay an earlier
+    // upload/registration. Leave its error, timestamps and receipt untouched.
+    if (recovery === "upload-unconfirmed" || recovery === "registration-unconfirmed") return job;
     guard();
     const resumed = service.resumeJob(job.id);
-    service.addJobEvent(job.id, "info", "DIRECTOR_AUTO_RESUMED", "导演自动流程已恢复此前中断的人像授权任务");
+    service.addJobEvent(job.id, "info", "DIRECTOR_AUTO_RESUMED", recovery === "query-only"
+      ? "导演流程仅恢复原审核编号的只读查询，未重新上传或注册"
+      : "导演流程在本次方案授权下恢复未发送的人像准备任务");
     return resumed;
   });
 

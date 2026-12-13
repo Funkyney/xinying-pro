@@ -4,10 +4,11 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { IPC } from "../shared/ipc";
 import type { DirectorRunRequest, Job, PlatformPortraitDeleteProgress, PlatformProjectCreateInput, PlatformResult, PlatformResultSource, PlatformViewBounds, PortraitMetadataInput, ProjectInput, ReferenceRole, ResultReuseInput, SessionState } from "../shared/contracts";
 import { AppError } from "../core/errors";
-import { projectDownloadName } from "../shared/download-naming";
+import { resultDownloadName, resultMediaExtension } from "../shared/download-naming";
 import type { XinyingService } from "../core/service";
 import type { PlatformViewManager } from "./platform-view";
 import type { CodexExtensionManager } from "./codex-extension";
+import type { DshExtensionManager } from "./dsh-extension";
 import type { JobWorker } from "./job-worker";
 import type { TypeSafeService } from "./typesafe-service";
 import type { OfficialMcpService } from "./official-mcp/service";
@@ -23,6 +24,7 @@ import type { ManualGenerationRequest, ProjectUpdateGuard } from "../shared/cont
 import type { AppActivityGate } from "./app-activity";
 import { PORTRAIT_FILE_EXTENSIONS, REFERENCE_FILE_EXTENSIONS, REFERENCE_IMAGE_EXTENSIONS } from "../shared/reference-formats";
 import { WebsiteHistoryService } from "./website-history-service";
+import { AccountGenerationMonitor } from "./account-task-progress";
 import { resultEditLocks } from "./result-edit-locks";
 
 const videoShortcutBridges = new WeakSet<Electron.WebContents>();
@@ -37,6 +39,7 @@ export function registerIpcHandlers(
   officialMcp?: OfficialMcpService,
   activity?: AppActivityGate,
   selectTarget: <T>(action: () => Promise<T>) => Promise<T> = action => action(),
+  dshExtension?: DshExtensionManager,
 ): void {
   // Native Chromium video controls swallow digit keydown events. Forward only
   // candidates; the renderer owns focus/text-field checks and DOM deduplication.
@@ -77,6 +80,17 @@ export function registerIpcHandlers(
   handle(IPC.websiteHistoryCopy, (event: Electron.IpcMainInvokeEvent, projectId: string, sessionId: string, eventId: string, localProjectId?: string, acceptDefaults?: true) => {
     requireHistoryFrame(event); return websiteHistory.copy(projectId, sessionId, eventId, localProjectId, acceptDefaults);
   });
+  const generationProgress = new AccountGenerationMonitor(
+    request => platform.readAccountTaskPage(request),
+    snapshot => {
+      if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+        window.webContents.send(IPC.generationProgressChanged, snapshot);
+      }
+    },
+  );
+  handle(IPC.generationProgressStart, () => generationProgress.start());
+  handle(IPC.generationProgressStop, () => { generationProgress.stop(); });
+  if (typeof window.once === "function") window.once("closed", () => generationProgress.stop());
 
   const readSessionState = (): SessionState => officialMcp ? officialMcp.clientSessionState()
     : { source: "official-mcp", status: "unknown", url: "", reason: "官方 MCP 服务不可用；未查询网页登录态", checkedAt: new Date().toISOString() };
@@ -130,6 +144,24 @@ export function registerIpcHandlers(
     if (!officialMcp) throw new AppError("OFFICIAL_MCP_REQUIRED", "读取模型选项需要官方 MCP 连接，未改走网页");
     return officialMcp.generationCapabilities(mode);
   });
+  handle(IPC.generationModelsStatus, (event: Electron.IpcMainInvokeEvent, ...extra: unknown[]) => {
+    if (!trustedMainFrame(event)) throw new AppError("GENERATION_MODELS_FORBIDDEN", "此页面无权读取本机生成模型目录");
+    if (!officialMcp) throw new AppError("OFFICIAL_MCP_REQUIRED", "官方 MCP 服务不可用；原模型和草稿保留");
+    if (extra.length) throw new AppError("GENERATION_MODELS_INVALID", "模型目录状态不接受额外参数");
+    return officialMcp.generationModelStatus();
+  });
+  handle(IPC.generationModelsRefresh, (event: Electron.IpcMainInvokeEvent, input?: { automatic?: boolean }, ...extra: unknown[]) => {
+    if (!trustedMainFrame(event)) throw new AppError("GENERATION_MODELS_FORBIDDEN", "此页面无权更新本机生成模型目录");
+    if (!officialMcp) throw new AppError("OFFICIAL_MCP_REQUIRED", "官方 MCP 服务不可用；原模型和草稿保留");
+    if (extra.length || input !== undefined && (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "automatic") || input.automatic !== undefined && typeof input.automatic !== "boolean")) throw new AppError("GENERATION_MODELS_INVALID", "模型目录检查参数无效");
+    return officialMcp.refreshGenerationModels(input);
+  });
+  handle(IPC.generationModelsConfigure, (event: Electron.IpcMainInvokeEvent, input: { autoCheck: boolean }, ...extra: unknown[]) => {
+    if (!trustedMainFrame(event)) throw new AppError("GENERATION_MODELS_FORBIDDEN", "此页面无权修改生成模型检查设置");
+    if (!officialMcp) throw new AppError("OFFICIAL_MCP_REQUIRED", "官方 MCP 服务不可用；原模型和草稿保留");
+    if (extra.length || !input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).join() !== "autoCheck" || typeof input.autoCheck !== "boolean") throw new AppError("GENERATION_MODELS_INVALID", "模型自动检查设置无效");
+    return officialMcp.configureGenerationModels(input);
+  });
   handle(IPC.projectsCreate, (_event, input: ProjectInput) => service.createProject(input));
   handle(IPC.projectsUpdate, (_event, id: string, input: Partial<ProjectInput>, guard?: ProjectUpdateGuard) => service.updateProject(id, input, guard));
   handle(IPC.projectsStudioHandoffs, (event: Electron.IpcMainInvokeEvent, id: string, afterSequence: number) => {
@@ -177,7 +209,7 @@ export function registerIpcHandlers(
       properties: single ? ["openFile"] : ["openFile", "multiSelections"],
       filters: [{ name: "心影参考素材", extensions: [...REFERENCE_FILE_EXTENSIONS] }],
     });
-    return result.canceled ? service.listReferences(projectId) : service.prepareMedia(result.filePaths, 2, () => service.addReferences(projectId, result.filePaths));
+    return result.canceled ? service.listReferences(projectId) : service.prepareMedia(result.filePaths, 4, () => service.addReferences(projectId, result.filePaths));
   });
   handle(IPC.referencesPickHistory, async (_event, projectId: string, single = false) => {
     const result = await dialog.showOpenDialog(window, {
@@ -185,7 +217,7 @@ export function registerIpcHandlers(
       properties: single ? ["openFile"] : ["openFile", "multiSelections"],
       filters: [{ name: "心影参考素材", extensions: [...REFERENCE_FILE_EXTENSIONS] }],
     });
-    return result.canceled ? null : service.selectHistoryReferences(projectId, result.filePaths);
+    return result.canceled ? null : service.prepareMedia(result.filePaths, 4, () => service.selectHistoryReferences(projectId, result.filePaths));
   });
   handle(IPC.referencesBatchReplace, async (_event, projectId: string) => {
     const current = service.listReferences(projectId);
@@ -210,7 +242,7 @@ export function registerIpcHandlers(
       cancelId: 1,
       noLink: true,
     });
-    return confirmation.response === 0 ? service.prepareMedia([...orderedPaths, ...current.map(item => item.filePath)], 2, () => service.batchReplaceReferences(projectId, orderedPaths)) : current;
+    return confirmation.response === 0 ? service.prepareMedia([...orderedPaths, ...current.map(item => item.filePath)], 4, () => service.batchReplaceReferences(projectId, orderedPaths)) : current;
   });
   handle(IPC.referencesReorder, (_event, projectId: string, orderedIds: string[]) => service.reorderReferences(projectId, orderedIds));
   handle(IPC.referencesRole, (_event, id: string, role: ReferenceRole) => service.updateReferenceRole(id, role));
@@ -220,7 +252,7 @@ export function registerIpcHandlers(
       properties: ["openFile"],
       filters: [{ name: "心影参考素材", extensions: [...REFERENCE_FILE_EXTENSIONS] }],
     });
-    return result.canceled ? service.database.mapReference(service.database.rows.reference(id)!) : service.prepareMedia(result.filePaths, 2, () => service.replaceReference(id, result.filePaths[0]));
+    return result.canceled ? service.database.mapReference(service.database.rows.reference(id)!) : service.prepareMedia(result.filePaths, 4, () => service.replaceReference(id, result.filePaths[0]));
   });
   handle(IPC.referencesRemove, (_event, id: string) => service.removeReference(id));
 
@@ -233,7 +265,11 @@ export function registerIpcHandlers(
     });
     return result.canceled ? service.listSharedMedia() : service.prepareMedia(result.filePaths, 1, () => service.addSharedMedia(result.filePaths));
   });
-  handle(IPC.sharedMediaAddToProject, (_event, projectId: string, id: string) => service.addSharedMediaToProject(projectId, id));
+  handle(IPC.sharedMediaAddToProject, (_event, projectId: string, id: string) => {
+    const source = service.listSharedMedia().find(item => item.id === id);
+    if (!source) throw new AppError("SHARED_MEDIA_NOT_FOUND", "共享素材已不存在");
+    return service.prepareMedia([source.filePath], 3, () => service.addSharedMediaToProject(projectId, id));
+  });
   handle(IPC.sharedMediaRemoveFromProject, (_event, projectId: string, id: string) => service.removeSharedMediaFromProject(projectId, id));
   handle(IPC.sharedMediaRemove, (_event, id: string) => service.removeSharedMedia(id));
 
@@ -386,11 +422,20 @@ export function registerIpcHandlers(
     const job = service.getJob(id);
     requireOfficialOriginal(job);
     const projectName = job.projectId ? service.getProject(job.projectId).name : "心影生成";
-    const defaultName = projectDownloadName(projectName, ".mp4", { createdAt: job.completedAt ?? job.createdAt });
+    const namingInput = {
+      prompt: job.promptSnapshot || "",
+      name: projectName,
+      mediaKind: job.parameters?.mode === "image-generation" ? "image" as const : "video" as const,
+      outputPath: job.outputPath ?? null,
+      outputUrl: job.outputUrl ?? null,
+      createdAt: job.completedAt ?? job.createdAt,
+      parameters: job.parameters ?? {},
+    };
+    const extension = resultMediaExtension(namingInput);
     const result = await dialog.showSaveDialog(window, {
       title: "保存生成结果",
-      defaultPath: path.join(app.getPath("downloads"), defaultName),
-      filters: [{ name: "视频", extensions: ["mp4", "mov", "webm"] }],
+      defaultPath: availableDownloadPath(path.join(app.getPath("downloads"), resultDownloadName(namingInput, extension))),
+      filters: [namingInput.mediaKind === "image" ? { name: "图片", extensions: ["png", "jpg", "jpeg", "webp"] } : { name: "视频", extensions: ["mp4", "mov", "webm"] }],
     });
     if (result.canceled || !result.filePath) return { downloadStatus: "canceled" };
     return service.downloadJob(id, result.filePath);
@@ -500,10 +545,9 @@ export function registerIpcHandlers(
   handle(IPC.resultsDownload, async (_event, id: string) => {
     const result = await ensureResultDownloadable(id);
     const extension = resultExtension(result);
-    const projectName = service.getProject(result.projectId).name;
     const selected = await dialog.showSaveDialog(window, {
       title: `保存心影${result.mediaKind === "image" ? "图片" : "视频"}素材`,
-      defaultPath: path.join(app.getPath("downloads"), projectDownloadName(projectName, extension, { createdAt: result.createdAt })),
+      defaultPath: availableDownloadPath(path.join(app.getPath("downloads"), resultDownloadName(result, extension))),
       filters: [result.mediaKind === "image" ? { name: "图片", extensions: ["png", "jpg", "jpeg", "webp"] } : { name: "视频", extensions: ["mp4", "mov", "webm"] }],
     });
     return selected.canceled || !selected.filePath ? { downloadStatus: "canceled" } : service.exportResult(id, selected.filePath);
@@ -511,20 +555,20 @@ export function registerIpcHandlers(
   handle(IPC.resultsBatchDownload, async (_event, ids: string[]) => {
     const normalized = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
     if (!normalized.length) throw new Error("请至少选择一个要下载的素材");
-    const selected = await dialog.showOpenDialog(window, { title: `选择 ${normalized.length} 个素材的保存文件夹`, defaultPath: app.getPath("downloads"), properties: ["openDirectory", "createDirectory"] });
+    const remembered = service.batchDownloadDirectory();
+    let defaultDirectory = app.getPath("downloads");
+    try { if (remembered && fs.statSync(remembered).isDirectory()) defaultDirectory = remembered; } catch { /* The chosen folder may have moved; start from Downloads. */ }
+    const selected = await dialog.showOpenDialog(window, { title: `选择 ${normalized.length} 个素材的保存文件夹`, defaultPath: defaultDirectory, properties: ["openDirectory", "createDirectory"] });
     if (selected.canceled || !selected.filePaths[0]) return { downloadStatus: "canceled" };
     const destination = selected.filePaths[0];
+    try { service.rememberBatchDownloadDirectory(destination); } catch { /* A preference write must not block the export. */ }
     const downloaded = [];
-    const projectSequences = new Map<string, number>();
+    const downloadedAt = new Date().toISOString();
     for (const id of normalized) {
       try {
-      await ensureResultDownloadable(id);
-      const result = service.getResult(id);
-      const project = service.getProject(result.projectId);
-      const sequence = (projectSequences.get(project.id) ?? 0) + 1;
-      projectSequences.set(project.id, sequence);
-      const filePath = availableDownloadPath(path.join(destination, projectDownloadName(project.name, resultExtension(result), { createdAt: result.createdAt, index: sequence })));
-      downloaded.push(await service.exportResult(id, filePath));
+        const result = await ensureResultDownloadable(id);
+        const filePath = availableDownloadPath(path.join(destination, resultDownloadName(result, resultExtension(result), downloadedAt)));
+        downloaded.push(await service.exportResult(id, filePath));
       } catch (cause) {
         if (!downloaded.length) throw cause;
         return { downloadStatus: "partial", savedCount: downloaded.length, totalCount: normalized.length };
@@ -553,6 +597,20 @@ export function registerIpcHandlers(
   });
   handle(IPC.platformVisibleState, () => platform.isVisible());
   handle(IPC.platformBounds, (_event, bounds: PlatformViewBounds) => platform.setBounds(bounds));
+  if (dshExtension) {
+    handle(IPC.dshExtensionStatus, (event: Electron.IpcMainInvokeEvent) => {
+      if (!trustedMainFrame(event)) throw new Error("此页面无权读取外部扩展状态");
+      return dshExtension.status();
+    });
+    handle(IPC.dshExtensionInstall, (event: Electron.IpcMainInvokeEvent) => {
+      if (!trustedMainFrame(event)) throw new Error("此页面无权修改外部扩展");
+      return dshExtension.install();
+    });
+    handle(IPC.dshExtensionMobileInstall, (event: Electron.IpcMainInvokeEvent) => {
+      if (!trustedMainFrame(event)) throw new Error("此页面无权安装手机扩展");
+      return dshExtension.installMobile();
+    });
+  }
   handle(IPC.codexExtensionStatus, (event: Electron.IpcMainInvokeEvent) => {
     if (!trustedMainFrame(event)) throw new Error("此页面无权读取外部 Codex 扩展状态");
     return codexExtension.status();

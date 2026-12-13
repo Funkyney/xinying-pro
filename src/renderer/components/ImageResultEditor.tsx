@@ -3,9 +3,10 @@ import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, us
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ArrowDown, ArrowUp, GripVertical, ImagePlus, RefreshCw, Send, Trash2 } from "lucide-react";
-import type { GenerationBatch, GenerationCapabilities, PlatformResult, Project, ReferenceAsset, ResultReuseInput } from "../../shared/contracts";
+import type { GenerationBatch, PlatformResult, Project, ReferenceAsset, ResultReuseInput } from "../../shared/contracts";
 import { resultReferenceReviewKey } from "../../shared/result-reuse";
-import { modelProfile, XINYING_MODEL_PROFILES } from "../../shared/model-profiles";
+import { modelAspectRatios, modelProfile } from "../../shared/model-profiles";
+import { generationModelDisabled, generationModelSuffix, useGenerationModelProfiles } from "../generation-model-store";
 import { clearImageEditDraft, loadImageEditDraft, saveImageEditDraft, type ImageEditDraft } from "../image-result-edit-draft";
 import { userFacingError } from "../interaction";
 import { ImageBackgroundControl } from "./ImageBackgroundControl";
@@ -15,6 +16,8 @@ import { AdvancedGenerationControls } from "./AdvancedGenerationControls";
 import { AI_CHAT_RESULT_MIME, parseChatImageReference, type AiChatImageReference } from "../../shared/ai-chat-references";
 import { imageConstraints, imageFileIssue, imageGenerationIssues, imageNetworkAvailable } from "../../shared/image-generation-constraints";
 import { ImageModelLimits } from "./ImageModelLimits";
+import { GenerationDurationControl } from "./GenerationDurationControl";
+import { useImageCapabilities } from "../hooks/use-image-capabilities";
 
 function ImageReference({ id, reference, label, index, count, disabled, loading, move, replace, remove }: {
   id: string; reference?: ReferenceAsset; label: string; index: number; count: number; disabled: boolean; loading: boolean;
@@ -43,6 +46,7 @@ export function ImageResultEditor({ result, initial, onClose, onSubmitted, onImp
   onImportChatImage?(reference: AiChatImageReference, requestId: string): Promise<ReferenceAsset[]>;
   submission?: { submit(input: ResultReuseInput): Promise<GenerationBatch>; state(requestId: string): Promise<{ batch: GenerationBatch | null; pending: boolean }> };
 }) {
+  const { models } = useGenerationModelProfiles();
   const image = result.mediaKind === "image", title = image ? "图片" : "视频";
   const [loaded] = useState(() => {
     try { return { draft: loadImageEditDraft(localStorage, result, initial), error: "" }; }
@@ -51,13 +55,7 @@ export function ImageResultEditor({ result, initial, onClose, onSubmitted, onImp
   const [draft, setDraft] = useState<ImageEditDraft | null>(loaded.draft);
   const [targets, setTargets] = useState<Project[]>([]);
   const [targetsLoaded, setTargetsLoaded] = useState(false);
-  const [capabilities, setCapabilities] = useState<GenerationCapabilities | null>(null);
-  useEffect(() => {
-    let live = true;
-    if (image && window.xinying.generationCapabilities) void window.xinying.generationCapabilities("image-generation")
-      .then(value => { if (live) setCapabilities(value); }).catch(() => {});
-    return () => { live = false; };
-  }, [image]);
+  const capabilities = useImageCapabilities(image);
   useEffect(() => {
     let live = true;
     const read = window.xinying.projects?.list;
@@ -176,7 +174,8 @@ export function ImageResultEditor({ result, initial, onClose, onSubmitted, onImp
   const limits = image ? imageConstraints(value.modelName, capabilities) : undefined;
   const compatibilityIssues = image ? imageGenerationIssues(value, value.referenceIds.length, capabilities) : [];
   if (limits) for (const id of value.referenceIds) { const ref = references.get(id); if (ref) { const issue = imageFileIssue(ref, limits); if (issue) compatibilityIssues.push(issue); } }
-  const aspectRatios = limits?.aspectRatios ?? profile?.aspectRatios ?? [];
+  const hasFirstFrame = (value.mode === "image-to-video" || value.mode === "first-last-frame") && value.referenceIds.some(id => references.get(id)?.mimeType.startsWith("image/"));
+  const aspectRatios = limits?.aspectRatios ?? modelAspectRatios(profile, value.mode, hasFirstFrame) ?? [];
   const resolutions = limits?.resolutions ?? profile?.resolutions ?? [];
   const catalog = capabilities?.models.find(item => item.name === value.modelName);
   const modelIssue = image ? catalog?.unavailableReason ?? (value.referenceIds.length ? catalog?.localReferenceIssue : undefined)
@@ -228,20 +227,21 @@ export function ImageResultEditor({ result, initial, onClose, onSubmitted, onImp
     </section>
     <section className="result-detail-section"><span className="eyebrow">PARAMETERS</span><h3>生成参数</h3>
       <fieldset className="result-reuse-form" disabled={disabled} aria-label="重新编辑参数">
-        <label>{image ? "图片模型" : "视频模型"}<select aria-label={image ? "图片模型" : "视频模型"} value={value.modelName} onChange={event => change({ modelName: event.target.value })}>{XINYING_MODEL_PROFILES.filter(item => image ? item.outputKind === "image" : item.outputKind !== "image").map(item => <option key={item.name} value={item.name}>{item.name}</option>)}</select></label>
+        <label>{image ? "图片模型" : "视频模型"}<select aria-label={image ? "图片模型" : "视频模型"} value={value.modelName} onChange={event => change({ modelName: event.target.value })}>{!models.some(item => item.name === value.modelName) && <option value={value.modelName} disabled>{value.modelName} · 原选择保留</option>}{models.filter(item => image ? item.outputKind === "image" : item.outputKind !== "image").map(item => <option key={item.name} value={item.name} disabled={generationModelDisabled(item.name)}>{item.name}{generationModelSuffix(item.name)}</option>)}</select></label>
         {!image && <label>生成模式<select aria-label="生成模式" value={value.mode} onChange={event => change({ mode: event.target.value as ResultReuseInput["mode"] })}>{[...new Set([...(profile?.modes ?? []), value.mode])].map(mode => <option key={mode} value={mode}>{{ "text-to-video": "文生视频", "image-to-video": "图生视频", "reference-to-video": "全能参考", "first-last-frame": "首尾帧", "image-generation": "生图" }[mode]}</option>)}</select></label>}
-        <label>比例<select aria-label="比例" value={value.aspectRatio} onChange={event => change({ aspectRatio: event.target.value })}>{!aspectRatios.includes(value.aspectRatio) && <option value={value.aspectRatio} disabled>{value.aspectRatio}（需重选）</option>}{aspectRatios.map(item => <option key={item}>{item}</option>)}</select></label>
-        <label>分辨率<select aria-label="分辨率" value={value.resolution} onChange={event => change({ resolution: event.target.value })}>{!resolutions.includes(value.resolution) && <option value={value.resolution} disabled>{value.resolution}（需重选）</option>}{resolutions.map(item => <option key={item}>{item}</option>)}</select></label>
+        <label>比例<select aria-label="比例" disabled={profile?.parameterSupport?.aspect === false} value={value.aspectRatio} onChange={event => change({ aspectRatio: event.target.value })}>{!aspectRatios.includes(value.aspectRatio) && <option value={value.aspectRatio} disabled>{value.aspectRatio}（原参数保留，需核对）</option>}{aspectRatios.map(item => <option key={item}>{item}</option>)}</select></label>
+        <label>分辨率<select aria-label="分辨率" disabled={profile?.parameterSupport?.resolution === false} value={value.resolution} onChange={event => change({ resolution: event.target.value })}>{!resolutions.includes(value.resolution) && <option value={value.resolution} disabled>{value.resolution}（原参数保留，需核对）</option>}{resolutions.map(item => <option key={item}>{item}</option>)}</select></label>
         <label>独立任务数<input aria-label="独立任务数" type="number" min="1" max="20" value={value.count} onChange={event => change({ count: Number(event.target.value) })} /></label>
         {image ? <ImageBackgroundControl modelName={value.modelName} value={value.imageBackground} capabilities={capabilities} onChange={imageBackground => change({ imageBackground })} /> : <>
-          <label>时长（秒）<input aria-label="时长（秒）" type="number" min={profile?.minDuration ?? 4} max={profile?.maxDuration ?? 30} value={value.duration} onChange={event => change({ duration: Number(event.target.value) })} /></label>
-          <label>视频格式<select aria-label="视频格式" value={value.videoFormat} onChange={event => change({ videoFormat: event.target.value as ResultReuseInput["videoFormat"] })}>{[...new Set([...(profile?.videoFormats ?? []), value.videoFormat])].map(format => <option key={format}>{format}</option>)}</select></label>
-          <label className="result-audio-toggle"><input type="checkbox" checked={value.audioEnabled} onChange={event => change({ audioEnabled: event.target.checked })} />生成声音</label>
+          <label>时长（秒）<GenerationDurationControl profile={profile} value={value.duration} onChange={duration => change({ duration })} /></label>
+          <label>视频格式<select aria-label="视频格式" disabled={profile?.parameterSupport?.videoFormat === false && value.videoFormat === "mp4"} value={value.videoFormat} onChange={event => change({ videoFormat: event.target.value as ResultReuseInput["videoFormat"] })}>{profile?.parameterSupport?.videoFormat === false ? <>{value.videoFormat !== "mp4" && <option value={value.videoFormat} disabled>{value.videoFormat.toUpperCase()}（原参数保留，需核对）</option>}<option value="mp4">模型默认输出</option></> : [...new Set([...(profile?.videoFormats ?? []), value.videoFormat])].map(format => <option key={format}>{format}</option>)}</select></label>
+          <label className="result-audio-toggle"><input type="checkbox" disabled={profile?.controlSupport?.audioEnabled === false} checked={value.audioEnabled} onChange={event => change({ audioEnabled: event.target.checked })} />生成声音</label>
           <AdvancedGenerationControls value={value} onChange={change} />
         </>}
         <label className="result-audio-toggle"><input type="checkbox" checked={value.networkEnabled} disabled={image && !value.networkEnabled && !imageNetworkAvailable(value.modelName, capabilities)} onChange={event => change({ networkEnabled: event.target.checked })} />联网搜索{image && !imageNetworkAvailable(value.modelName, capabilities) && "（当前通道不可开启）"}</label>
         {image && <><p className="result-reuse-note">参考图按所选图片模型的官方规则处理，无需先注册视频角色库；官方内容审核仍生效。</p>
-        <label className="result-audio-toggle"><input type="checkbox" checked={value.promptOptimizer} disabled={!value.promptOptimizer && catalog?.promptOptimizer !== true} onChange={event => change({ promptOptimizer: event.target.checked })} />提示词优化{catalog?.promptOptimizer !== true && "（当前模型未确认支持）"}</label></>}
+        <label className="result-audio-toggle"><input type="checkbox" checked={value.promptOptimizer} disabled={profile?.controlSupport?.promptOptimizer === false || !value.promptOptimizer && catalog?.promptOptimizer !== true} onChange={event => change({ promptOptimizer: event.target.checked })} />提示词优化{profile?.controlSupport?.promptOptimizer === false ? "（仅支持官方默认）" : catalog?.promptOptimizer !== true && "（当前模型未确认支持）"}</label>
+        <AdvancedGenerationControls value={value} onChange={change} showInspiration={false} defaultsOnly /></>}
         <p className="result-reuse-note">在所选目标创建新任务，不改动原结果和工作台。每条出图数量以官方契约为准；审核或参数无法等效传递时停止。</p>
       </fieldset>
       {modelIssue && <p className="result-reuse-note" role="status">{modelIssue}；未上传或自动替换模型。</p>}
@@ -253,7 +253,7 @@ export function ImageResultEditor({ result, initial, onClose, onSubmitted, onImp
     {(draft.attempted || (!ready && !busy)) && !queued && <button className="button secondary" disabled={busy} onClick={() => { void check().catch(cause => setError(userFacingError(cause))); }}>核对本次提交</button>}
     <div className="result-reuse-actions">
       <button className="button ghost" disabled={busy} onClick={onClose}>收起编辑</button>
-      <button className="button primary" disabled={disabled || cacheError || reviewPending || targetChanged || Boolean(modelIssue) || compatibilityIssues.length > 0 || !value.prompt.trim() || !Number.isInteger(value.count) || value.count < 1 || value.count > 20 || value.referenceIds.some(id => !references.has(id))} onClick={() => void submit()}><Send size={16} />{busy ? "正在准备素材与提交…" : `提交生成 ${value.count} 条`}</button>
+      <button className="button primary" disabled={disabled || cacheError || reviewPending || targetChanged || Boolean(modelIssue) || compatibilityIssues.length > 0 || profile?.promptRequired !== false && !value.prompt.trim() || !Number.isInteger(value.count) || value.count < 1 || value.count > 20 || value.referenceIds.some(id => !references.has(id))} onClick={() => void submit()}><Send size={16} />{busy ? "正在准备素材与提交…" : `提交生成 ${value.count} 条`}</button>
       <button className="button ghost image-edit-discard" disabled={disabled || cacheError} onClick={() => void discard()}>放弃草稿</button>
     </div>
     <p className="result-detail-empty">草稿已独立保存在本机；收起或关闭结果后可继续编辑。移除参考图不会删除原文件。</p>

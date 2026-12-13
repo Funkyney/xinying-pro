@@ -151,7 +151,7 @@ body,
 
 .topbar > *,
 .global-tabbar > *,
-.global-nav-popover > * {
+.global-nav-popover:not(.liqui-glass) > * {
   position: relative;
   z-index: 1;
 }
@@ -214,6 +214,7 @@ body,
   gap: var(--ios27-space-2);
 }
 
+.topbar-icon-chip,
 .platform-context-button,
 .connection-chip {
   display: flex;
@@ -229,6 +230,24 @@ body,
   -webkit-backdrop-filter: blur(var(--ios27-glass-blur-small)) saturate(var(--ios27-glass-saturate));
   backdrop-filter: blur(var(--ios27-glass-blur-small)) saturate(var(--ios27-glass-saturate));
   transition: transform .2s var(--ios27-spring-snappy), background-color .2s ease, border-color .2s ease;
+}
+
+.topbar-icon-chip {
+  flex: 0 0 auto;
+  width: var(--ios27-control-height);
+  height: var(--ios27-control-height);
+  padding: 0;
+  justify-content: center;
+  color: var(--ios27-secondary-label);
+}
+
+.topbar-icon-chip:hover:not(:disabled) {
+  color: var(--ios27-label);
+}
+
+.topbar-icon-chip:disabled {
+  opacity: .45;
+  cursor: not-allowed;
 }
 
 .platform-context-button {
@@ -805,14 +824,6 @@ body,
   color: var(--ios27-accent-strong);
 }
 
-.global-tabbar.compact {
-  width: 248px;
-}
-
-.global-tabbar.compact .global-tab-item > span {
-  display: none;
-}
-
 .global-tabbar .global-director-slot {
   position: absolute;
   z-index: 2;
@@ -1081,7 +1092,7 @@ body,
     grid-template-columns: minmax(0, 1fr) 80px minmax(0, 1fr);
   }
 
-  .global-tabbar:not(.compact) .global-tab-item {
+  .global-tabbar .global-tab-item {
     padding: 0 3px;
     flex-direction: column;
     gap: 3px;
@@ -1195,6 +1206,7 @@ body,
 }
 
 @media (hover: hover) and (pointer: fine) {
+  .topbar-icon-chip:hover:not(:disabled),
   .platform-context-button:hover,
   .connection-chip:hover,
   .dashboard-page .button:hover:not(:disabled),
@@ -1202,6 +1214,7 @@ body,
     background-color: rgba(255, 255, 255, .82);
   }
 
+  :root[data-theme="dark"] .topbar-icon-chip:hover:not(:disabled),
   :root[data-theme="dark"] .platform-context-button:hover,
   :root[data-theme="dark"] .connection-chip:hover,
   :root[data-theme="dark"] .dashboard-spaces .button.ghost:hover:not(:disabled),
@@ -1228,6 +1241,7 @@ body,
   }
 }
 
+.topbar-icon-chip:active:not(:disabled),
 .platform-context-button:active,
 .connection-chip:active,
 .dashboard-page .button:active:not(:disabled),

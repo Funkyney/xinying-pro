@@ -18,6 +18,6 @@ export function ImageBackgroundControl({ modelName, value, onChange, capabilitie
       {unsupported && <option value={selected} disabled>{imageBackgroundLabel(selected)}（当前模型不支持）</option>}
       {options.map(option => <option key={option} value={option}>{imageBackgroundLabel(option)}</option>)}
     </select>
-    <small id={`${id}-note`}>{unsupported ? "已保留原设置，请明确选择；不会自动关闭透明背景。" : selected === "transparent" ? "请求带透明通道的原图；不是白底预览或仅在提示词中描述透明。" : "提交时复核官方模型契约；模型默认不额外传背景参数。"}</small>
+    <small id={`${id}-note`} className={!unsupported && selected !== "transparent" ? "sr-only" : undefined}>{unsupported ? "已保留原设置，请明确选择；不会自动关闭透明背景。" : selected === "transparent" ? "请求带透明通道的原图；不是白底预览或仅在提示词中描述透明。" : "提交时复核官方模型契约；模型默认不额外传背景参数。"}</small>
   </label>;
 }

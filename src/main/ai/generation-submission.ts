@@ -15,6 +15,8 @@ import { generationRequestIdentity, inspectGenerationReceiptTarget } from "../..
 import { webCompatibilitySession } from "../../shared/web-compatibility-session";
 import { knownOfficialReceiptQuery } from "../../shared/official-receipt-inspection";
 import { canRepeatAiGenerationSubmission } from "../../shared/ai-generation-repeat";
+import { usesDirectImageReferences } from "../../shared/generation-options";
+import { portraitReviewRecovery, portraitReviewRecoveryMessage } from "../../shared/portrait-review-recovery";
 
 type ExecutionOptions = Pick<DirectorRunOptions, "ensureAppReady" | "syncPortraits" | "sleep" | "timeoutMs">;
 const pending = new Set(["queued", "submitting", "running", "needs-human", "needs-login"]);
@@ -189,7 +191,31 @@ export class AiGenerationSubmissionService {
   /** Rechecked by the worker at dispatch, including after a process restart.
    * Immutable queued jobs do not follow later workbench edits. */
   assertJobAllowed(job: Job): void {
-    for (const { submission, plan } of this.store.submissionsForJob(job.id)) {
+    const associations = this.store.submissionsForJob(job.id);
+    if (job.kind === "portrait-review") {
+      const recovery = portraitReviewRecovery(job);
+      // The official executor rechecks this guard AFTER persisting its own
+      // in-flight checkpoint. Do not revoke that still-live approved write.
+      // Starting an old checkpoint is separately prohibited by resumeJob and
+      // the official executor's first-line unknown-receipt gate.
+      if (job.status !== "submitting" && (recovery === "upload-unconfirmed" || recovery === "registration-unconfirmed")) {
+        throw new AppError(recovery === "upload-unconfirmed" ? "OFFICIAL_UPLOAD_UNKNOWN" : "OFFICIAL_PORTRAIT_SUBMISSION_UNKNOWN", portraitReviewRecoveryMessage(job));
+      }
+    }
+    // Early video authorization is owned by the fresh reference-use action,
+    // not by an old AI generation batch that merely observes the same review.
+    if (this.core.videoAuthorizations.assertAllowed(job)) return;
+    // A shared portrait review can have several HISTORICAL observers. Only
+    // one currently executing, explicitly approved plan may own a new write;
+    // old observers neither grant permission nor veto this current owner.
+    const owners = job.kind === "portrait-review" ? associations.filter(({ submission }) => {
+      const owner = this.active.get(submission.id);
+      return owner && !owner.abort.signal.aborted && submission.status === "running";
+    }) : associations;
+    if (job.kind === "portrait-review" && associations.length && owners.length !== 1) {
+      throw new AppError("AI_SUBMISSION_PERMISSION_CHANGED", "此人像准备任务没有唯一的当前方案授权；未上传或注册，请通过当前方案发起新的明确生成请求");
+    }
+    for (const { submission, plan } of owners) {
       try {
         const owner = this.active.get(submission.id);
         if (!owner || owner.abort.signal.aborted || this.closing || submission.status !== "running") throw new Error("本次授权执行已结束或 APP 已重启，须先核对原任务，不能自动恢复上传或付费提交");
@@ -199,6 +225,17 @@ export class AiGenerationSubmissionService {
         }
         this.uploadPermission(plan, submission.uploadConsent);
         if (job.projectId !== submission.target.localProjectId || job.parameters.platformUrl !== submission.target.platformUrl) throw new Error("任务项目或会话与批准的方案不一致");
+        if (job.kind === "portrait-review") {
+          const reference = job.references[0];
+          const directImages = usesDirectImageReferences({ ...plan.project, ...plan.manifest.settings });
+          const sources = plan.manifest.materials.filter(material => material.kind === "file"
+            && plan.sources.some(source => source.path === material.path)
+            && (material.containsPerson === true || material.authorizeAsPortrait === true || material.role === "character" || material.characterType === "real-person"));
+          if (job.references.length !== 1 || !reference || reference.mimeType.startsWith("image/") && directImages
+            || !sources.some(material => material.kind === "file" && this.core.mediaAnalysisCache([material.path]).some(source => source.sha256 === reference.sha256 && source.mimeType === reference.mimeType))) {
+            throw new Error("原人像审核素材与当前方案明确授权的文件不一致，未沿用历史批次的上传许可");
+          }
+        }
         if (job.kind === "generation" && (job.promptSnapshot !== plan.manifest.prompt || job.parameters.directorRunKey !== submission.requestId)) throw new Error("任务内容与批准的生成方案不一致");
         if (job.kind === "generation" && (job.parameters.modelName !== (plan.manifest.settings?.modelName ?? plan.project.modelName)
           || job.parameters.mode !== (plan.manifest.settings?.mode ?? plan.project.mode))) throw new Error("任务模型或生成模式与批准的方案不一致，禁止自动更换模型");
@@ -313,6 +350,9 @@ export class AiGenerationSubmissionService {
         const reviews = value.authorizationJobIds.map(jobId => this.core.getJob(jobId));
         next.status = jobs.length || reviews.some(job => pending.has(job.status)) ? "attention" : "failed";
         next.error ||= "上次流程已中断或尚无完整提交回执，原任务保留且不会自动重发；可按当前方案重新生成独立批次";
+        const unknownReview = !jobs.length && value.stage === "authorizing" && reviews.find(job =>
+          ["upload-unconfirmed", "registration-unconfirmed"].includes(portraitReviewRecovery(job)));
+        if (unknownReview) next.error = portraitReviewRecoveryMessage(unknownReview);
       }
     }
     const unconfirmed = jobs.filter(job => !hasConfirmedGenerationReceipt(job));

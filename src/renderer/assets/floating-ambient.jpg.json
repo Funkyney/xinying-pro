@@ -1,0 +1,8 @@
+{
+  "source": "prototypes/floating-studio-20261213/public/assets/coast.jpg",
+  "origin": "Approved prototype coast photograph: https://images.unsplash.com/photo-1475924156734-496f6cac6ec1 ; mapped by prototypes/opensource-suite-20261213/src/data.ts, then locally cropped from its rendered photo area",
+  "licenseNotice": "public/third-party/floating-ambient-NOTICE.txt",
+  "sha256": "3bd5dcb098949de6413066d4f7fd02ec0d23d1b3ac094c1402961c151d341a2c",
+  "purpose": "Shared low-opacity blurred ambient wallpaper matching the approved board, not a crop of the rendered UI",
+  "newGenerationOrDownload": false
+}

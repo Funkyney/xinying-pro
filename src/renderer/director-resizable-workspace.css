@@ -1,0 +1,113 @@
+/* Layout transport only. The real chat/dock and their existing hidden/inert
+ * editing panes are never cloned, moved into new business state or animated. */
+.ai-director-page .ai-workspace.ai-workspace-docked > .director-resizable-workspace {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ai-director-page :is(.director-resizable-chat, .director-resizable-dock) {
+  min-width: 0;
+  min-height: 0;
+}
+
+.ai-director-page .director-resizable-chat {
+  display: flex;
+  flex-direction: column;
+}
+
+.ai-director-page .director-resizable-chat > .ai-chat {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--director-canvas);
+}
+
+.ai-director-page .director-resizable-dock > .ai-director-dock {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+  background: var(--director-panel);
+}
+
+.ai-director-page .director-panels-separator {
+  position: relative;
+  min-height: 0;
+  outline: none;
+  border: 0;
+  background: transparent;
+  cursor: col-resize;
+}
+
+.ai-director-page .director-panels-separator::after {
+  content: "";
+  position: absolute;
+  top: 30%;
+  bottom: 30%;
+  left: calc(50% - 1px);
+  width: 2px;
+  border-radius: 2px;
+  background: var(--director-line);
+  opacity: 0;
+}
+
+.ai-director-page .director-panels-separator:is(:hover, :focus-visible, [data-separator="active"])::after {
+  opacity: 1;
+  background: var(--director-blue);
+}
+
+.ai-director-page .director-panels-separator[aria-disabled="true"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+@media (min-width: 1191px) {
+  .ai-director-page .ai-workspace.ai-workspace-docked[data-history-collapsed="false"]:not([data-history-portaled]) > .director-resizable-workspace {
+    grid-column: 2 / -1;
+  }
+}
+
+/* Equivalent material boundaries for the two stable Panel content wrappers.
+ * Existing direct-child selectors remain intact for the non-panel fallback. */
+@media (min-width: 901px) {
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .director-resizable-chat > .ai-chat {
+    border: 1px solid color-mix(in srgb, var(--director-line) 60%, transparent);
+    border-top-color: color-mix(in srgb, white 55%, var(--director-line));
+    border-radius: 19px;
+    background: var(--director-canvas);
+    box-shadow: 0 8px 24px #223d6010;
+    overflow: hidden;
+  }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .director-resizable-dock > .ai-director-dock {
+    border: 1px solid var(--director-line);
+    border-top-color: color-mix(in srgb, white 55%, var(--director-line));
+    border-radius: 19px;
+    background: var(--director-panel);
+    box-shadow: 0 10px 30px #223d6010, inset 0 1px 0 #ffffff50;
+    backdrop-filter: blur(24px) saturate(135%);
+    -webkit-backdrop-filter: blur(24px) saturate(135%);
+  }
+}
+
+@media (max-width: 780px) {
+  .ai-director-page .director-resizable-workspace[data-director-overlay] .director-resizable-dock > .ai-director-dock {
+    border: 1px solid var(--director-line);
+    border-radius: 14px;
+    background: var(--director-canvas);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .ai-director-page .director-resizable-dock > .ai-director-dock,
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .director-resizable-dock > .ai-director-dock {
+    background: var(--director-canvas);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

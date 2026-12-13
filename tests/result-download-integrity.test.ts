@@ -109,4 +109,24 @@ describe("result-library and job downloads publish only verified originals", () 
     expect(fs.readFileSync(destination)).toEqual(video);
     expect(core.getResult(`job:${jobId}`).outputUrl).toBe(preview.replace("_720p", ""));
   });
+  it("uses lightweight PK rechecks during chunked streaming instead of re-running full getResult scans", async () => {
+    const getResultSpy = vi.spyOn(core, "getResult");
+    const chunks = [video, Buffer.alloc(16 * 1024, 1), Buffer.alloc(16 * 1024, 2), Buffer.alloc(16 * 1024, 3)];
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        for (const chunk of chunks) {
+          controller.enqueue(chunk);
+          await new Promise(resolve => setTimeout(resolve, 220));
+        }
+        controller.close();
+      },
+    });
+    const totalLength = chunks.reduce((sum, item) => sum + item.length, 0);
+    const fetcher = vi.fn(async () => new Response(stream, { headers: { "content-type": "video/mp4", "content-length": String(totalLength) } }));
+    vi.stubGlobal("fetch", fetcher);
+    await core.exportResult(resultId, destination);
+    // Initial lookup + final post-download refresh only; never once per 200ms chunk.
+    expect(getResultSpy.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(fs.statSync(destination).size).toBe(totalLength);
+  });
 });

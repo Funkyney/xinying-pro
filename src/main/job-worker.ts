@@ -211,6 +211,7 @@ export class JobWorker {
     this.processing = true;
     let job = queuedJob;
     try {
+      this.service.videoAuthorizations.assertAllowed(job);
       this.assertSubmissionAllowed(job);
       const portraitBatch = this.queuedPortraitBatch(job);
       if (portraitBatch.length > 1) {
@@ -302,6 +303,9 @@ export class JobWorker {
     for (const candidate of queued.slice(start)) {
       if (batch.length >= PORTRAIT_SUBMISSION_BATCH_SIZE) break;
       if (candidate.kind !== "portrait-review") break;
+      // Early background work yields after one video so a newly requested
+      // generation can take the channel before unrelated references.
+      if (batch.length && (first.parameters.videoReferenceAuthorization || candidate.parameters.videoReferenceAuthorization)) break;
       if (candidate.recoveryState !== "none" || candidate.retryCount > 0 || candidate.platformTaskId) break;
       if (candidate.nextRetryAt && candidate.nextRetryAt > now) break;
       if (candidate.projectId !== first.projectId
@@ -519,7 +523,7 @@ export class JobWorker {
       completedAt: new Date().toISOString(),
     });
     if (job.kind === "portrait-review" && job.portraitId) {
-      this.service.updatePortraitReviewState(job.portraitId, "rejected", decision.message);
+      this.service.updatePortraitReviewState(job.portraitId, decision.code === "OFFICIAL_PORTRAIT_REVIEW_REJECTED" ? "rejected" : "local", decision.message);
     }
     this.service.addJobEvent(job.id, "error", decision.code, decision.message, {
       category: decision.category,
@@ -534,7 +538,10 @@ export class JobWorker {
     // engine. An early unclassified error must not enter legacy web recovery.
     // No documented idempotency key: neither generic recovery nor an AI advisor
     // may replay a possibly paid request or switch execution channels.
-    return { action: ["PLATFORM_TASK_FAILED", "OFFICIAL_PORTRAIT_REVIEW_REJECTED"].includes(failure.code) ? "fail" : "manual",
+    const localPortraitPreflight = job.kind === "portrait-review"
+      && ["OFFICIAL_PORTRAIT_VIDEO_CONSTRAINT", "OFFICIAL_PORTRAIT_VIDEO_INVALID"].includes(failure.code)
+      && !job.platformTaskId && !job.parameters.officialPortraitAttempt && !job.parameters.officialPortraitReceipt && !job.parameters.officialUploadPending;
+    return { action: localPortraitPreflight || ["PLATFORM_TASK_FAILED", "OFFICIAL_PORTRAIT_REVIEW_REJECTED"].includes(failure.code) ? "fail" : "manual",
       category: failure.code === "OFFICIAL_AUTH_REQUIRED" || failure.reason === "login" ? "login" : "human-approval",
       code: failure.code, message: failure.message, delayMs: 0, maxAttempts: 0, source: "rules" };
   }

@@ -40,7 +40,7 @@ export function mergeAiMessages(current: AiMessage[], incoming: AiMessage[]): Ai
   const messages = new Map(current.map(message => [message.id, message]));
   for (const message of incoming) {
     const previous = messages.get(message.id);
-    if (!previous || message.generationDelivery && (message.generationDelivery.revision > (previous.generationDelivery?.revision ?? 0)) || previous.status === "streaming" && (message.status !== "streaming" || !previous.text.startsWith(message.text))) messages.set(message.id, message);
+    if (!previous || message.generationDelivery && (message.generationDelivery.revision > (previous.generationDelivery?.revision ?? 0)) || previous.status === "streaming" && (message.status !== "streaming" || !previous.text.startsWith(message.text))) messages.set(message.id, message.harness ? message : previous?.harness ? { ...message, harness: previous.harness } : message);
     else if (message.planDelivery && message.planDelivery.revision > (previous.planDelivery?.revision ?? 0)) messages.set(message.id, { ...previous, planDelivery: message.planDelivery });
     else if (message.quickGeneration && (message.quickGeneration.revision ?? 0) > (previous.quickGeneration?.revision ?? 0)) messages.set(message.id, { ...previous, quickGeneration: message.quickGeneration });
   }
@@ -69,6 +69,24 @@ export function applyAiConversationEvent(detail: AiConversationDetail, event: Ai
     ...(event.execution.revision === 1 && event.execution.status === "running" ? { activity: { stage: "", error: "" } } : {}) };
   else if (event.type === "stage") next = { ...detail, activity: { error: detail.activity?.error ?? "", stage: event.label } };
   else if (event.type === "error") next = { ...detail, activity: { stage: detail.activity?.stage ?? "", error: event.message } };
+  else if (event.type === "thinking-delta") {
+    next = { ...detail, messages: detail.messages.map(message => {
+      if (message.id !== event.messageId) return message;
+      const harness = message.harness ?? { engine: "harness" as const };
+      return { ...message, harness: { ...harness, thinking: (harness.thinking ?? "") + event.text } };
+    }) };
+  } else if (event.type === "tool-trace") {
+    next = { ...detail, messages: detail.messages.map(message => {
+      if (message.id !== event.messageId) return message;
+      const harness = message.harness ?? { engine: "harness" as const };
+      const existing = harness.toolCalls ?? [];
+      const idx = existing.findIndex(item => item.id === event.trace.id);
+      const toolCalls = idx >= 0 ? existing.map((item, i) => i === idx ? event.trace : item) : [...existing, event.trace];
+      return { ...message, harness: { ...harness, toolCalls } };
+    }) };
+  } else if (event.type === "harness-state") {
+    next = { ...detail, harnessState: event.state };
+  }
   return event.sequence === undefined ? next : { ...next, eventSequence: event.sequence };
 }
 
@@ -92,5 +110,6 @@ export function mergeAiConversationRead(current: AiConversationDetail | null, re
     generationPlan: current.generationPlan && (!received.generationPlan || current.generationPlan.revision >= received.generationPlan.revision) ? current.generationPlan : received.generationPlan,
     generationSubmission: mergeAiGenerationSubmission(previous, incoming, newerEvents),
     eventSequence: Math.max(current.eventSequence ?? -1, received.eventSequence ?? -1), activity: newerEvents ? current.activity : received.activity,
+    harnessState: newerEvents && current.harnessState ? current.harnessState : (received.harnessState ?? current.harnessState),
   };
 }

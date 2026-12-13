@@ -13,8 +13,9 @@ describe("image generation rules shared across editors", () => {
     const value = { ...settings, modelName: model.model_name, aspectRatio: params.aspect.default, resolution: params.resolution.default };
     expect(imageGenerationIssues(value, 0)).toEqual([]);
     expect(imageGenerationIssues(value, live.maxReferences + 1).join()).toContain(`最多 ${live.maxReferences}`);
-    const expected = model.model_name.startsWith("MidJourney") ? 1 : 0;
-    expect(imageGenerationIssues(value, live.maxReferences)).toHaveLength(expected);
+    // Explicit maxSize:null uses the official proxy's verified 500 MB ceiling;
+    // it is not an absent upload declaration or a blanket local-upload ban.
+    expect(imageGenerationIssues(value, live.maxReferences)).toHaveLength(0);
     expect(imageGenerationIssues(value, live.maxReferences, undefined, 0)).toEqual([]); // verified cloud references are not local uploads
     if (live.maxFileSizeMB !== null) {
       expect(imageFileIssue({ name: "a.png", fileSize: live.maxFileSizeMB * 1024 * 1024 }, live)).toBeUndefined();
@@ -31,6 +32,16 @@ describe("image generation rules shared across editors", () => {
     const capabilities = { models: [{ name: settings.modelName, imageConstraints: { ...imageConstraints(settings.modelName)!, maxReferences: 2, resolutions: ["1K"] } }], inspirations: {} } as GenerationCapabilities;
     expect(imageGenerationIssues(settings, 3, capabilities).join()).toContain("最多 2");
     expect(imageGenerationIssues(settings, 0, capabilities).join()).toContain("2K");
+  });
+  it("distinguishes an explicit null model upload maximum from a missing upload declaration", () => {
+    const model = structuredClone(officialImageModels20261207.find(item => item.model_name === "MidJourney V7")!);
+    expect(officialImageConstraints(model)?.maxFileSizeMB).toBe(500);
+    delete model.function_list[0].inputConfig.imageValidation.maxSize;
+    const unknown = officialImageConstraints(model)!;
+    expect(unknown.maxFileSizeMB).toBeNull();
+    const capabilities = { models: [{ name: model.model_name, imageConstraints: unknown, localReferenceIssue: "官方未声明本地上传上限" }], inspirations: {} } as GenerationCapabilities;
+    expect(imageGenerationIssues({ ...settings, modelName: model.model_name, aspectRatio: "1:1", resolution: "1K" }, 1, capabilities).join()).toContain("未声明");
+    expect(imageGenerationIssues({ ...settings, modelName: model.model_name, aspectRatio: "1:1", resolution: "1K" }, 0, capabilities)).toEqual([]);
   });
   it("does not confuse catalog network support, a fixed default and a usable switch", () => {
     const base = { name: "Nanobanana 2.1 稳定版", autoPortraitAudit: false, promptOptimizer: false, draftMode: false, smartBalance: false, inspiration: false };

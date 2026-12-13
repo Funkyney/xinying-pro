@@ -6,7 +6,7 @@ import { bundledCodexBinary } from "./security";
 import { CodexRpc, type RpcProcess } from "./rpc";
 import { assertNoManagedRecoveryHold } from "../../core/recovery-hold";
 
-export interface AiRuntimeConnection { baseUrl: string; token: string; toolsEnabled?: boolean }
+export interface AiRuntimeConnection { baseUrl: string; token: string; toolsEnabled?: boolean; model?: string }
 export class AiRuntime {
   constructor(private readonly stateRoot: string, private readonly resolveBinary = bundledCodexBinary) {}
   available(): boolean { try { return fs.existsSync(this.resolveBinary()); } catch { return false; } }
@@ -21,7 +21,7 @@ export class AiRuntime {
     fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
     for (const directory of [profileRoot, path.join(profileRoot, "AppData", "Roaming"), path.join(profileRoot, "AppData", "Local")]) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     const overrides: Record<string, unknown> = {
-      model: AI_MODEL, model_provider: "xinying_pro", approval_policy: "on-request", sandbox_mode: "read-only",
+      model: connection.model ?? AI_MODEL, model_provider: "xinying_pro", approval_policy: "on-request", sandbox_mode: "read-only",
       "model_providers.xinying_pro.name": "心影Pro API bridge",
       "model_providers.xinying_pro.base_url": connection.baseUrl,
       "model_providers.xinying_pro.env_key": "XINYING_AI_SESSION_KEY",

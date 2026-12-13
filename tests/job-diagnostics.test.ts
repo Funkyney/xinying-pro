@@ -104,6 +104,17 @@ describe("portable job diagnostic projection", () => {
     p.officialPortraitReceipt.actor = "changed";
     expect(buildJobDiagnosticReport(job(p, { kind: "portrait-review" }), []).submission.state).toBe("authorization-unconfirmed");
   });
+  it("retains the exact already-uploaded portrait material number and recognized rejection code, not its name or request", () => {
+    const report = buildJobDiagnosticReport(job({ officialPortraitAttempt: { state: "sending", materialId: 2161900, kind: "video",
+      body: { items: [{ display_name: "PRIVATE_NAME" }] } } }, { kind: "portrait-review", status: "needs-human", errorCode: "OFFICIAL_MCP_REJECTED" }), []);
+    expect(report.task).toMatchObject({ errorCode: "OFFICIAL_MCP_REJECTED", unrecognizedErrorCode: false });
+    expect(report.snapshot.inputs).toEqual([{ slot: "video", position: 0, source: "material", materialId: 2161900 }]);
+    expect(report.submission).toMatchObject({ state: "authorization-unconfirmed", mayHaveSubmitted: true, automaticResubmitAllowed: false });
+    expect(JSON.stringify(report)).not.toContain("PRIVATE_NAME");
+    const corrupt = buildJobDiagnosticReport(job({ officialAttempt: { body: { image: Array.from({ length: 200 }, () => ({ material_id: 1 })) } },
+      officialPortraitAttempt: { materialId: 2161900, kind: "video" } }, { kind: "portrait-review" }), []);
+    expect(corrupt.snapshot.inputs).toHaveLength(200); expect(corrupt.snapshot.inputListTruncated).toBe(true);
+  });
 });
 
 describe("diagnostics core service is read-only", () => {

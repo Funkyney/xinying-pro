@@ -1,0 +1,723 @@
+/*
+ * Liquid Glass desktop presentation for real secondary pages.
+ * Styling only: existing DOM, handlers, grid sizing, media fit, status semantics,
+ * pagination, batch actions and permission/confirmation states remain intact.
+ * Import after legacy page styles; mobile-iphone.css remains the final layer.
+ */
+@media (min-width: 900px) {
+  :root[data-ui="liquid"] :is(.results-page, .jobs-page, .platform-projects-page, .connection-settings, .codex-extension-page, .typesafe-settings-page, .page-stage-portraits) {
+    color: var(--ui-ink, var(--ios27-label));
+  }
+
+  :root[data-ui="liquid"] :is(.results-page, .jobs-page, .platform-projects-page, .connection-settings, .codex-extension-page, .typesafe-settings-page, .page-stage-portraits) .page-heading {
+    align-items: flex-start;
+    gap: 20px;
+    margin-bottom: 25px;
+  }
+
+  :root[data-ui="liquid"] :is(.results-page, .jobs-page, .platform-projects-page, .connection-settings, .codex-extension-page, .typesafe-settings-page, .page-stage-portraits) .page-heading h1 {
+    color: var(--ui-ink, var(--ios27-label));
+    font-size: clamp(23px, 1.8vw, 28px);
+    line-height: 1.22;
+    font-weight: 580;
+    letter-spacing: -.035em;
+  }
+
+  :root[data-ui="liquid"] :is(.results-page, .jobs-page, .platform-projects-page, .connection-settings, .codex-extension-page, .typesafe-settings-page, .page-stage-portraits) .page-heading p {
+    max-width: 780px;
+    color: var(--ui-muted, var(--muted));
+    font-size: 12px;
+    line-height: 1.75;
+  }
+
+  :root[data-ui="liquid"] :is(.results-page, .jobs-page, .platform-projects-page, .connection-settings, .codex-extension-page, .typesafe-settings-page, .page-stage-portraits) .eyebrow {
+    color: var(--ui-dim, var(--muted));
+    font-size: 9px;
+    font-weight: 500;
+    letter-spacing: .14em;
+  }
+
+  :root[data-ui="liquid"] :is(.results-page, .jobs-page, .platform-projects-page, .connection-settings, .codex-extension-page, .typesafe-settings-page, .page-stage-portraits) .panel {
+    border-color: var(--ui-line, var(--line));
+    border-radius: 15px;
+    background: var(--ui-panel, var(--surface));
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] :is(.results-page, .jobs-page, .platform-projects-page, .connection-settings, .codex-extension-page, .typesafe-settings-page, .page-stage-portraits) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) {
+    border-color: var(--ui-line, var(--line));
+    border-radius: 9px;
+    color: var(--ui-ink, var(--ios27-label));
+    background: var(--ui-raised, var(--surface-2));
+    box-shadow: none;
+    font-size: 12px;
+  }
+
+  :root[data-ui="liquid"] :is(.results-page, .jobs-page, .platform-projects-page, .connection-settings, .page-stage-portraits) :is(input, select, textarea):focus-visible {
+    outline: 2px solid var(--ui-accent, #147df4);
+    outline-offset: 2px;
+  }
+
+  /* Result library: one quiet source selector, compact filters, legible media. */
+  :root[data-ui="liquid"] :is(.results-page, .jobs-page, .platform-projects-page, .connection-settings, .codex-extension-page, .typesafe-settings-page, .page-stage-portraits) .button.primary:not(.danger),
+  :root[data-ui="liquid"] .results-page .result-library-sync > .button.primary:not(.danger) {
+    color: var(--ui-on-accent);
+    border-color: var(--ui-primary);
+    background: var(--ui-primary);
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] .results-page .heading-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 9px;
+  }
+
+  :root[data-ui="liquid"] .results-page .result-project-picker-trigger {
+    border-color: var(--ui-line, var(--line));
+    color: var(--ui-ink, var(--ios27-label));
+    background: var(--ui-raised, var(--surface-2));
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] .results-page .result-project-picker-trigger[aria-expanded="true"] {
+    border-color: var(--ui-accent, #147df4);
+    background: var(--ui-panel, var(--surface));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--ui-accent, #147df4) 15%, transparent);
+  }
+
+  :root[data-ui="liquid"] .results-page .result-project-picker-item {
+    color: var(--ui-ink, var(--ios27-label));
+  }
+
+  :root[data-ui="liquid"] .results-page .result-project-picker-item.is-active {
+    border-color: color-mix(in srgb, var(--ui-accent, #147df4) 20%, transparent);
+    color: var(--ui-accent, #147df4);
+    background: var(--ui-accent-soft, rgb(20 125 244 / .08));
+  }
+
+  :root[data-ui="liquid"] .results-page .result-project-picker-check {
+    color: var(--ui-accent, #147df4);
+  }
+
+  :root[data-ui="liquid"] .results-page .result-batch-bar .button.secondary:not(.danger),
+  :root[data-ui="liquid"] .results-page .result-card-actions .button.secondary.full:not(.danger) {
+    border-color: var(--ui-line, var(--line));
+    color: var(--ui-ink, var(--ios27-label));
+    background: var(--ui-raised, var(--surface-2));
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] .results-page .result-source-tabs {
+    gap: 3px;
+    padding: 4px;
+    border: 1px solid var(--ui-line, var(--line));
+    border-radius: 24px;
+    background: var(--ui-raised, var(--surface-2));
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] .results-page .result-source-tabs button {
+    min-height: 35px;
+    border-radius: 20px;
+    border-color: transparent;
+    color: var(--ui-muted, var(--muted));
+    background: transparent;
+    font-size: 12px;
+    font-weight: 500;
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] .results-page .result-source-tabs button.active {
+    border-color: var(--ui-soft-line, var(--line));
+    color: var(--ui-ink, var(--ios27-label));
+    background: var(--ui-panel, var(--surface));
+    box-shadow: 0 1px 5px rgb(0 0 0 / .045);
+  }
+
+  :root[data-ui="liquid"] .results-page .result-source-tabs button strong {
+    color: var(--ui-muted, var(--muted));
+    background: var(--ui-raised, var(--surface-2));
+    font-weight: 500;
+  }
+
+  :root[data-ui="liquid"] :is(.result-review-toolbar, .result-batch-bar, .job-toolbar, .job-management-bar) {
+    padding: 12px 14px;
+    gap: 12px;
+    border-color: var(--ui-line, var(--line));
+    background: var(--ui-panel, var(--surface));
+    border-radius: 13px;
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] :is(.results-page, .jobs-page) .result-filter-chips button,
+  :root[data-ui="liquid"] .shared-library-tabs > button {
+    min-height: 32px;
+    padding-inline: 11px;
+    border-color: transparent;
+    border-radius: 18px;
+    color: var(--ui-muted, var(--muted));
+    background: transparent;
+    box-shadow: none;
+    font-size: 11px;
+    font-weight: 450;
+  }
+
+  :root[data-ui="liquid"] :is(.results-page, .jobs-page) .result-filter-chips button.active,
+  :root[data-ui="liquid"] .shared-library-tabs > button.active {
+    border-color: color-mix(in srgb, var(--ui-accent, #147df4) 15%, transparent);
+    color: var(--ui-accent, #147df4);
+    background: var(--ui-accent-soft, rgb(20 125 244 / .08));
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] :is(.results-page, .jobs-page) .result-filter-chips b,
+  :root[data-ui="liquid"] .shared-library-tabs > button b,
+  :root[data-ui="liquid"] .shared-library-tabs > button.active b {
+    color: inherit;
+    background: color-mix(in srgb, currentColor 7%, transparent);
+    font-size: 9px;
+    font-weight: 500;
+  }
+
+  :root[data-ui="liquid"] .results-page .result-filter-chips button.active b {
+    color: inherit;
+    background: color-mix(in srgb, currentColor 7%, transparent);
+  }
+
+  :root[data-ui="liquid"] .results-page .result-size-control input[type="range"] {
+    accent-color: var(--ui-primary);
+  }
+
+  :root[data-ui="liquid"] .results-page :is(.result-size-control, .result-size-control small, .result-quality-filter-label, .result-load-more, .result-library-sync > small, .batch-selection-summary small) {
+    color: var(--ui-muted, var(--muted));
+    font-size: 11px;
+  }
+
+  :root[data-ui="liquid"] .results-page .result-grid {
+    gap: 18px;
+  }
+
+  :root[data-ui="liquid"] :is(.result-card, .portrait-card, .shared-library-card) {
+    border-color: var(--ui-line, var(--line));
+    border-radius: 13px;
+    color: var(--ui-ink, var(--ios27-label));
+    background: var(--ui-panel, var(--surface));
+    box-shadow: 0 2px 6px rgb(0 0 0 / .018);
+  }
+
+  :root[data-ui="liquid"] :is(.result-card.selected-result, .shared-library-card.selected, .shared-library-card.portrait.selected) {
+    border-color: color-mix(in srgb, var(--ui-accent, #147df4) 65%, transparent);
+    background: var(--ui-panel, var(--surface));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--ui-accent, #147df4) 30%, transparent);
+  }
+
+  :root[data-ui="liquid"] .result-select.checked {
+    border-color: color-mix(in srgb, var(--ui-accent, #147df4) 75%, white);
+    color: white;
+    background: var(--ui-primary, #0867ce);
+  }
+
+  :root[data-ui="liquid"] :is(.result-body > div:first-child strong, .portrait-body > strong, .shared-library-meta strong) {
+    color: var(--ui-ink, var(--ios27-label));
+    font-size: 12px;
+    line-height: 1.6;
+    font-weight: 550;
+  }
+
+  :root[data-ui="liquid"] :is(.result-body, .portrait-body, .shared-library-meta) {
+    padding: 13px;
+  }
+
+  :root[data-ui="liquid"] :is(.result-body p, .portrait-body > span, .shared-library-meta span, .library-count, .library-show-all, .shared-library-limit) {
+    color: var(--ui-muted, var(--muted));
+    font-size: 10px;
+    line-height: 1.65;
+  }
+
+  :root[data-ui="liquid"] .result-body .card-actions .button,
+  :root[data-ui="liquid"] .portrait-body .button {
+    min-height: 33px;
+    border-radius: 8px;
+    font-size: 11px;
+  }
+
+  :root[data-ui="liquid"] :is(.result-preview, .portrait-media, .shared-library-preview) {
+    background: var(--ui-raised, var(--surface-2));
+  }
+
+  :root[data-ui="liquid"] .shared-library-preview > b {
+    color: white;
+    background: var(--ui-primary, #0867ce);
+    font-weight: 550;
+  }
+
+  :root[data-ui="liquid"] .shared-audio-preview {
+    color: var(--ui-accent, #147df4);
+    background: var(--ui-raised, var(--surface-2));
+  }
+
+  :root[data-ui="liquid"] .shared-library-empty {
+    border-color: var(--ui-line, var(--line));
+    color: var(--ui-muted, var(--muted));
+  }
+
+  :root[data-ui="liquid"] .shared-library-empty strong {
+    color: var(--ui-ink, var(--ios27-label));
+    font-weight: 500;
+  }
+
+  /* Portraits: keep review/consent/delete semantics and every management action. */
+  :root[data-ui="liquid"] .portrait-project-context {
+    padding: 14px 17px;
+    border-color: var(--ui-line, var(--line));
+    background: var(--ui-panel, var(--surface));
+  }
+
+  :root[data-ui="liquid"] .portrait-project-context > div,
+  :root[data-ui="liquid"] .project-card-icon {
+    color: var(--ui-muted, var(--muted));
+  }
+
+  :root[data-ui="liquid"] .portrait-project-context strong,
+  :root[data-ui="liquid"] .portrait-batch-bar strong,
+  :root[data-ui="liquid"] .portrait-delete-progress strong {
+    color: var(--ui-ink, var(--ios27-label));
+    font-weight: 550;
+  }
+
+  :root[data-ui="liquid"] :is(.portrait-batch-bar, .portrait-load-more, .portrait-delete-progress) {
+    border-color: var(--ui-line, var(--line));
+    border-radius: 12px;
+    background: var(--ui-panel, var(--surface));
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] :is(.portrait-batch-bar span, .portrait-project-context small, .portrait-delete-progress small) {
+    color: var(--ui-muted, var(--muted));
+    line-height: 1.65;
+  }
+
+  :root[data-ui="liquid"] .portrait-search:focus {
+    border-color: var(--ui-accent, #147df4);
+    box-shadow: none;
+  }
+
+  /* Task ledger: neutral structure, semantic colours reserved for actual states. */
+  :root[data-ui="liquid"] .jobs-page .job-summary-grid > div {
+    padding: 17px 18px;
+    border-color: var(--ui-line, var(--line));
+    border-radius: 13px;
+    background: var(--ui-panel, var(--surface));
+  }
+
+  :root[data-ui="liquid"] .jobs-page .job-summary-grid strong {
+    color: var(--ui-ink, var(--ios27-label));
+    font-size: 27px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -.03em;
+  }
+
+  :root[data-ui="liquid"] .jobs-page :is(.job-summary-grid span, .job-summary-grid small, .job-management-bar span, .job-progress span, .job-progress-label, .job-checked-at) {
+    color: var(--ui-muted, var(--muted));
+  }
+
+  :root[data-ui="liquid"] .jobs-page .job-summary-grid span {
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+
+  :root[data-ui="liquid"] .jobs-page .job-summary-grid small {
+    font-size: 10px;
+  }
+
+  :root[data-ui="liquid"] .jobs-page .self-heal-panel {
+    border-color: var(--ui-line, var(--line));
+    background: var(--ui-panel, var(--surface));
+  }
+
+  :root[data-ui="liquid"] .jobs-page .self-heal-icon,
+  :root[data-ui="liquid"] .jobs-page .self-heal-counts b {
+    color: var(--ui-accent, #147df4);
+    border-color: var(--ui-soft-line, var(--line));
+    background: var(--ui-accent-soft, rgb(20 125 244 / .08));
+  }
+
+  :root[data-ui="liquid"] .jobs-page .self-heal-panel strong {
+    color: var(--ui-ink, var(--ios27-label));
+    font-weight: 550;
+  }
+
+  :root[data-ui="liquid"] .jobs-page :is(.self-heal-panel span, .self-heal-counts small) {
+    color: var(--ui-muted, var(--muted));
+    line-height: 1.65;
+  }
+
+  :root[data-ui="liquid"] .jobs-page :is(th, td) {
+    padding: 14px;
+    border-bottom-color: var(--ui-soft-line, var(--line));
+  }
+
+  :root[data-ui="liquid"] .jobs-page th {
+    color: var(--ui-muted, var(--muted));
+    background: var(--ui-raised, var(--surface-2));
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: .02em;
+    text-transform: none;
+  }
+
+  :root[data-ui="liquid"] .jobs-page td,
+  :root[data-ui="liquid"] .jobs-page td:first-child strong {
+    color: var(--ui-ink, var(--ios27-label));
+    font-size: 11px;
+    font-weight: 450;
+  }
+
+  :root[data-ui="liquid"] .jobs-page td:first-child span {
+    color: var(--ui-muted, var(--muted));
+    font-size: 10px;
+  }
+
+  :root[data-ui="liquid"] .jobs-page .selected-job-row {
+    background: var(--ui-accent-soft, rgb(20 125 244 / .08));
+  }
+
+  :root[data-ui="liquid"] .jobs-page .job-row-check.checked {
+    color: var(--ui-accent, #147df4);
+  }
+
+  :root[data-ui="liquid"] .job-progress > div {
+    background: var(--ui-raised, var(--surface-2));
+  }
+
+  :root[data-ui="liquid"] .job-progress i {
+    background: var(--ui-accent, #147df4);
+  }
+
+  :root[data-ui="liquid"] .status-queued {
+    color: var(--ui-accent, #147df4);
+    background: var(--ui-accent-soft, rgb(20 125 244 / .08));
+  }
+
+  :root[data-ui="liquid"] :is(.status-running, .status-submitting, .generation-progress-state.running) {
+    color: var(--ui-accent, #147df4);
+    background: var(--ui-accent-soft, rgb(20 125 244 / .08));
+  }
+
+  /* Project directory and the native dialog retain their own selection logic. */
+  :root[data-ui="liquid"] .platform-projects-page .workspace-tabs {
+    gap: 10px;
+    padding: 12px;
+  }
+
+  :root[data-ui="liquid"] .platform-projects-page .workspace-tabs > button {
+    border-color: var(--ui-line, var(--line));
+    border-radius: 12px;
+    color: var(--ui-muted, var(--muted));
+    background: var(--ui-raised, var(--surface-2));
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] .platform-projects-page .workspace-tabs > button.active {
+    border-color: color-mix(in srgb, var(--ui-accent, #147df4) 35%, transparent);
+    color: var(--ui-accent, #147df4);
+    background: var(--ui-accent-soft, rgb(20 125 244 / .08));
+  }
+
+  :root[data-ui="liquid"] .platform-projects-page .workspace-tabs strong,
+  :root[data-ui="liquid"] .platform-project-card strong {
+    color: var(--ui-ink, var(--ios27-label));
+    font-size: 12px;
+    font-weight: 550;
+  }
+
+  :root[data-ui="liquid"] .platform-project-card {
+    padding: 17px;
+    border-color: var(--ui-line, var(--line));
+    border-radius: 12px;
+    background: var(--ui-raised, var(--surface-2));
+  }
+
+  :root[data-ui="liquid"] .platform-project-card.current {
+    border-color: color-mix(in srgb, var(--ui-accent, #147df4) 30%, transparent);
+    background: var(--ui-accent-soft, rgb(20 125 244 / .08));
+  }
+
+  :root[data-ui="liquid"] .project-card-icon {
+    background: var(--ui-panel, var(--surface));
+    border-radius: 11px;
+  }
+
+  :root[data-ui="liquid"] .project-target-picker {
+    border-color: var(--ui-line, var(--line));
+    border-radius: 23px;
+    color: var(--ui-ink, var(--ios27-label));
+    background: var(--ui-panel, var(--surface));
+    box-shadow: var(--ui-shadow, 0 24px 80px rgb(0 0 0 / .2));
+  }
+
+  :root[data-ui="liquid"] .project-target-picker > header,
+  :root[data-ui="liquid"] .project-target-picker > footer {
+    padding: 20px 24px;
+    border-color: var(--ui-line, var(--line));
+    background: var(--ui-panel, var(--surface));
+  }
+
+  :root[data-ui="liquid"] .project-target-picker > footer {
+    padding-block: 12px;
+    color: var(--ui-muted, var(--muted));
+    font-size: 11px;
+  }
+
+  :root[data-ui="liquid"] .project-target-projects {
+    border-color: var(--ui-line, var(--line));
+    background: var(--ui-side, var(--surface-2));
+  }
+
+  :root[data-ui="liquid"] .project-target-picker .project-conversation-search,
+  :root[data-ui="liquid"] .project-target-picker select {
+    border-color: var(--ui-line, var(--line));
+    color: var(--ui-ink, var(--ios27-label));
+    background: var(--ui-raised, var(--surface-2));
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] .project-target-picker .project-conversation-item.selected {
+    border-color: transparent;
+    background: var(--ui-accent-soft, rgb(20 125 244 / .08));
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] .project-target-picker .project-conversation-item.selected strong {
+    color: var(--ui-ink, var(--ios27-label));
+    font-weight: 550;
+  }
+
+  /* Settings are content surfaces, not nested frosted panes. */
+  :root[data-ui="liquid"] .connection-settings {
+    gap: 32px;
+  }
+
+  :root[data-ui="liquid"] .connection-settings :is(.ai-settings-form, .official-mcp-panel) {
+    max-width: 1180px;
+  }
+
+  :root[data-ui="liquid"] .connection-settings :is(.ai-harness-engine-card, .ai-model-bank, .ai-model-picker-drawer, .ai-model-picker-option, .ai-saved-model-chip, .typesafe-feature-grid > section, .extension-detail-card) {
+    border-color: var(--ui-line, var(--line));
+    color: var(--ui-ink, var(--ios27-label));
+    background: var(--ui-panel, var(--surface));
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] .connection-settings :is(.ai-provider-tab, .ai-harness-engine-toggle button) {
+    border-color: var(--ui-line, var(--line));
+    color: var(--ui-muted, var(--muted));
+    background: var(--ui-raised, var(--surface-2));
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] .connection-settings :is(.ai-provider-tab.is-active, .ai-harness-engine-toggle button.is-active, .ai-model-picker-option.is-checked, .ai-saved-model-chip.is-current) {
+    border-color: color-mix(in srgb, var(--ui-accent, #147df4) 35%, transparent);
+    color: var(--ui-accent, #147df4);
+    background: var(--ui-accent-soft, rgb(20 125 244 / .08));
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] .connection-settings :is(.ai-settings-form > label, .ai-settings-grid label, .official-mcp-toggle, .ai-model-picker-option-id, .official-mcp-copy h2, .typesafe-key-copy h2) {
+    color: var(--ui-ink, var(--ios27-label));
+    font-weight: 500;
+  }
+
+  :root[data-ui="liquid"] .connection-settings :is(.ai-settings-facts, .ai-caption, .official-mcp-copy p, .official-mcp-options p, .extension-detail-card dt, .extension-detail-card dd) {
+    color: var(--ui-muted, var(--muted));
+    line-height: 1.75;
+  }
+
+  :root[data-ui="liquid"] .connection-settings :is(.typesafe-key-icon, .codex-extension-icon) {
+    color: var(--ui-accent, #147df4);
+    background: var(--ui-accent-soft, rgb(20 125 244 / .08));
+    box-shadow: none;
+  }
+
+  :root[data-ui="liquid"] .platform-page .platform-container {
+    border-color: var(--ui-line, var(--line));
+    border-radius: 13px;
+    background: var(--ui-raised, var(--surface-2));
+  }
+
+  :root[data-ui="liquid"] .platform-page :is(.platform-placeholder, .toolbar-note) {
+    color: var(--ui-muted, var(--muted));
+  }
+
+  /* Actual preview windows and task dialogs: clear content, glass chrome only. */
+  :root[data-ui="liquid"] :is(.result-viewer, .history-result-viewer, .confirm-modal) {
+    border-color: var(--ui-line, var(--line));
+    border-radius: 19px;
+    color: var(--ui-ink, var(--ios27-label));
+    background: var(--ui-panel, var(--surface));
+    box-shadow: var(--ui-shadow, 0 24px 80px rgb(0 0 0 / .2));
+  }
+
+  :root[data-ui="liquid"] :is(.result-viewer-inspector, .history-result-settings) {
+    border-color: var(--ui-line, var(--line));
+    background: var(--ui-panel, var(--surface));
+  }
+
+  :root[data-ui="liquid"] :is(.result-viewer, .history-result-viewer) header {
+    border-color: var(--ui-line, var(--line));
+    background: var(--ui-panel, var(--surface));
+  }
+
+  :root[data-ui="liquid"] :is(.result-full-prompt, .result-detail-section h3, .job-facts dd:not(.danger-text):not(.warning-text), .event-list p) {
+    color: var(--ui-ink, var(--ios27-label));
+  }
+
+  :root[data-ui="liquid"] .result-full-prompt {
+    font-size: 12px;
+    line-height: 1.85;
+  }
+
+  :root[data-ui="liquid"] :is(.result-detail-empty, .result-reference-item, .job-facts > div, .portrait-delete-list, .portrait-delete-list > span) {
+    border-color: var(--ui-line, var(--line));
+    color: var(--ui-muted, var(--muted));
+    background: var(--ui-raised, var(--surface-2));
+  }
+
+  :root[data-ui="liquid"] :is(.result-detail-section textarea, .result-reuse-form select, .result-reuse-form input) {
+    border-color: var(--ui-line, var(--line));
+    color: var(--ui-ink, var(--ios27-label));
+    background: var(--ui-raised, var(--surface-2));
+    font-size: 12px;
+  }
+
+  :root[data-ui="liquid"] :is(.result-reuse-form label, .result-reference-item small, .result-detail-section h3 small, .job-facts dt, .event-list span) {
+    color: var(--ui-muted, var(--muted));
+  }
+
+  :root[data-ui="liquid"] :is(.result-reference-item b, .event-list strong) {
+    color: var(--ui-accent, #147df4);
+    font-weight: 500;
+  }
+
+  :root[data-ui="liquid"] .result-reuse-actions {
+    border-color: var(--ui-line, var(--line));
+    background: var(--ui-glass, var(--surface));
+    -webkit-backdrop-filter: blur(12px) saturate(130%);
+    backdrop-filter: blur(12px) saturate(130%);
+  }
+
+  :root[data-ui="liquid"] .event-list > div {
+    border-color: var(--ui-line, var(--line));
+    border-left-color: color-mix(in srgb, var(--ui-accent, #147df4) 35%, transparent);
+    background: var(--ui-raised, var(--surface-2));
+  }
+
+  :root[data-ui="liquid"] .generation-progress-panel {
+    border-color: var(--ui-line, var(--line));
+    border-radius: 18px;
+    color: var(--ui-ink, var(--ios27-label));
+    background: var(--ui-glass, var(--surface));
+    box-shadow: var(--ui-shadow, 0 24px 80px rgb(0 0 0 / .2));
+    -webkit-backdrop-filter: blur(16px) saturate(130%);
+    backdrop-filter: blur(16px) saturate(130%);
+  }
+
+  :root[data-ui="liquid"] .generation-progress-panel :is(header, footer) {
+    border-color: var(--ui-line, var(--line));
+    background: transparent;
+  }
+
+  :root[data-ui="liquid"] .generation-progress-panel :is(header strong, .generation-progress-task-head strong, .generation-progress-counts b) {
+    color: var(--ui-ink, var(--ios27-label));
+    font-weight: 550;
+  }
+
+  :root[data-ui="liquid"] .generation-progress-panel :is(header > div, .generation-progress-badge) {
+    color: var(--ui-accent, #147df4);
+  }
+
+  :root[data-ui="liquid"] .generation-progress-badge {
+    background: var(--ui-accent-soft, rgb(20 125 244 / .08));
+  }
+
+  :root[data-ui="liquid"] .generation-progress-panel :is(.generation-progress-status, .generation-progress-status small, .generation-progress-task-meta, .generation-progress-counts, .generation-progress-sync-note) {
+    color: var(--ui-muted, var(--muted));
+  }
+
+  :root[data-ui="liquid"] .generation-progress-list li {
+    background: var(--ui-panel, var(--surface));
+  }
+
+  :root[data-ui="liquid"] .portrait-delete-progress.progress-failed {
+    border-color: color-mix(in srgb, var(--red, #dc6973) 35%, transparent);
+  }
+
+  :root[data-ui="liquid"] .portrait-delete-progress.progress-failed strong {
+    color: var(--red, #dc6973);
+  }
+
+  :root[data-ui="liquid"] .shared-library-card:focus-visible {
+    transform: none;
+    outline: 2px solid var(--ui-accent, #147df4);
+    outline-offset: 2px;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    :root[data-ui="liquid"] :is(.results-page, .jobs-page, .platform-projects-page, .connection-settings, .codex-extension-page, .typesafe-settings-page, .page-stage-portraits) .button.primary:not(.danger):hover:not(:disabled),
+    :root[data-ui="liquid"] .results-page .result-library-sync > .button.primary:not(.danger):hover:not(:disabled) {
+      color: var(--ui-on-accent);
+      border-color: var(--ui-primary);
+      background: var(--ui-primary);
+      box-shadow: none;
+    }
+
+    :root[data-ui="liquid"] :is(.result-card, .shared-library-card):hover {
+      transform: none;
+      border-color: color-mix(in srgb, var(--ui-accent, #147df4) 40%, var(--ui-line, var(--line)));
+      box-shadow: 0 3px 12px rgb(0 0 0 / .045);
+    }
+
+    :root[data-ui="liquid"] .project-target-picker .project-conversation-item:not(.selected):hover {
+      background: var(--ui-raised, var(--surface-2));
+    }
+
+    :root[data-ui="liquid"] .results-page .result-source-tabs button:not(.active):hover {
+      color: var(--ui-ink, var(--ios27-label));
+      background: color-mix(in srgb, var(--ui-panel, var(--surface)) 55%, transparent);
+    }
+
+    :root[data-ui="liquid"] .results-page .result-project-picker-trigger:hover:not(:disabled) {
+      border-color: var(--ui-accent, #147df4);
+      background: var(--ui-panel, var(--surface));
+    }
+
+    :root[data-ui="liquid"] .results-page .result-project-picker-item:not(.is-active):hover {
+      color: var(--ui-ink, var(--ios27-label));
+      background: var(--ui-raised, var(--surface-2));
+    }
+
+    :root[data-ui="liquid"] .results-page .result-batch-bar .button.secondary:not(.danger):hover:not(:disabled),
+    :root[data-ui="liquid"] .results-page .result-card-actions .button.secondary.full:not(.danger):hover:not(:disabled) {
+      border-color: var(--ui-accent, #147df4);
+      color: var(--ui-ink, var(--ios27-label));
+      background: var(--ui-panel, var(--surface));
+      box-shadow: none;
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    :root[data-ui="liquid"] :is(.result-reuse-actions, .generation-progress-panel) {
+      background: var(--ui-panel, var(--surface));
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
+  @media (prefers-contrast: more) {
+    :root[data-ui="liquid"] :is(.result-card, .portrait-card, .shared-library-card, .platform-project-card, .project-target-picker, .generation-progress-panel) {
+      border-color: var(--ui-muted, var(--muted));
+    }
+  }
+}

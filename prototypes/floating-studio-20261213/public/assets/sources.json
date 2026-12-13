@@ -1,0 +1,56 @@
+{
+  "offline": true,
+  "note": "Locally reused demonstration imagery. No material was downloaded, analyzed or generated for these boards.",
+  "assets": [
+    {
+      "name": "coast",
+      "source": "prototypes/opensource-suite-20261213/light-11-image.png",
+      "crop": {
+        "left": 405,
+        "top": 340,
+        "width": 1435,
+        "height": 895
+      },
+      "origin": "Local repository preview photograph, pure photo area cropped; not newly generated"
+    },
+    {
+      "name": "portrait",
+      "source": "prototypes/graphite-studio-20261213/03-result-library.png",
+      "crop": {
+        "left": 1064,
+        "top": 500,
+        "width": 300,
+        "height": 280
+      },
+      "brighten": 1.32,
+      "origin": "Local prior concept: clothed portrait, photographic area cropped without UI badges"
+    },
+    {
+      "name": "forest",
+      "source": "prototypes/opensource-suite-20261213/graphite-light-05-image-dialog.png",
+      "crop": {
+        "left": 405,
+        "top": 235,
+        "width": 1587,
+        "height": 960
+      },
+      "origin": "Local repository preview photograph, pure photo area cropped"
+    },
+    {
+      "name": "lake",
+      "source": "src/renderer/assets/suite-landscape.jpg",
+      "origin": "Existing local product landscape asset"
+    },
+    {
+      "name": "perfume",
+      "source": "prototypes/atelier-glass-20261213/designboards.mjs",
+      "svgConstant": "perfumeSvg",
+      "origin": "Previously authored pure AURA geometric SVG illustration, extracted from its local source constant; no old UI or badges"
+    },
+    {
+      "name": "device",
+      "source": "src/renderer/assets/dashboard-macbook-reference.png",
+      "origin": "Existing user-supplied local device reference asset"
+    }
+  ]
+}

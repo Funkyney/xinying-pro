@@ -1,4 +1,5 @@
 import type { JsonObject } from "./transport";
+import { officialDeclaredModes } from "./model-declaration";
 
 /** Use a declared mode of the exact selected model, never directory order.
  * Official TEXT2VIDEO documents text2video as the prompt-only inner task type.
@@ -18,5 +19,7 @@ export function officialModelCandidates(models: JsonObject[], modelName: unknown
   } as Record<string, string>)[String(mode)];
   if (!suffix) return [];
   const exact = matches.filter(model => model.model_variant.endsWith(`:${suffix}`));
-  return mode === "text-to-video" && exact.length === 0 ? matches : exact;
+  if (exact.length) return exact;
+  const declared = matches.filter(model => officialDeclaredModes(model).includes(mode as any));
+  return declared.length ? declared : mode === "text-to-video" ? matches : [];
 }

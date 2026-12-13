@@ -16,7 +16,7 @@ export const aiQuickGenerationSchema = z.object({
   attachmentIds: z.array(z.string().uuid()).max(50), expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2),
   options: z.union([
     z.object({ ...common, mode: z.enum(["text-image", "reference-image"]), imageBackground: z.enum(["default", "opaque", "transparent"]) }).strict(),
-    z.object({ ...common, mode: z.literal("video"), duration: z.number().int().min(4).max(30), audioEnabled: z.boolean(), draftMode: z.boolean(), videoFormat: z.enum(["mp4", "mov"]) }).strict(),
+    z.object({ ...common, mode: z.literal("video"), duration: z.union([z.literal(0), z.number().int().min(4).max(30)]), audioEnabled: z.boolean(), draftMode: z.boolean(), videoFormat: z.enum(["mp4", "mov"]) }).strict(),
   ]), personChecks: z.array(z.object({ attachmentId: z.string().uuid(), containsPerson: z.boolean() }).strict()).max(10).optional(),
 }).strict();
 

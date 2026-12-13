@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 describe("composed packaging integrity gates", () => {
   for (const stage of ["before", "after"]) {
     const file = "scripts/packaging/" + stage + "-pack.cjs";
-    const media = "../media/" + stage + "-pack.cjs", python = "../python/" + stage + "-pack.cjs", engine = "../ai-engine/" + stage + "-pack.cjs";
+    const media = "../media/" + stage + "-pack.cjs", python = "../python/" + stage + "-pack.cjs", engine = "../ai-engine/" + stage + "-pack.cjs", mobile = "../dsh-mobile/" + stage + "-pack.cjs";
     const load = (fail?: string) => {
       const calls: string[] = [], context = { fixture: true }, module = { exports: undefined as unknown };
       runInNewContext(fs.readFileSync(file, "utf8"), { module, require: (name: string) => async (received: unknown) => {
@@ -13,13 +13,14 @@ describe("composed packaging integrity gates", () => {
       } });
       return { calls, run: () => (module.exports as (context: unknown) => Promise<void>)(context) };
     };
-    it(stage + " preserves media, Python and AI engine gates, in order", async () => {
-      const fixture = load(); await fixture.run(); expect(fixture.calls).toEqual([media, python, engine]);
+    it(stage + " preserves media, Python, AI engine and mobile gates, in order", async () => {
+      const fixture = load(); await fixture.run(); expect(fixture.calls).toEqual([media, python, engine, mobile]);
     });
     it(stage + " fails closed on either gate, without swallowing integrity failures", async () => {
       const first = load(media); await expect(first.run()).rejects.toThrow("integrity"); expect(first.calls).toEqual([media]);
       const second = load(python); await expect(second.run()).rejects.toThrow("integrity"); expect(second.calls).toEqual([media, python]);
       const third = load(engine); await expect(third.run()).rejects.toThrow("integrity"); expect(third.calls).toEqual([media, python, engine]);
+      const fourth = load(mobile); await expect(fourth.run()).rejects.toThrow("integrity"); expect(fourth.calls).toEqual([media, python, engine, mobile]);
     });
   }
   it("ships Python outside ASAR without replacing existing media, Codex engine or Skill resources", () => {

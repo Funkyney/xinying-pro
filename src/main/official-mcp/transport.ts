@@ -21,8 +21,8 @@ function discardBody(body: { cancel(): Promise<void> } | null | undefined): void
 }
 
 /** Decode business data without leaking the complete MCP response into logs. */
-export function toolData(result: JsonObject, toolName = ""): JsonObject {
-  if (result.isError) throw officialRejection(result, toolName);
+export function toolData(result: JsonObject, toolName = "", apiCode?: string): JsonObject {
+  if (result.isError) throw officialRejection(result, toolName, apiCode);
   let value = result.structuredContent;
   if (!value) {
     const block = result.content?.find((item: JsonObject) => item.type === "text");
@@ -31,7 +31,7 @@ export function toolData(result: JsonObject, toolName = ""): JsonObject {
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new AppError("OFFICIAL_MCP_INVALID_RESPONSE", "官方 MCP 响应格式不正确");
   if ((value.code !== undefined && value.code !== 0 && value.code !== "0") || ["error", "fail"].includes(value.status) || value.success === false) {
-    throw officialRejection(value, toolName);
+    throw officialRejection(value, toolName, apiCode);
   }
   return value;
 }
@@ -103,7 +103,7 @@ export class OfficialMcpTransport {
   }
 
   callTool(name: string, args: JsonObject = {}): Promise<JsonObject> {
-    return this.queued("tools/call", { name, arguments: args }, result => toolData(result, name));
+    return this.queued("tools/call", { name, arguments: args }, result => toolData(result, name, typeof args.api_code === "string" ? args.api_code : undefined));
   }
 
   /** MCP protocol discovery, not a tool invocation or business API. Cursors

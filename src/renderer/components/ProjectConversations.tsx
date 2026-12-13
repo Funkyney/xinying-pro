@@ -6,6 +6,7 @@ import { mergeOfficialConversation, mergeProjectConversations } from "../../shar
 import { WebsiteHistoryBrowser } from "./WebsiteHistoryBrowser";
 import { readWebsiteHistoryDirectory, websiteHistoryStatusLabel, type WebsiteHistoryAccessState } from "../website-history-access";
 import { WebsiteHistoryReadNotice } from "./WebsiteHistoryReadNotice";
+import { isMobileViewport, useIsMobileViewport } from "../hooks/use-mobile-viewport";
 
 export function conversationIdFromUrl(url?: string): string {
   try { return url ? new URL(url).searchParams.get("sessionId") ?? "" : ""; } catch { return ""; }
@@ -30,8 +31,10 @@ export function ProjectConversations({ projectId, localProjectId, projectName, s
   const [items, setItems] = useState<PlatformConversation[]>([]);
   const [officialConversation, setOfficialConversation] = useState<PlatformConversation | null>(null);
   const [query, setQuery] = useState("");
-  const [collapsed, setCollapsed] = useState(false);
-  const [websiteCollapsed, setWebsiteCollapsed] = useState(false);
+  const isMobile = useIsMobileViewport();
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => activeWorkbench && isMobileViewport());
+  const [websiteCollapsed, setWebsiteCollapsed] = useState(() => activeWorkbench && isMobileViewport());
   const websitePanelId = useId();
   const [loading, setLoading] = useState(true);
   const [opening, setOpening] = useState<string | null>(null);
@@ -199,8 +202,13 @@ export function ProjectConversations({ projectId, localProjectId, projectName, s
   // until an exact official readback succeeds, even when local data stayed put.
   const selectionUncertain = Boolean(selectionIssue && (!selectionIssue.confirmed
     || conversationIdFromUrl(selectionIssue.confirmed.platformUrl) !== selectedId));
-  return <aside className="project-conversations" aria-label={`${projectName}的对话`} aria-busy={loading || opening !== null}>
-    <div className="project-conversations-context"><small>当前项目</small><strong title={projectName}>{projectName}</strong></div>
+  const showMobileSummary = Boolean(activeWorkbench && isMobile);
+  return <aside className={`project-conversations${showMobileSummary ? " project-conversations-collapsible" : ""}${showMobileSummary && !mobileDrawerOpen ? " is-collapsed-mobile" : ""}`} aria-label={`${projectName}的对话`} aria-busy={loading || opening !== null}>
+    <div className="project-conversations-context">
+      <div className="project-conversations-context-text"><small>当前项目</small><strong title={projectName}>{projectName}</strong>{selected && <em className="project-conversations-active-pill">{selected.title} · {selected.id.slice(0, 8)}</em>}</div>
+      {showMobileSummary && <button type="button" className="button ghost project-conversations-mobile-toggle" aria-expanded={mobileDrawerOpen} onClick={() => setMobileDrawerOpen(open => !open)}>{mobileDrawerOpen ? "收起对话" : "切换对话"}</button>}
+    </div>
+    <div className="project-conversations-drawer-body" hidden={showMobileSummary && !mobileDrawerOpen}>
     <label className="project-conversation-search"><Search size={15} /><input aria-label="搜索聊天" placeholder="搜索聊天" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
     <div className="project-conversations-heading">
       <button type="button" className="conversation-category-toggle" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><ChevronDown size={14} className={collapsed ? "collapsed" : ""} />MCP 生成目标</button>
@@ -245,6 +253,7 @@ export function ProjectConversations({ projectId, localProjectId, projectName, s
       <details><summary>查看技术详情</summary><p>{selectionIssue.detail}</p></details>
     </section>}
     {notice && <div className="project-conversation-notice" role="status">{notice}</div>}
+    </div>
     <p className="project-conversations-footnote">MCP 用于生成；官网历史可查看、复用。</p>
     {websiteHistoryOpen && <WebsiteHistoryBrowser key={`${projectId}:${localProjectId ?? ""}`} projectId={projectId} localProjectId={localProjectId} projectName={projectName} beforeReuse={beforeOpen} onBusyChange={onBusyChange} onReused={onHistoryReused ?? onOpened} onClose={() => setWebsiteHistoryOpen(false)} initialSessionId={websiteHistoryId} generationSessionId={selectedId} />}
   </aside>;

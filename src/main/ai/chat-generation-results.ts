@@ -10,8 +10,8 @@ import { knownOfficialReceiptQuery, type OfficialReceiptInspection } from "../..
 import { resultEditLocks } from "../result-edit-locks";
 import type { AiChatImageReference } from "../../shared/ai-chat-references";
 import type { AiImageEditInput, AiImageEditState } from "../../shared/ai-image-edit";
-import type { Job, ResultReuseInput } from "../../shared/contracts";
-import { XINYING_IMAGE_PROFILES } from "../../shared/model-profiles";
+import type { Job, PlatformResult, ResultReuseInput } from "../../shared/contracts";
+import { imageModelProfiles } from "../../shared/model-profiles";
 import { platformPlaybackVideoUrl } from "../../shared/platform-results";
 import { directorManifestSchema } from "../../core/director-manifest";
 import { z } from "zod";
@@ -178,7 +178,7 @@ export class AiChatGenerationResults {
     if (before.submitted) return before;
     if (before.pending) throw Error("这张图正在处理，请等待原操作完成，不要重复提交");
     if (!this.imageEditPreflight) throw Error("快捷改图的官方核验服务未就绪，未提交");
-    if (!XINYING_IMAGE_PROFILES.some(model => model.name === input.modelName)) throw Error("请选择图片模型，不会自动更换模型");
+    if (!imageModelProfiles().some(model => model.name === input.modelName)) throw Error("请选择图片模型，不会自动更换模型");
     const lock = resultEditLocks(this.core); lock.add(resultId); this.editRequests.add(input.requestId);
     try {
       const source = this.editSource(conversationId, submissionId, resultId);
@@ -226,6 +226,10 @@ export class AiChatGenerationResults {
     return { id: result.id, name: result.name, mediaKind: result.mediaKind as "image" | "video", previewUrl: video ? original ? platformPlaybackVideoUrl(original, preview) : null : preview ?? original,
       ...(video ? { posterUrl: preview && /\.(?:png|jpe?g|webp)(?:\?|$)/i.test(preview) ? preview : null } : {}),
       canDownload: Boolean(original), ...(result.mediaKind === "image" ? { originalImageUrl: original, canReedit: !reeditIssue, ...(reeditIssue ? { reeditIssue } : {}) } : {}) };
+  }
+  resultRecord(conversationId: string, submissionId: string, resultId: string): PlatformResult | null {
+    const row = this.owned(conversationId, submissionId, resultId);
+    return row.results.find(value => value.id === resultId) ?? null;
   }
   editSource(conversationId: string, submissionId: string, resultId: string): AiChatGenerationEditSource {
     const row = this.owned(conversationId, submissionId, resultId), result = row.results.find(value => value.id === resultId);

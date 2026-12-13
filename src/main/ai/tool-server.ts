@@ -38,7 +38,7 @@ export const AI_REFERENCE_TOOLS = ["read_web_reference"] as const;
 export const AI_PROJECT_MEDIA_TOOLS = ["list_project_media", "request_project_media", "project_media_requests"] as const;
 export const AI_TOOL_NAMES = [...AI_FILE_TOOLS, ...AI_PLAN_TOOLS, ...AI_CAPABILITY_TOOLS, ...AI_SUBMISSION_TOOLS, ...AI_ATTACHMENT_TOOLS, ...AI_AUDIO_TOOLS, ...AI_CREATIVE_TOOLS, ...AI_REFERENCE_TOOLS, ...AI_PROJECT_MEDIA_TOOLS] as const;
 export const AI_MODEL_TOOL_NAMES = new Set(AI_TOOL_NAMES.map(name => `mcp__xinying_pro__${name}`));
-export interface AiToolContext { conversationId: string; skillName?: string; skillNames?: string[]; skillPaths?: string[]; turnToken?: string; signal?: AbortSignal; replyRetry?: boolean }
+export interface AiToolContext { conversationId: string; model?: string; skillName?: string; skillNames?: string[]; skillPaths?: string[]; turnToken?: string; signal?: AbortSignal; replyRetry?: boolean }
 export interface AiModelToolPolicy { readonly names: readonly string[]; readonly signal?: AbortSignal; assertCurrent(): void }
 export type AiGenerationCapabilitiesReader = (mode: ProjectMode) => Promise<GenerationCapabilities>;
 type AiToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -99,7 +99,7 @@ export class AiToolServer {
     server.registerTool("get_agent_context", { description: "按需核对当前AI对话的真实权限、已注册工具和Pro内已安装Skill目录，不读文件正文、不联网、不更改权限或生成目标。当前状态优先于旧聊天的未授权提示。Skill目录仅为元数据，正文须read_skill实际读取；无需每轮例行调用。音频可直接引用、本地信号分析或按需转写，三者不等同。", inputSchema: z.object({}).strict(), annotations: { readOnlyHint: true, openWorldHint: false } }, () => run(active => {
       const catalog = skills.list();
       const audio = this.transcription?.status();
-      return { model: AI_MODEL, inputModalities: ["text", "image"], access: workspace.agentAccess(active.conversationId), tools: this.modelPolicy().names,
+      return { model: active.model ?? AI_MODEL, inputModalities: ["text", "image"], access: workspace.agentAccess(active.conversationId), tools: this.modelPolicy().names,
         skills: catalog.slice(0, 64).map(skill => ({ name: skill.name, description: skill.description.slice(0, 600), enabled: skill.enabled,
           selected: (active.skillNames ?? (active.skillName ? [active.skillName] : [])).includes(skill.name), missingReferences: skill.missingReferences, unavailable: Boolean(skill.loadError) })),
         skillCatalogTruncated: catalog.length > 64,

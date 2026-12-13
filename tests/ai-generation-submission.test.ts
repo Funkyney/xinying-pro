@@ -667,6 +667,44 @@ describe("AI approved plan → shared director executor (fixtures only, zero net
     expect(result.status, JSON.stringify(result)).toBe("submitted"); expect(core.listJobsByKind("portrait-review")).toHaveLength(1);
     expect(events.some(item => item.stage === "authorizing")).toBe(true);
   });
+  it("lets the unique current approved plan own an unsent shared portrait review, ignoring inactive historical observers", async () => {
+    let release!: () => void; executor({ sleep: () => new Promise<void>(resolve => { release = resolve; }) });
+    const plan = proposal({ count: 1, materials: [{ kind: "file", path: file("shared-person.mp4"), containsPerson: true }], prompt: "@视频1 人物" });
+    const current = runs.start(conversationId, plan.revision, true);
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    const [review] = core.listJobsByKind("portrait-review"); expect(review.status).toBe("queued");
+    for (let i = 0; i < 3; i++) {
+      const previous = { ...current, id: `old-observer-${i}`, planId: `old-plan-${i}`, planRevision: 0, status: "attention" as const, authorizationJobIds: [review.id] };
+      store.createSubmission(previous, { ...plan, id: previous.planId, revision: 0 }); store.linkSubmissionJobs(previous.id, [review.id]);
+    }
+    expect(store.submissionsForJob(review.id)).toHaveLength(4);
+    expect(() => runs.assertJobAllowed(review)).not.toThrow();
+    expect(() => runs.assertJobAllowed({ ...review, status: "submitting", parameters: { ...review.parameters, officialPortraitAttempt: { state: "sending", materialId: 101 } } })).not.toThrow();
+    expect(() => runs.assertJobAllowed({ ...review, references: [{ ...review.references[0], sha256: "0".repeat(64) }] })).toThrow("当前方案明确授权的文件不一致");
+    const active = (runs as any).active;
+    const other = store.submission("old-observer-0").submission; store.saveSubmission({ ...other, status: "running" });
+    active.set(other.id, { abort: new AbortController(), done: Promise.resolve() });
+    expect(() => runs.assertJobAllowed(review)).toThrow("没有唯一的当前方案授权");
+    active.delete(other.id); store.saveSubmission(other);
+    expect(() => runs.assertJobAllowed(review)).not.toThrow();
+    grant(false); expect(() => runs.assertJobAllowed(review)).toThrow("AI 生成授权已变化"); grant(true);
+    core.updateJob(review.id, { status: "failed" }); release(); await runs.drain();
+    expect(() => runs.assertJobAllowed(review)).toThrow("没有唯一的当前方案授权");
+    expect(fetch).not.toHaveBeenCalled(); expect(core.listJobsByKind("generation")).toEqual([]);
+  });
+  it("does not requeue a historical unknown review or overwrite its rejection when generating a new batch after restart", async () => {
+    const plan = proposal({ count: 1, materials: [{ kind: "file", path: file("unknown-person.mp4"), containsPerson: true }], prompt: "@视频1 人物" });
+    const preparation = core.prepareDirectorRun(plan.manifest), original = core.authorizeReference(preparation.authorizationReferenceIds[0], projectId, true);
+    core.recordJobExecutionState(original.id, { officialPortraitAttempt: { state: "sending", materialId: 101 } }, {
+      status: "needs-human", platformTaskId: `official-portrait-pending:${original.id}`, errorCode: "OFFICIAL_MCP_REJECTED", errorMessage: "original registration rejection" });
+    const before = core.getJob(original.id), eventCount = core.listJobEvents(original.id).length;
+    const currentPlan = plans.save(conversationId, { prompt: plan.manifest.prompt, count: 1, materials: plan.manifest.materials, settings: plan.manifest.settings }, plan.revision);
+    runs.start(conversationId, currentPlan.revision, true); await runs.drain();
+    expect(runs.latest(conversationId)).toMatchObject({ status: "attention", error: expect.stringContaining("上次人像注册尚无可核验的正式审核回执"), authorizationJobIds: [original.id] });
+    expect(core.getJob(original.id)).toEqual(before); expect(core.listJobEvents(original.id)).toHaveLength(eventCount);
+    expect(() => runs.assertJobAllowed(before)).toThrow("正式审核回执");
+    expect(core.listJobsByKind("portrait-review")).toHaveLength(1); expect(core.listJobsByKind("generation")).toEqual([]); expect(fetch).not.toHaveBeenCalled();
+  });
   it("worker rechecks upload permission and never auto-recovers a revoked grant", async () => {
     let release!: () => void; executor({ sleep: () => new Promise<void>(resolve => { release = resolve; }) });
     const plan = proposal(); runs.start(conversationId, plan.revision, true);

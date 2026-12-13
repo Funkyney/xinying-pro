@@ -69,8 +69,9 @@ jobs:
             exit "$BUILD_EXIT"
           fi
       - run: npm run verify:media-bundle
-      - run: npm test
       - run: npm run build
+      # Test the real current renderer, not absent/stale local dist files.
+      - run: npm test
       - run: npx playwright-core install --with-deps chromium
       - run: node scripts/verify-web-material-order.mjs
       - run: node scripts/verify-ai-startup-isolation.mjs

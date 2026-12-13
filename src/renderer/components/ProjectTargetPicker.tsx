@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Building2, Search, X } from "lucide-react";
+import { Building2, RefreshCw, Search, X } from "lucide-react";
 import type { PlatformCatalogSnapshot, Project } from "../../shared/contracts";
 import { ProjectConversations, conversationIdFromUrl } from "./ProjectConversations";
 import { userFacingError } from "../interaction";
 import { platformWorkspaceGroups } from "../../shared/platform-workspace-groups";
 
 /** A project click selects the shared target. New sessions stay explicit. */
-export function ProjectTargetPicker({ catalog, projects, selectedProject, beforeBind, onOpened, onClose }: {
+export function ProjectTargetPicker({ catalog, projects, selectedProject, beforeBind, onOpened, onClose, onSyncCatalog }: {
   catalog: PlatformCatalogSnapshot; projects: Project[]; selectedProject: Project | null;
   beforeBind(): Promise<unknown>; onOpened(project: Project): Promise<void>; onClose(): void;
+  onSyncCatalog?: () => Promise<unknown>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null), busyRef = useRef(false);
   const mounted = useRef(true), receipt = useRef<Project | null>(null);
-  const [busy, setBusy] = useState(false), [query, setQuery] = useState("");
+  const [busy, setBusy] = useState(false), [syncing, setSyncing] = useState(false), [syncError, setSyncError] = useState(""), [query, setQuery] = useState("");
   const [error, setError] = useState("");
   const [workspaceId, setWorkspaceId] = useState(selectedProject?.platformWorkspaceId || catalog.currentWorkspaceId || catalog.workspaces.find(w => w.available)?.id || "");
   const [projectId, setProjectId] = useState(selectedProject?.platformProjectId || "");
@@ -30,9 +31,28 @@ export function ProjectTargetPicker({ catalog, projects, selectedProject, before
     mounted.current = true;
     const node = dialog.current!, trigger = document.activeElement;
     node.showModal();
-    return () => { mounted.current = false; node.close(); if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true }); };
+    return () => {
+      mounted.current = false; node.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) {
+        const visibleTrigger = trigger.closest("details:not([open])")?.querySelector<HTMLElement>(":scope > summary") ?? trigger;
+        visibleTrigger.focus({ preventScroll: true });
+      }
+    };
   }, []);
+  const locked = busy || syncing;
   const onBusyChange = (value: boolean) => { busyRef.current = value; setBusy(value); };
+  const handleSyncCatalog = async () => {
+    if (!onSyncCatalog || busyRef.current || syncing) return;
+    setSyncing(true);
+    setSyncError("");
+    try {
+      await onSyncCatalog();
+    } catch (error) {
+      setSyncError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSyncing(false);
+    }
+  };
   const select = async (id: string, localId?: string) => {
     if (busyRef.current) return;
     onBusyChange(true); setError("");
@@ -51,7 +71,8 @@ export function ProjectTargetPicker({ catalog, projects, selectedProject, before
     finally { if (mounted.current) onBusyChange(false); }
   };
   return createPortal(<dialog ref={dialog} className="project-target-picker" aria-label="选择生成项目与对话" onCancel={event => { event.preventDefault(); if (!busyRef.current) onClose(); }}>
-    <header><div><h2>项目与对话</h2><p>点击项目即切换，工作台与 AI 导演同步。已有 MCP 会话优先续用，不自动新建。</p></div><button type="button" className="icon-button" aria-label="关闭项目与对话选择" disabled={busy} onClick={() => { if (!busyRef.current) onClose(); }}><X size={20} /></button></header>
+    <header><div><h2>项目与对话</h2><p>点击项目即切换，工作台与 AI 导演同步。已有 MCP 会话优先续用，不自动新建。</p></div><div style={{ display: "flex", alignItems: "center", gap: "8px" }}>{onSyncCatalog && <button type="button" className="button secondary" aria-label="同步心影项目目录" disabled={locked} onClick={() => void handleSyncCatalog()}><RefreshCw size={15} />{syncing ? "正在同步…" : "同步目录"}</button>}<button type="button" className="icon-button" aria-label="关闭项目与对话选择" disabled={busy} onClick={() => { if (!busyRef.current) onClose(); }}><X size={20} /></button></div></header>
+    {syncError && <div role="alert" style={{ padding: "8px 24px", background: "var(--danger-soft, #fee2e2)", color: "var(--danger, #b91c1c)", fontSize: "12px" }}>{syncError}</div>}
     <div className="project-target-layout"><section className="project-target-projects" aria-label="项目目录">
       <label>心影空间<select aria-label="选择心影空间" disabled={busy} value={workspace?.id ?? workspaceId} onChange={event => { setWorkspaceId(event.target.value); setProjectId(""); setExplicitLocalId(""); setQuery(""); }}>
         {workspaces.filter(w => w.available).map(w => <option key={w.id} value={w.id}>{w.name}</option>)}

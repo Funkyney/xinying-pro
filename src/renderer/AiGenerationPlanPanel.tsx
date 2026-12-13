@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { arrayMove, SortableContext, horizontalListSortingStrategy } from "@dnd-kit/sortable";
-import { ArrowLeft, ArrowRight, Clapperboard, FolderPlus, RefreshCw, Save, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, Clapperboard, FolderPlus, Plus, RefreshCw, Save, X } from "lucide-react";
 import type { AiGenerationPlan, AiGenerationPlanApplication, AiGenerationPlanInput, AiGenerationSubmission, AiWorkbenchRestoration } from "../shared/ai-contracts";
 import type { DirectorMaterialInput } from "../shared/contracts";
 import { assignMediaLabels } from "../shared/media";
@@ -21,7 +21,9 @@ import { AiPlanSortableMaterial } from "./AiPlanSortableMaterial";
 import { AiPlanMaterialThumbnail } from "./AiPlanMaterialThumbnail";
 import { imageGenerationIssues } from "../shared/image-generation-constraints";
 import { useImageCapabilities } from "./hooks/use-image-capabilities";
-import { ImageModelLimits } from "./components/ImageModelLimits";
+import { VideoAuthorizationStatus } from "./components/VideoAuthorizationStatus";
+import type { VideoReferenceAuthorization } from "../shared/video-reference-authorization";
+import { referenceMediaKindForPath } from "../shared/reference-formats";
 
 export const aiPlanRecoveryKey = (id: string) => `xinying:ai-plan-draft:v1:${id}`;
 export interface AiPlanTargetDraft {
@@ -70,6 +72,25 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [videoStates, setVideoStates] = useState<Record<string, VideoReferenceAuthorization>>({});
+  const videoPaths = value.materials.flatMap(material => material.kind === "file" && referenceMediaKindForPath(material.path) === "video" ? [material.path] : []);
+  const videoKey = JSON.stringify(videoPaths);
+  const videoRequest = useRef(0);
+  useEffect(() => {
+    if (!videoPaths.length || !window.xinying.ai.videoReferenceAuthorization) { setVideoStates({}); return; }
+    let active = true, pending = false;
+    const refresh = () => {
+      if (pending) return;
+      pending = true; const request = ++videoRequest.current;
+      void window.xinying.ai.videoReferenceAuthorization(plan.conversationId, videoPaths).then(states => {
+        if (active && request === videoRequest.current) setVideoStates(states);
+      }).catch(cause => {
+        if (active && request === videoRequest.current) setVideoStates(Object.fromEntries(videoPaths.map(path => [path, { status: "needs-human", message: userFacingError(cause), jobId: null }])));
+      }).finally(() => { pending = false; });
+    };
+    refresh(); const timer = window.setInterval(refresh, 2500);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [plan.conversationId, videoKey, targetRevision]);
   const [changedModel, setChangedModel] = useState(false);
   const [preview, setPreview] = useState<AiPlanPreviewSelection | null>(null);
   const [referencePreview, setReferencePreview] = useState<{ binding: string; prompt: string } | null>(null);
@@ -93,6 +114,16 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
   const dirty = JSON.stringify(value) !== JSON.stringify(generationPlanInput(base));
   const effectiveSettings = resolveProjectDraft(base.project, value.settings ?? {});
   const image = effectiveSettings.mode === "image-generation";
+  const floatingInspector = document.documentElement.dataset.design === "floating";
+  const coverIndex = value.materials.findIndex(material => material.kind === "file" && ["image", "video"].includes(planMaterialKind(material, base)));
+  const coverMaterial = value.materials[coverIndex];
+  const coverBinding = JSON.stringify([base.conversationId, base.id, revision, coverIndex, coverMaterial?.kind === "file" ? coverMaterial.path : null]);
+  const [coverImage, setCoverImage] = useState<{ binding: string; url: string } | null>(null);
+  const onCoverImageReady = useCallback((url: string | null) => {
+    setCoverImage(current => url ? current?.binding === coverBinding && current.url === url ? current : { binding: coverBinding, url } : current === null ? current : null);
+  }, [coverBinding]);
+  useEffect(() => { setCoverImage(current => current?.binding === coverBinding ? current : null); }, [coverBinding]);
+  const coverUrl = coverImage?.binding === coverBinding ? coverImage.url : null;
   const imageCapabilities = useImageCapabilities(image);
   const imageIssues = image ? imageGenerationIssues(effectiveSettings, value.materials.length, imageCapabilities) : [];
   const conflict = plan.revision > revision;
@@ -139,6 +170,14 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
     if (!mounted.current) return;
     dismissReferencePreview(); setPreview(null); setValue(input); setError(""); setNotice("");
     if (keys) setMaterialKeys(keys);
+    const paths = input.materials.flatMap(material => material.kind === "file" && referenceMediaKindForPath(material.path) === "video" ? [material.path] : []);
+    if (JSON.stringify(paths.slice().sort()) !== JSON.stringify(videoPaths.slice().sort()) && window.xinying.ai.videoReferenceAuthorization) {
+      const request = ++videoRequest.current;
+      setVideoStates(Object.fromEntries(paths.map(path => [path, videoStates[path] ?? { status: "authorizing", message: "正在准备视频授权", jobId: null }])));
+      void window.xinying.ai.videoReferenceAuthorization(plan.conversationId, paths, true).then(states => {
+        if (mounted.current && request === videoRequest.current) setVideoStates(states);
+      }).catch(cause => { if (mounted.current && request === videoRequest.current) setVideoStates(Object.fromEntries(paths.map(path => [path, { status: "failed", message: userFacingError(cause), jobId: null }]))); });
+    }
     try { localStorage.setItem(aiPlanRecoveryKey(plan.conversationId), JSON.stringify({ planId: plan.id, revision, input })); }
     catch { setError("本机方案恢复缓存写入失败，请先保存方案后再离开"); }
   };
@@ -253,16 +292,33 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
     } catch (cause) { if (mounted.current) setError(userFacingError(cause)); }
     finally { setOperationWorking(false); }
   };
-  return <section className="ai-generation-plan" aria-label="可编辑生成方案" aria-busy={working}>
-    <header className="ai-plan-heading"><div><span className="eyebrow">GENERATION PLAN</span><h2><Clapperboard size={20} />生成方案</h2><p className="ai-caption">{submittedVersion ? submission?.status === "submitted" ? "已提交生成 · 费用以心影为准" : submission?.status === "running" ? "正在提交当前批次" : "可重新生成 · 原任务保留" : "本地草稿 · 不上传、不提交、不收费"}</p></div><span className="ai-state">{dirty ? "有未保存修改" : base.appliedAt ? "已填入工作台" : `版本 ${revision}`}</span></header>
+  const parameterControls = <StudioParameters presentation={floatingInspector ? "inspector" : undefined} modelSelectionLocked={modelSelectionLocked} hideImageLimits hasFirstFrame={value.materials.some(material => planMaterialKind(material, base) === "image")} value={value.settings ?? {}} project={base.project} onModelChange={modelName => { edit({ ...value, settings: { ...value.settings, modelName } }); setChangedModel(true); }} onChange={patch => edit({ ...value, settings: { ...value.settings, ...patch } })} />;
+  const secondaryActions = <><button type="button" disabled={working || dragging || busy || conflict} onClick={() => void save()}><Save size={15} />保存方案</button><button type="button" disabled={imageIssues.length > 0 || working || dragging || busy || dirty || conflict || targetChanged || modelChanged || Boolean(base.referenceReview) || Boolean(base.appliedAt) || Boolean(base.workbenchRestoredAt) || submittedVersion || !onApplied} onClick={() => void apply()}>填入工作台</button></>;
+  const countControl = <label className="ai-plan-count">生成数量<input aria-label="方案生成数量" type="number" min={1} max={20} value={value.count} onChange={event => edit({ ...value, count: Number(event.target.value) })} /></label>;
+  const bindingControl = <details className="ai-plan-target"><summary className="ai-plan-target-summary"><span>生成目标：{base.target.name}</span><small>{floatingInspector && `版本 ${revision} · `}{base.target.sessionId ? "会话 " + base.target.sessionId.slice(0, 8) : "未选会话"}</small></summary><AiGenerationBindingIdentity target={base.target} /><small>{base.manifest.execution ? "以上是此版方案保存的官方执行上下文。记录由 Pro 管理；生成只使用官方 MCP，不自动新建网页会话，不切换原官方绑定。" : "以上是此版方案保存的绑定。本地草稿名不是官网项目名；AI 创作对话与心影生成会话分别保存，不会自动另开对话。生成只使用官方 MCP，不会改走网页。"}</small></details>;
+  const workbenchHistory = <AiWorkbenchHistory conversationId={plan.conversationId} revision={revision} disabled={working || dragging || busy || dirty || conflict} onWorking={setOperationWorking} onRestored={onRestored ? async result => {
+    accept(result.plan); setNotice("");
+    try { await onRestored(result); setNotice("工作台已恢复，恢复前草稿另有备份；未上传或生成"); }
+    catch (cause) { setError(`工作台已恢复，但页面缓存同步未完成：${userFacingError(cause)}。原方案和备份已保留，请勿重复生成。`); }
+  } : undefined} />;
+  return <section className="ai-generation-plan" data-inspector={floatingInspector || undefined} data-dirty={dirty || undefined} aria-label="可编辑生成方案" aria-busy={working}>
+    <header className="ai-plan-heading"><div><span className="eyebrow">GENERATION PLAN</span><h2><Clapperboard size={20} />生成方案</h2></div><span className="ai-state">{dirty ? "有未保存修改" : base.appliedAt ? "已填入工作台" : `版本 ${revision}`}</span></header>
+    {floatingInspector && <figure className="ai-plan-cover" data-has-cover={Boolean(coverUrl)}>
+      <button type="button" className="ai-plan-cover-visual" aria-label="查看方案预览素材" title={`版本 ${revision} · ${base.target.name}`} disabled={coverIndex < 0 || referenceDisabled} onClick={() => {
+        const material = value.materials[coverIndex];
+        if (material?.kind !== "file" || referenceDisabled) return;
+        const selection: AiPlanPreviewSelection = { planId: base.id, revision, materialIndex: coverIndex, label: labels[coverIndex], path: material.path, ...(dirty ? { draft: true } : {}) };
+        if (onMaterialPreview) onMaterialPreview(selection); else setPreview(selection);
+      }}>{coverUrl ? <img src={coverUrl} alt="当前方案的参考素材预览" draggable={false} /> : <span className="ai-plan-cover-empty"><Clapperboard size={28} strokeWidth={1.3} /><span>{coverIndex < 0 ? "暂无图片或视频参考" : "正在准备参考预览"}</span></span>}<span className="ai-plan-cover-duration">{image ? "图片" : effectiveSettings.duration ? `${effectiveSettings.duration}s` : "自适应"}</span></button>
+      <figcaption>{base.project.name}</figcaption>
+    </figure>}
     {targetChanged && <p className="ai-target-warning" role="status">此方案显示的是旧生成目标。请先保存方案以核对新的项目／会话；未重新确认前不能填入或生成。</p>}
     {modelChanged && <p className="ai-caption" role="status">模型选择已变化：{selectedModel}。提示词、素材与参数已保留；保存方案重新校验，或让导演继续调整后再生成。</p>}
-    <div className="ai-plan-target"><AiGenerationBindingIdentity target={base.target} /><small>{base.manifest.execution ? "以上是此版方案保存的官方执行上下文。记录由 Pro 管理；生成只使用官方 MCP，不自动新建网页会话，不切换原官方绑定。" : "以上是此版方案保存的绑定。本地草稿名不是官网项目名；AI 创作对话与心影生成会话分别保存，不会自动另开对话。生成只使用官方 MCP，不会改走网页。"}</small></div>
+    {!floatingInspector && bindingControl}
     {conflict && <div className="ai-plan-conflict" role="alert"><p>有更新的方案。本地编辑已保留；先载入最新版本再修改，避免覆盖新内容。</p><button type="button" disabled={working} onClick={reload}>载入最新方案（放弃本地修改）</button></div>}
     <fieldset disabled={working} className="ai-plan-fields">
-      <div className="ai-plan-material-heading"><h3>参考素材 <small>{value.materials.length} 项</small></h3><button type="button" disabled={dragging} onClick={() => void add()}><FolderPlus size={15} />添加本地素材</button></div>
-      {image && <ImageModelLimits modelName={effectiveSettings.modelName} count={value.materials.length} capabilities={imageCapabilities} />}
-      <p className="ai-caption ai-plan-material-hint">点击查看 · 拖动排序 · 从左到右提交。改序后请核对提示词引用编号。</p>
+      <div className="ai-plan-material-heading"><h3>参考素材 <small>{value.materials.length} 项</small></h3><button type="button" disabled={dragging} title="添加本地素材" aria-label="添加本地素材" onClick={() => void add()}>{floatingInspector ? <Plus size={18} /> : <FolderPlus size={15} />}<span className={floatingInspector ? "sr-only" : undefined}>添加本地素材</span></button></div>
+      {value.materials.length > 0 && <p className="ai-caption ai-plan-material-hint">点击预览 · 拖动调整顺序</p>}
       <DndContext sensors={sensors} collisionDetection={pointerWithin}
         accessibility={{ screenReaderInstructions: { draggable: "点击缩略图查看，拖动缩略图排序，Escape 取消；聚焦后按左右方向键也可直接排序。" }, announcements: {
           onDragStart: ({ active }) => `已拾起素材${materialKeys.indexOf(String(active.id)) + 1}。拖动以调整位置，Escape 取消。`,
@@ -280,7 +336,7 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
           const selection: AiPlanPreviewSelection = { planId: base.id, revision, materialIndex: index, label: labels[index], path: material.path, ...(dirty ? { draft: true } : {}) };
           if (onMaterialPreview) onMaterialPreview(selection); else setPreview(selection);
         }}
-        thumbnail={<AiPlanMaterialThumbnail conversationId={plan.conversationId} planId={base.id} revision={revision} index={index} label={labels[index]} path={material.kind === "file" ? material.path : undefined} kind={materialKind(material)} enabled={!referenceDisabled} />}>
+        thumbnail={<AiPlanMaterialThumbnail conversationId={plan.conversationId} planId={base.id} revision={revision} index={index} label={labels[index]} path={material.kind === "file" ? material.path : undefined} kind={materialKind(material)} enabled={!referenceDisabled} onImageReady={floatingInspector && index === coverIndex ? onCoverImageReady : undefined} />}>
         {thumbnail => <>
           <div className="ai-plan-material-visual">{thumbnail}<span className="ai-plan-material-label">{labels[index]}</span>
             <button type="button" className="ai-plan-material-action ai-plan-material-replace" disabled={dragging || referenceDisabled} aria-label={`替换素材${index + 1}`} title="替换素材" onClick={() => void replace(index)}><RefreshCw size={14} /></button>
@@ -291,14 +347,15 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
               <div className="ai-plan-order"><button type="button" aria-label={`上移素材${index + 1}`} title="向前移一位" disabled={dragging || index === 0} onClick={() => reorder(index, index - 1)}><ArrowLeft size={14} /></button><button type="button" aria-label={`下移素材${index + 1}`} title="向后移一位" disabled={dragging || index === value.materials.length - 1} onClick={() => reorder(index, index + 1)}><ArrowRight size={14} /></button></div>
             </div>
           </details>
-          {material.kind === "file" && (materialKind(material) === "video" || materialKind(material) === "image" && !nativeImageAudit) && <label className="ai-plan-person-check" title="检查完整素材后选择；含人物素材保留独立授权"><span>人物检查</span><select aria-label={`素材${index + 1}人物检查`} value={material.containsPerson === undefined ? "unknown" : material.containsPerson ? "person" : "none"} onChange={event => { const { personCheck: _check, ...rest } = material; updateMaterial(index, { ...rest, containsPerson: event.target.value === "unknown" ? undefined : event.target.value === "person" }); }}><option value="unknown">待检查</option><option value="person">含人物 · 需授权</option><option value="none">已确认无人</option></select></label>}
+          {material.kind === "file" && materialKind(material) === "video" && <VideoAuthorizationStatus state={videoStates[material.path]} />}
+          {material.kind === "file" && materialKind(material) === "image" && !nativeImageAudit && <label className="ai-plan-person-check" title="检查完整素材后选择；含人物素材保留独立授权"><span>人物检查</span><select aria-label={`素材${index + 1}人物检查`} value={material.containsPerson === undefined ? "unknown" : material.containsPerson ? "person" : "none"} onChange={event => { const { personCheck: _check, ...rest } = material; updateMaterial(index, { ...rest, containsPerson: event.target.value === "unknown" ? undefined : event.target.value === "person" }); }}><option value="unknown">待检查</option><option value="person">含人物 · 需授权</option><option value="none">已确认无人</option></select></label>}
         </>}
       </AiPlanSortableMaterial>)}</ol>
       </SortableContext></DndContext>
-      {!value.materials.length && <p className="ai-caption">无参考素材。文生视频或图片生成可直接保存方案。</p>}
-      <StudioParameters modelSelectionLocked={modelSelectionLocked} value={value.settings ?? {}} project={base.project} onModelChange={modelName => { edit({ ...value, settings: { ...value.settings, modelName } }); setChangedModel(true); }} onChange={patch => edit({ ...value, settings: { ...value.settings, ...patch } })} />
+      {!floatingInspector && parameterControls}
       {changedModel && <p className="ai-caption">已保留原参数，请检查新模型支持的模式、时长和格式；保存时会统一校验，不会静默改值。</p>}
-      <label className="ai-plan-prompt">导演提示词<textarea ref={promptEditor} aria-label="生成方案提示词" rows={5} value={value.prompt} onChange={event => edit({ ...value, prompt: event.target.value })} /></label>
+      <label className="ai-plan-prompt">{floatingInspector ? "提示词" : "导演提示词"}<textarea ref={promptEditor} aria-label="生成方案提示词" rows={5} value={value.prompt} onChange={event => edit({ ...value, prompt: event.target.value })} /></label>
+      {floatingInspector && parameterControls}
       {(base.referenceReview || planMaterialOrderChanged(base, value)) && <section className="ai-plan-reference-sync" aria-label="素材引用编号">
         <header><p className="ai-caption">素材顺序或来源已变。仅在对应关系明确时同步引用，不改写其他文字。</p><button ref={referenceTrigger} type="button" aria-expanded={showReferencePreview} aria-controls={referencePreviewId} disabled={referenceDisabled || referenceSync.status !== "ready"} onClick={() => {
           if (!referenceContext.current.disabled && referenceContext.current.binding === referenceBinding && !operation.current && referenceSync.status === "ready") {
@@ -324,20 +381,16 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
           }}>确认同步编号</button></footer>
         </div>}
       </section>}
-      <label className="ai-plan-count">生成数量<input aria-label="方案生成数量" type="number" min={1} max={20} value={value.count} onChange={event => edit({ ...value, count: Number(event.target.value) })} /><span className="ai-caption">{submittedVersion ? "每批独立生成；费用以心影为准" : "仅保存计划，尚未产生生成费用"}</span></label>
+      {!floatingInspector && countControl}
     </fieldset>
     {preview && !conflict && !targetChanged && preview.planId === base.id && preview.revision === revision && <AiGenerationMaterialPreview key={`${base.id}:${revision}:${preview.materialIndex}:${preview.path}`} {...preview} conversationId={plan.conversationId} onClose={() => setPreview(null)} />}
-    {base.authorizationCount > 0 && <p className="ai-caption">保存时有 {base.authorizationCount} 项素材需要独立授权。填入草稿不会代替授权。</p>}
+    {base.authorizationCount > 0 && <p className="ai-caption">视频参考会提前自动申请授权，状态见素材卡片；通过后自动复用，无需手动点击授权。</p>}
     {base.workbenchRestoredAt && <p className="ai-target-warning" role="status">工作台已恢复，原生成方案仍保留。请重新保存方案后再确认填入或生成。</p>}
-    <AiWorkbenchHistory conversationId={plan.conversationId} revision={revision} disabled={working || dragging || busy || dirty || conflict} onWorking={setOperationWorking} onRestored={onRestored ? async result => {
-      accept(result.plan); setNotice("");
-      try { await onRestored(result); setNotice("工作台已恢复，恢复前草稿另有备份；未上传或生成"); }
-      catch (cause) { setError(`工作台已恢复，但页面缓存同步未完成：${userFacingError(cause)}。原方案和备份已保留，请勿重复生成。`); }
-    } : undefined} />
+    {!floatingInspector && workbenchHistory}
     {submission && <AiGenerationSubmissionStatus submission={submission} onChanged={value => onSubmissionChanged?.(value)} />}
     {error && <p className="ai-error" role="alert">{error}</p>}
-    <p className="ai-caption" role="status">{working ? "正在处理本次请求，请勿重复点击…" : submittedVersion ? repeatable ? `点击“${repeatLabel}”沿用当前方案，无需先保存；原任务保留，每批独立生成。` : "正在提交当前批次，请稍后；无需等待成片。" : notice || "填入工作台只修改草稿；确认生成才会上传并提交，可能产生费用"}</p>
+    <p className={working || notice || (submittedVersion && !repeatable) ? "ai-caption ai-plan-status-note" : "sr-only"} role="status">{working ? "正在处理本次请求，请勿重复点击…" : submittedVersion ? repeatable ? `点击“${repeatLabel}”沿用当前方案，无需先保存；原任务保留，每批独立生成。` : "正在提交当前批次，请稍后；无需等待成片。" : notice || "填入工作台只修改草稿；点击立即生成将直接上传并提交（无需确认弹窗）"}</p>
     {!!imageIssues.length && <div role="status" aria-label="生图提交前检查">{imageIssues.map(issue => <p className="ai-caption" key={issue}>{issue}</p>)}</div>}
-    <footer className="ai-plan-actions"><button type="button" disabled={working || dragging || busy || conflict} onClick={() => void save()}><Save size={15} />保存方案</button><button type="button" disabled={imageIssues.length > 0 || working || dragging || busy || dirty || conflict || targetChanged || modelChanged || Boolean(base.referenceReview) || Boolean(base.appliedAt) || Boolean(base.workbenchRestoredAt) || submittedVersion || !onApplied} onClick={() => void apply()}>填入工作台</button><button type="button" className="primary" disabled={imageIssues.length > 0 || working || dragging || busy || dirty || conflict || targetChanged || modelChanged || Boolean(base.referenceReview) || Boolean(base.workbenchRestoredAt) || (submittedVersion && !repeatable) || !onSubmitted} onClick={() => void submit()}><Clapperboard size={16} />{submittedVersion ? repeatable ? repeatLabel : "正在提交…" : "确认生成"}</button></footer>
+    <footer className="ai-plan-actions">{floatingInspector ? <details className="ai-plan-secondary-actions" open={dirty || undefined}><summary><span>{dirty ? "保存修改后继续" : "更多操作"}</span><ChevronDown size={13} aria-hidden="true" /></summary><div className="ai-plan-secondary-content"><div className="ai-plan-secondary-buttons">{secondaryActions}</div><fieldset disabled={working} className="ai-plan-extra-fields">{countControl}</fieldset>{bindingControl}{workbenchHistory}</div></details> : secondaryActions}<button type="button" className="primary" disabled={imageIssues.length > 0 || working || dragging || busy || dirty || conflict || targetChanged || modelChanged || Boolean(base.referenceReview) || Boolean(base.workbenchRestoredAt) || (submittedVersion && !repeatable) || !onSubmitted} onClick={() => void submit()}>{floatingInspector ? <ArrowUpRight size={17} /> : <Clapperboard size={16} />}{submittedVersion ? repeatable ? repeatLabel : "正在提交…" : floatingInspector ? image ? "生成图片" : effectiveSettings.draftMode ? "生成样片" : "生成视频" : "确认生成"}</button></footer>
   </section>;
 }

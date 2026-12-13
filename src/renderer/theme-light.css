@@ -482,3 +482,62 @@ td:first-child span { color: #969088; }
   .hero-visual img { right: 20px; width: auto; }
 }
 }
+
+/* 生成进度浮窗：浅色玻璃，与结果库和顶栏使用同一套白色半透明材质。 */
+:root[data-theme="light"] .generation-progress-badge {
+  color: #7f5515;
+  background: rgba(201, 149, 56, .18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .86);
+}
+
+:root[data-theme="light"] .generation-progress-panel {
+  border-color: rgba(255, 255, 255, .92);
+  background:
+    linear-gradient(155deg, rgba(255, 255, 255, .9), rgba(255, 255, 255, .74) 48%, rgba(248, 246, 241, .68));
+  box-shadow:
+    0 26px 64px rgba(56, 48, 36, .16),
+    0 6px 18px rgba(56, 48, 36, .06),
+    0 0 0 .5px rgba(60, 52, 40, .08),
+    inset 0 1px 0 rgba(255, 255, 255, .96);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+}
+
+:root[data-theme="light"] .generation-progress-panel header {
+  border-bottom-color: rgba(70, 61, 49, .09);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .86), rgba(249, 243, 232, .6));
+}
+
+:root[data-theme="light"] .generation-progress-panel header > div { color: #a1721f; }
+:root[data-theme="light"] .generation-progress-panel header strong { color: #26272b; }
+:root[data-theme="light"] .generation-progress-status { color: #6c675f; }
+:root[data-theme="light"] .generation-progress-status small { color: #9a948a; }
+
+:root[data-theme="light"] .generation-progress-list li {
+  border-color: rgba(255, 255, 255, .88);
+  background: rgba(255, 255, 255, .56);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .92), 0 4px 14px rgba(61, 53, 40, .035);
+}
+
+:root[data-theme="light"] .generation-progress-list li[data-state="succeeded"] { border-color: rgba(78, 181, 129, .26); }
+:root[data-theme="light"] .generation-progress-list li[data-state="failed"] { border-color: rgba(216, 93, 103, .24); }
+:root[data-theme="light"] .generation-progress-task-head strong { color: #313236; }
+:root[data-theme="light"] .generation-progress-task-meta { color: #938d84; }
+
+:root[data-theme="light"] .generation-progress-state { color: #77736b; background: rgba(70, 61, 49, .06); }
+:root[data-theme="light"] .generation-progress-state.running { color: #0e6677; background: rgba(88, 215, 236, .17); }
+:root[data-theme="light"] .generation-progress-state.succeeded { color: #1f7454; background: rgba(78, 211, 154, .15); }
+:root[data-theme="light"] .generation-progress-state.failed { color: #a83e49; background: rgba(216, 93, 103, .13); }
+
+:root[data-theme="light"] .generation-progress-list .job-progress > div { background: rgba(70, 61, 49, .1); }
+:root[data-theme="light"] .generation-progress-list .job-progress span { color: #7c766d; }
+:root[data-theme="light"] .generation-progress-empty { color: #7b756c !important; border-color: rgba(70, 61, 49, .16) !important; }
+
+:root[data-theme="light"] .generation-progress-panel footer {
+  border-top-color: rgba(70, 61, 49, .09);
+  background: rgba(255, 255, 255, .46);
+}
+
+:root[data-theme="light"] .generation-progress-counts { color: #807a72; }
+:root[data-theme="light"] .generation-progress-counts b { color: #35363a; }
+:root[data-theme="light"] .generation-progress-sync-note { color: #9a6a22; }

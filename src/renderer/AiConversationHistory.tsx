@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { CheckSquare2, ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, MessageSquare, MoreHorizontal, Pin, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { CheckSquare2, ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, MessageSquare, MoreHorizontal, Pin, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import type { AiConversationGroupChange, AiConversationHistoryPage, AiConversationOrganization, AiConversationSummary } from "../shared/ai-contracts";
 import { userFacingError } from "./interaction";
 import { AiConversationDeleteDialog } from "./AiConversationDeleteDialog";
@@ -77,13 +77,15 @@ export function useAiConversationHistory() {
   return { ...page, revision, groupId, filterGroup, query, deleted, loading, error, search, refresh, more, renamed, removed, showDeleted };
 }
 
-export function AiConversationHistory({ history, current, disabled, managementDisabled = disabled, projectName, searchRef, onCreate, onSelect, onManage, onRename, hidden = false }: {
+export function AiConversationHistory({ history, current, disabled, managementDisabled = disabled, projectName, searchRef, onCreate, onSelect, onManage, onRename, hidden = false, onClose }: {
   history: ReturnType<typeof useAiConversationHistory>; current?: AiConversationSummary; disabled: boolean; projectName?: string;
   managementDisabled?: boolean; searchRef: RefObject<HTMLInputElement | null>; onCreate(): void; onSelect(id: string): void;
   onManage(ids: string[], deleted: boolean): Promise<void>;
   onRename?(id: string, title: string): Promise<void>;
   hidden?: boolean;
+  onClose?(): void;
 }) {
+  const floating = document.documentElement.dataset.design === "floating";
   const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<string[]>([]);
   const [deleting, setDeleting] = useState<AiConversationSummary[] | null>(null);
   const [working, setWorking] = useState(false), [notice, setNotice] = useState(""), [error, setError] = useState("");
@@ -124,8 +126,24 @@ export function AiConversationHistory({ history, current, disabled, managementDi
   }, [searchingChats, history.items]);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => { setSelected([]); setNotice(""); setError(""); }, [history.query, history.deleted, groupQuery, searchScope]);
+  useEffect(() => { setOpenMenu(null); }, [hidden, history.query, history.deleted, groupQuery, searchScope]);
+  useEffect(() => {
+    if (!openMenu) return;
+    const outside = (event: PointerEvent) => {
+      const menu = document.querySelector("#ai-conversation-history .ai-conversation-menu[open]");
+      if (event.target instanceof Node && menu && !menu.contains(event.target)) setOpenMenu(null);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [openMenu]);
   const displayed = tree ? visibleKeys.flatMap(key => branches[key]?.items ?? []) : history.items;
-  const pinned = !history.deleted && current && !displayed.some(value => value.id === current.id) ? current : null;
+  const knownCurrent = current && (history.items.find(value => value.id === current.id)
+    ?? Object.values(branches).flatMap(branch => branch.items).find(value => value.id === current.id));
+  const currentFolderVisible = knownCurrent && (knownCurrent.groupId ? visibleGroups.some(group => group.id === knownCurrent.groupId) : showUngrouped);
+  const currentFolderCollapsed = Boolean(tree && knownCurrent && currentFolderVisible && !expanded.includes(conversationBranchKey(knownCurrent.groupId ?? null)));
+  // Collapsing a folder must actually hide its children, not promote the active
+  // child into a second floating "current conversation" row above the tree.
+  const pinned = !history.deleted && current && !currentFolderCollapsed && !displayed.some(value => value.id === current.id) ? current : null;
   const values = pinned ? [pinned, ...displayed] : displayed;
   const selection = values.filter(value => selected.includes(value.id));
   const locked = disabled || working, manageLocked = managementDisabled || locked;
@@ -182,7 +200,7 @@ export function AiConversationHistory({ history, current, disabled, managementDi
     },
   });
   const toggle = (id: string) => setSelected(previous => previous.includes(id) ? previous.filter(value => value !== id) : previous.length < 200 ? [...previous, id] : previous);
-  const item = (value: AiConversationSummary) => <div className="ai-conversation-row" key={value.id} data-color={value.color ?? "none"} data-current={!history.deleted && current?.id === value.id ? "true" : undefined}>
+  const item = (value: AiConversationSummary) => <div className="ai-conversation-row" key={value.id} data-selecting={selecting || undefined} data-color={value.color ?? "none"} data-current={!history.deleted && current?.id === value.id ? "true" : undefined}>
     {selecting && <input type="checkbox" aria-label={`选择对话：${value.title}`} checked={selected.includes(value.id)} disabled={manageLocked || selected.length >= 200 && !selected.includes(value.id)} onChange={() => toggle(value.id)} />}
     <button className="ai-conversation-open" type="button" title={value.title}
       draggable={!locked && !selecting && !history.deleted}
@@ -192,16 +210,17 @@ export function AiConversationHistory({ history, current, disabled, managementDi
       {value.pinned ? <Pin size={13} aria-label="已置顶" /> : <MessageSquare size={15} aria-hidden="true" />}<span>{current?.id === value.id ? current.title : value.title}</span>
       {value.status && value.status !== "none" && <i className={`ai-conversation-status ai-status-${value.status}`} title={`用户标记：${value.status === "working" ? "正在执行" : "已完成"}`} aria-label={`用户标记：${value.status === "working" ? "正在执行" : "已完成"}`} />}
     </button>
-    {!selecting && !history.deleted && <details className="ai-conversation-menu" open={openMenu === value.id} onKeyDown={event => { if (event.key === "Escape") { setOpenMenu(null); event.currentTarget.querySelector("summary")?.focus(); } }}>
-      <summary aria-label={`管理对话：${value.title}`} title="重命名、置顶、分组与标记" onClick={event => { event.preventDefault(); setOpenMenu(openMenu === value.id ? null : value.id); }}><MoreHorizontal size={15} /></summary>
+    {!selecting && !history.deleted && <details className="ai-conversation-menu" open={openMenu === value.id} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpenMenu(null); event.currentTarget.querySelector("summary")?.focus(); } }}>
+      <summary aria-label={`管理对话：${value.title}`} title={floating ? "重命名、置顶、分组、标记与删除" : "重命名、置顶、分组与标记"} onClick={event => { event.preventDefault(); setOpenMenu(openMenu === value.id ? null : value.id); }}><MoreHorizontal size={15} /></summary>
       {openMenu === value.id && <div><button type="button" disabled={locked} onClick={event => { renameOrigin.current = event.currentTarget.closest("details")?.querySelector("summary") ?? null; setOpenMenu(null); setRenaming(value); }}>重命名</button>
         <button type="button" disabled={locked} onClick={() => { setOpenMenu(null); void organize(value.id, { pinned: !value.pinned }); }}>{value.pinned ? "取消置顶" : "置顶对话"}</button>
         <label>移动到分组<select aria-label={`移动对话到分组：${value.title}`} value={value.groupId ?? ""} disabled={locked} onChange={event => { setOpenMenu(null); void organize(value.id, { groupId: event.target.value || null }); }}><option value="">未分组</option>{groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>
         <label>用户状态<select aria-label={`状态标记：${value.title}`} value={value.status ?? "none"} disabled={locked} onChange={event => void organize(value.id, { status: event.target.value as AiConversationOrganization["status"] })}><option value="none">无标记</option><option value="working">正在执行</option><option value="done">已完成</option></select></label>
         <label>颜色<select aria-label={`颜色标记：${value.title}`} value={value.color ?? "none"} disabled={locked} onChange={event => void organize(value.id, { color: event.target.value as AiConversationOrganization["color"] })}>{[["none", "无颜色"], ["blue", "蓝色"], ["green", "绿色"], ["amber", "橙色"], ["purple", "紫色"], ["red", "红色"]].map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select></label>
+        {floating && <button className="ai-destructive" type="button" aria-label={`删除对话：${value.title}`} disabled={manageLocked} onClick={() => { setOpenMenu(null); setDeleting([value]); }}>删除对话</button>}
       </div>}
     </details>}
-    {!selecting && <button className="ai-conversation-action" type="button" aria-label={`${history.deleted ? "恢复" : "删除"}对话：${value.title}`} title={history.deleted ? "恢复对话" : "删除对话"} disabled={manageLocked} onClick={() => history.deleted ? restore([value]) : setDeleting([value])}>
+    {!selecting && (!floating || history.deleted) && <button className="ai-conversation-action" type="button" aria-label={`${history.deleted ? "恢复" : "删除"}对话：${value.title}`} title={history.deleted ? "恢复对话" : "删除对话"} disabled={manageLocked} onClick={() => history.deleted ? restore([value]) : setDeleting([value])}>
       {history.deleted ? <RotateCcw size={14} aria-hidden="true" /> : <Trash2 size={14} aria-hidden="true" />}
     </button>}
   </div>;
@@ -209,13 +228,13 @@ export function AiConversationHistory({ history, current, disabled, managementDi
     const key = conversationBranchKey(id), open = expanded.includes(key), branch = branches[key];
     const children = tree ? branch?.items ?? [] : history.items.filter(value => (value.groupId ?? null) === id);
     if (!tree && !children.length) return null;
-    return <section key={key} className="ai-conversation-folder" aria-label={`分组：${name}`}>
+    return <section key={key} className="ai-conversation-folder" data-expanded={open} aria-label={`分组：${name}`}>
       <div className="ai-conversation-group" data-drop={dropGroup === key} {...dropHandlers(id)}>
         <button type="button" title="展开或收起对话；可拖入对话" disabled={locked} aria-label={`${open ? "收起" : "展开"}分组：${name}`} aria-expanded={open} aria-controls={`ai-folder-${key}`}
-          onClick={() => setExpanded(keys => keys.includes(key) ? keys.filter(value => value !== key) : [...keys, key])}>
+          onClick={() => { if (open) setOpenMenu(null); setExpanded(keys => keys.includes(key) ? keys.filter(value => value !== key) : [...keys, key]); }}>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{group?.pinned ? <Pin size={13} aria-label="已置顶分组" /> : open ? <FolderOpen size={14} /> : <Folder size={14} />}<span>{name}</span>{(count !== undefined || !tree) && <small>{tree ? count : children.length}</small>}
         </button>
-        {group && <details className="ai-conversation-menu" open={openMenu === `group:${group.id}`} onKeyDown={event => { if (event.key === "Escape") { setOpenMenu(null); event.currentTarget.querySelector("summary")?.focus(); } }}><summary aria-label={`管理分组：${group.name}`} onClick={event => { event.preventDefault(); setOpenMenu(openMenu === `group:${group.id}` ? null : `group:${group.id}`); }}><MoreHorizontal size={14} /></summary>{openMenu === `group:${group.id}` && <div>
+        {group && <details className="ai-conversation-menu" open={openMenu === `group:${group.id}`} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpenMenu(null); event.currentTarget.querySelector("summary")?.focus(); } }}><summary aria-label={`管理分组：${group.name}`} onClick={event => { event.preventDefault(); setOpenMenu(openMenu === `group:${group.id}` ? null : `group:${group.id}`); }}><MoreHorizontal size={14} /></summary>{openMenu === `group:${group.id}` && <div>
           <button type="button" disabled={locked} onClick={() => { setOpenMenu(null); setGroupEditor({ id: group.id, name: group.name }); }}>重命名分组</button>
           <button type="button" disabled={locked} onClick={() => { setOpenMenu(null); void changeGroup({ action: "update", id: group.id, pinned: !group.pinned }); }}>{group.pinned ? "取消分组置顶" : "置顶分组"}</button>
           <button type="button" disabled={locked} onClick={() => { setOpenMenu(null); void changeGroup({ action: "remove", id: group.id, confirm: true }); }}>移除分组（保留对话）</button>
@@ -230,10 +249,8 @@ export function AiConversationHistory({ history, current, disabled, managementDi
       </div>}
     </section>;
   };
-  return <aside className="ai-conversations" aria-label="AI 对话历史" id="ai-conversation-history" hidden={hidden} inert={hidden}>
-    <button type="button" onClick={onCreate} disabled={disabled}><Plus size={17} />新建导演对话</button>
-    <p className="ai-caption">{projectName ? `新对话关联：${projectName}` : "可先选择项目，也可直接创作"}</p>
-    <div className="ai-history-toolbar"><span>{history.deleted ? "最近删除" : "导演对话"}</span><button type="button" aria-pressed={selecting} disabled={manageLocked} onClick={() => { setRenaming(null); setSelecting(value => !value); setSelected([]); }}><CheckSquare2 size={14} aria-hidden="true" />{selecting ? "完成" : "管理"}</button></div>
+  return <aside className="ai-conversations" data-deleted={history.deleted || undefined} aria-label="AI 对话历史" id="ai-conversation-history" hidden={hidden} inert={hidden}>
+    <div className="ai-conversations-top-row">{document.documentElement.dataset.design === "floating" && <h2 className="floating-history-title">导演对话</h2>}<div className="ai-history-toolbar"><span>{history.deleted ? "最近删除" : "导演对话"}</span><button type="button" aria-pressed={selecting} title={selecting ? "完成会话管理" : "管理导演对话"} disabled={manageLocked} onClick={() => { setRenaming(null); setSelecting(value => !value); setSelected([]); }}><CheckSquare2 size={14} aria-hidden="true" />{selecting ? "完成" : "管理"}</button></div><button type="button" className="floating-history-create" aria-label="新建导演对话" title="新建导演对话" onClick={onCreate} disabled={disabled}><Plus size={17} /><span className="floating-history-create-label">新建导演对话</span></button>{onClose && <button type="button" className="ai-icon-button ai-conversations-close" aria-label="关闭对话历史" title="收起对话历史" onClick={onClose}><X size={17} /></button>}</div>
     <div className="ai-history-search"><Search size={14} aria-hidden="true" /><input ref={searchRef} type="search" maxLength={200}
       aria-label={searchScope === "groups" && !history.deleted ? "按名称搜索 AI 分组" : "按标题搜索 AI 对话"} placeholder={searchScope === "groups" && !history.deleted ? "搜索分组" : "搜索对话"} disabled={locked} value={searchText} onChange={event => searchScope === "groups" && !history.deleted ? setGroupQuery(event.target.value) : history.search(event.target.value)} />
       {!history.deleted && <select aria-label="搜索范围" value={searchScope} disabled={locked} onChange={event => { const scope = event.target.value as typeof searchScope; setSearchScope(scope); setGroupQuery(searchText); history.search(scope === "conversations" ? searchText : ""); }}><option value="conversations">对话</option><option value="groups">分组</option></select>}
@@ -241,7 +258,7 @@ export function AiConversationHistory({ history, current, disabled, managementDi
     {searchText && <button className="ai-history-clear" type="button" onClick={() => searchScope === "groups" && !history.deleted ? setGroupQuery("") : history.search("")}>清除搜索</button>}
     {renaming && !history.deleted && !selecting && <AiConversationRename key={renaming.id} idPrefix="ai-history-conversation" label={`重命名对话：${renaming.title}`} title={renaming.title}
       onSave={title => rename(renaming, title)} onClose={() => { setRenaming(null); (renameOrigin.current?.isConnected ? renameOrigin.current : searchRef.current)?.focus(); }} />}
-    {!history.deleted && <><button type="button" className="ai-new-group" disabled={locked} onClick={() => setGroupEditor({ name: "" })}><FolderPlus size={14} />新建分组</button>
+    {!history.deleted && <><div className="ai-history-group-tools"><button type="button" className="ai-new-group" disabled={locked} onClick={() => setGroupEditor({ name: "" })}><FolderPlus size={14} />新建分组</button></div>
       {groupEditor && <form className="ai-group-editor" onSubmit={event => { event.preventDefault(); void changeGroup(groupEditor.id ? { action: "update", id: groupEditor.id, name: groupEditor.name } : { action: "create", name: groupEditor.name }); }}><input autoFocus maxLength={60} aria-label="分组名称" value={groupEditor.name} disabled={working} onChange={event => setGroupEditor({ ...groupEditor, name: event.target.value })} onKeyDown={event => { if (event.key === "Escape") setGroupEditor(null); }} placeholder="输入分组名称" /><div><button type="button" disabled={working} onClick={() => setGroupEditor(null)}>取消</button><button disabled={working || !groupEditor.name.trim()}>保存分组</button></div></form>}
       </>}
     {selecting && <div className="ai-history-selection"><span>已选 {selection.length} 个</span><button type="button" disabled={manageLocked || !values.length} onClick={() => setSelected(selection.length === Math.min(values.length, 200) ? [] : values.slice(0, 200).map(value => value.id))}>{selection.length === Math.min(values.length, 200) && values.length ? "清空选择" : values.length > 200 ? "选择前200个" : "全选已显示"}</button><button className={history.deleted ? "" : "ai-destructive"} type="button" disabled={manageLocked || !selection.length} onClick={() => history.deleted ? restore(selection) : setDeleting(selection)}>{history.deleted ? "恢复所选" : "删除所选"}</button></div>}
@@ -251,6 +268,7 @@ export function AiConversationHistory({ history, current, disabled, managementDi
       {(!tree && !history.items.length || tree && !visibleGroups.length && !showUngrouped) && !history.loading && !history.error && <p className="ai-caption">{searchScope === "groups" && !history.deleted ? "没有匹配的分组" : history.query.trim() ? "没有匹配的对话标题" : history.deleted ? "最近删除为空" : "还没有导演对话"}</p>}
       {!tree && history.nextCursor && <button className="ai-history-more" type="button" disabled={history.loading || locked} onClick={() => void history.more()}>加载更早的对话</button>}
     </div>
+    <p className="ai-caption ai-history-project-caption">{projectName ? `新对话关联：${projectName}` : "可先选择项目，也可直接创作"}</p>
     <p className="ai-caption ai-history-status" role="status" aria-label="对话列表状态">{history.loading ? "正在读取本机对话…" : `已显示 ${displayed.length} 个${searchingChats ? "匹配" : ""}对话`}</p>
     {history.error && <div className="ai-history-error"><p className="ai-error" role="alert">{history.error}</p><button type="button" disabled={history.loading} onClick={() => void history.refresh()}>重试加载对话</button></div>}
     {notice && <p className="ai-caption" role="status">{notice}</p>}{error && <p className="ai-error" role="alert">{error}</p>}

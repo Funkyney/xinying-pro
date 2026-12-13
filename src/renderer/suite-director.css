@@ -1,0 +1,216 @@
+/* The approved suite layout applied to the existing Director components.
+   No generated content, model controls, authorization or submission is replaced. */
+:root[data-ui="liquid"][data-shell="suite"] .ai-director-page {
+  --director-canvas: var(--suite-canvas, rgba(250, 252, 255, .95));
+  --director-panel: color-mix(in srgb, var(--suite-glass, rgba(239, 246, 254, .64)) 45%, var(--suite-canvas, #fafcff));
+  --director-side: transparent;
+  --director-raised: color-mix(in srgb, var(--ui-accent) 5%, var(--director-canvas));
+  --director-glass: var(--suite-glass, rgba(245, 250, 255, .68));
+  --director-line: var(--suite-line, rgba(124, 151, 186, .19));
+  --director-soft-line: color-mix(in srgb, var(--director-line) 60%, transparent);
+  background: transparent;
+}
+
+:root[data-ui="liquid"][data-shell="suite"][data-theme="dark"] .ai-director-page {
+  --director-canvas: var(--suite-canvas, rgba(17, 26, 42, .95));
+  --director-panel: color-mix(in srgb, var(--suite-glass, rgba(29, 43, 65, .62)) 45%, var(--suite-canvas, #111a2a));
+  --director-glass: var(--suite-glass, rgba(29, 43, 65, .72));
+  --director-line: var(--suite-line, rgba(143, 172, 216, .2));
+}
+
+@media (min-width: 901px) {
+  :root[data-ui="liquid"][data-shell="suite"] .page-content-director {
+    padding: 0 13px 14px 6px;
+    background: transparent;
+  }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-workspace.ai-workspace-docked[data-history-portaled] {
+    --director-history-track: 0px;
+    --director-column-gaps: 12px;
+    --director-dock-track: clamp(280px, var(--director-dock-width, 30%), calc(100% - 332px));
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    overflow: visible;
+  }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-workspace.ai-workspace-docked[data-history-portaled][data-dock-open="true"] {
+    grid-template-columns: minmax(320px, 1fr) var(--director-dock-track);
+  }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-workspace.ai-workspace-docked > .ai-chat {
+    border: 1px solid color-mix(in srgb, var(--director-line) 60%, transparent);
+    border-top-color: color-mix(in srgb, white 55%, var(--director-line));
+    border-radius: 19px;
+    background: var(--director-canvas);
+    box-shadow: 0 8px 24px #223d6010;
+    overflow: hidden;
+  }
+
+  /* The stable portal carrier uses display:contents in the original grid.
+     Reproduce the original direct-child sidebar treatment through that slot. */
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-workspace.ai-workspace-docked > .suite-director-history-fallback .ai-conversations {
+    padding: 19px 12px 12px;
+    border: 0;
+    border-right: 1px solid var(--director-line);
+    border-radius: 0;
+    background: var(--director-side);
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-workspace.ai-workspace-docked > .ai-director-dock {
+    position: relative;
+    inset: auto;
+    border: 1px solid var(--director-line);
+    border-top-color: color-mix(in srgb, white 55%, var(--director-line));
+    border-radius: 19px;
+    background: var(--director-panel);
+    box-shadow: 0 10px 30px #223d6010, inset 0 1px 0 #ffffff50;
+    backdrop-filter: blur(24px) saturate(135%);
+    -webkit-backdrop-filter: blur(24px) saturate(135%);
+  }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .director-resize-dock {
+    right: calc(var(--director-dock-track) + 1px);
+    width: 10px;
+    border-radius: 8px;
+  }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-chat-heading {
+    min-height: 48px;
+    padding: 7px 13px;
+    border: 0;
+    background: transparent;
+  }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-chat-heading > div:last-child {
+    max-width: 57%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 2px;
+  }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-chat-heading .ai-chat-model { max-width: 105px; font-size: 10px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-chat-heading button { min-height: 28px; padding: 4px 6px; font-weight: 450; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-chat-heading .ai-conversation-title-trigger { font-size: 13px; font-weight: 550; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-header-action-label { font-size: 10px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-target-picker { margin: 0 15px; padding: 0 1px 5px; border-bottom-color: var(--director-soft-line); }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-target-summary { border-radius: 8px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-transcript { padding: 18px clamp(20px, 3vw, 46px) 12px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-message { max-width: 830px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-message.ai-message-user { margin-left: clamp(14px, 6%, 62px); border: 0; background: var(--director-raised); }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-message-role { font-size: 10px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-message > div { font-size: 13px; line-height: 1.9; }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-composer {
+    margin: 9px 20px 16px;
+    padding: 12px 13px 9px;
+    border-radius: 18px;
+    border-color: var(--director-line);
+    background: color-mix(in srgb, var(--director-canvas) 92%, white 4%);
+    box-shadow: 0 5px 20px #344d6d0b, inset 0 1px 0 #ffffff65;
+    backdrop-filter: blur(12px) saturate(120%);
+    -webkit-backdrop-filter: blur(12px) saturate(120%);
+  }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-composer textarea { min-height: 56px; font-size: 13px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-composer-toolbar { flex-wrap: wrap; gap: 6px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-composer-options { flex: 1 1 340px; flex-wrap: wrap; row-gap: 4px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-composer-actions { margin-left: auto; flex-shrink: 0; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-composer-toolbar .ai-agent-models { flex-wrap: wrap; height: auto; min-height: 28px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-composer-toolbar .ai-agent-models select { max-width: 114px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-composer .ai-composer-submit { width: 30px; min-width: 30px; min-height: 30px; height: 30px; border-radius: 50%; }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-dock-heading { min-height: 49px; padding: 8px 8px 5px; border: 0; background: transparent; gap: 3px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-dock-heading > [role="tablist"] { padding: 3px; gap: 3px; border-radius: 16px; background: color-mix(in srgb, var(--ui-ink) 7%, transparent); }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-dock-tab { border-radius: 12px; flex: 1 0 auto; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-dock-tab[data-selected="true"] { border-radius: 12px; background: var(--director-glass); box-shadow: inset 0 1px 0 #ffffff60, 0 1px 4px #1b355514; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-dock-tab[data-selected="true"]::after { content: none; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-dock-tab > button { min-height: 27px; height: 27px; width: 100%; font-size: 10px; padding: 0 8px; white-space: nowrap; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-dock-tab > .ai-dock-tab-close { width: 20px; min-width: 20px; padding: 2px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-dock-panel > :is(.ai-plan-sidebar, .ai-file-sidebar, .ai-attachment-preview-docked, .ai-plan-material-preview-docked) { padding: 15px 14px 0; background: transparent; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-plan-heading h2 { font-size: 18px; line-height: 1.4; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-generation-plan { gap: 12px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-plan-materials { gap: 8px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-plan-materials > li { width: 70px; flex-basis: 70px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-plan-actions { margin: 5px -14px -1px; padding: 10px 14px 13px; gap: 7px; border-color: var(--director-line); background: var(--director-panel); }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-plan-actions > button { border-radius: 13px; min-height: 31px; font-size: 11px; padding: 7px 9px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-plan-actions > button.primary { flex: 1 0 100%; border-radius: 17px; min-height: 36px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-dock-empty { color: var(--director-muted); padding: 24px 10px; }
+
+  /* This is the original history component, now sharing the actual app sidebar.
+     Its hidden/inert state and management/search controls are left intact. */
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history { height: 100%; min-height: 0; min-width: 0; flex: 1; padding: 0; overflow: visible; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-conversations { width: 100%; min-height: 0; height: 100%; padding: 0; gap: 4px; border: 0; background: transparent; box-shadow: none; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-conversations-top-row { gap: 3px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-conversations-top-row > button:first-child { min-width: 0; flex: 1; justify-content: flex-start; padding: 4px; font-size: 11px; gap: 5px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-conversations-close { display: inline-flex; width: 25px; min-width: 25px; padding: 3px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-history-toolbar { margin-top: 2px; gap: 4px; font-size: 10px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-history-toolbar > button { min-height: 25px; padding: 3px 4px; font-size: 10px; gap: 4px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-history-search { min-height: 29px; gap: 4px; border-radius: 8px; background: color-mix(in srgb, var(--director-glass) 85%, transparent); }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-history-search input { width: 0; min-width: 0; flex: 1; font-size: 10px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-history-search select { width: 43px; min-width: 43px; max-width: 43px; font-size: 9px; padding-inline: 1px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-new-group { font-size: 10px; min-height: 25px; padding: 3px 4px; gap: 5px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-conversation-items { flex: 1; min-height: 64px; overflow: auto; scrollbar-width: thin; scrollbar-gutter: auto; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-conversation-group > button { font-size: 10px; min-height: 28px; gap: 4px; padding-inline: 3px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-group-children { margin-left: 7px; padding-left: 3px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-conversation-row .ai-conversation-open { min-height: 31px; padding: 5px 2px; font-size: 10px; gap: 4px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-conversation-action { width: 22px; min-width: 22px; min-height: 26px; padding: 3px; margin: 0; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-conversation-action svg { width: 12px; height: 12px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-caption { font-size: 9px; line-height: 1.6; margin: 0; overflow-wrap: anywhere; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-history-status { font-size: 8px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .ai-history-trash-toggle { min-height: 25px; padding: 3px 4px; font-size: 9px; }
+  :root[data-ui="liquid"][data-shell="suite"] .suite-director-history .suite-history-expand { min-height: 30px; padding: 5px 7px; width: 100%; justify-content: flex-start; font-size: 11px; border-radius: 10px; background: var(--director-glass); }
+}
+
+@media (min-width: 901px) and (max-width: 1150px) {
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-workspace.ai-workspace-docked[data-history-portaled] { --director-dock-track: clamp(270px, var(--director-dock-width, 34%), calc(100% - 312px)); }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-workspace.ai-workspace-docked[data-history-portaled][data-dock-open="true"] { grid-template-columns: minmax(300px, 1fr) var(--director-dock-track); }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-chat-heading { padding-inline: 9px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-composer { margin-inline: 12px; padding-inline: 10px; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-transcript { padding-inline: 18px; }
+}
+
+/* The same History DOM becomes the existing drawer on small windows. A
+   layout move must not turn a hidden list into another grid column. */
+@media (max-width: 1190px) {
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-workspace.ai-workspace-docked > .ai-drawer-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 11;
+    background: rgba(15, 23, 42, .24);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-workspace.ai-workspace-docked[data-history-collapsed="false"] > .suite-director-history-fallback .ai-conversations {
+    position: absolute;
+    z-index: 12;
+    inset: 0 auto 0 0;
+    width: min(248px, calc(100% - 24px));
+    min-height: 0;
+    padding: 12px;
+    border: 1px solid var(--director-line);
+    border-radius: 0 15px 15px 0;
+    background: var(--director-glass);
+    box-shadow: 12px 0 38px #15243826;
+    backdrop-filter: blur(22px) saturate(140%);
+    -webkit-backdrop-filter: blur(22px) saturate(140%);
+  }
+
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .suite-director-history-fallback .ai-conversations-close {
+    display: inline-flex;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page :is(.ai-director-dock, .ai-composer, .ai-plan-actions) { background: var(--director-canvas); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-workspace.ai-workspace-docked > .ai-director-dock { background: var(--director-canvas); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page .ai-workspace.ai-workspace-docked[data-history-collapsed="false"] > .suite-director-history-fallback .ai-conversations { background: var(--director-canvas); backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui="liquid"][data-shell="suite"] .ai-director-page :is(.ai-dock-tab, .ai-conversation-row, .ai-composer) { transition: none; animation: none; }
+}

@@ -172,7 +172,7 @@ describe("editable generation plan and workbench handoff", () => {
     expect(host.querySelector<HTMLInputElement>('[aria-label="素材1路径"]')!.value).toBe(`C:\\fixture\\replacement.${extension}`);
     expect(host.querySelector<HTMLInputElement>('[aria-label="素材2路径"]')!.value).toBe("C:\\fixture\\first.png");
     expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe(plan.manifest.prompt);
-    if (extension === "mp4") expect(host.querySelector<HTMLSelectElement>('[aria-label="素材1人物检查"]')!.value).toBe("unknown");
+    if (extension === "mp4") expect(host.textContent).toContain("等待授权");
     else expect(host.querySelector('[aria-label="素材1人物检查"]')).toBeNull();
     await act(async () => button("保存方案").click());
     expect(vi.mocked(api.saveGenerationPlan!).mock.calls[0][1].materials).toEqual([
@@ -302,7 +302,7 @@ describe("editable generation plan and workbench handoff", () => {
   it("shows separate project/session, exact prompt, count and no-upload boundary; does nothing until asked", async () => {
     await render();
     expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe(planFixture().manifest.prompt);
-    expect([...host.querySelectorAll('.ai-plan-target [aria-label="生成目标绑定标识"] dd')].map(item => item.textContent)).toEqual(["测试宣传片", "remote-project", "official-session"]); expect(host.textContent).toContain("本地草稿 · 不上传、不提交、不收费");
+    expect([...host.querySelectorAll('.ai-plan-target [aria-label="生成目标绑定标识"] dd')].map(item => item.textContent)).toEqual(["测试宣传片", "remote-project", "official-session"]); expect(host.querySelector(".ai-plan-heading .ai-caption")).toBeNull();
     expect(host.querySelector<HTMLInputElement>('[aria-label="方案生成数量"]')!.value).toBe("3");
     expect(api.saveGenerationPlan).not.toHaveBeenCalled(); expect(api.applyGenerationPlan).not.toHaveBeenCalled();
   });
@@ -466,7 +466,8 @@ describe("editable generation plan and workbench handoff", () => {
     const plan = planFixture(); plan.manifest.materials[0] = { kind: "file", path: "C:\\fixture\\person.mp4", containsPerson: true, personCheck: { verdict: "person", summary: "已检查全片", inspectionComplete: true } };
     plan.materialLabels = ["@视频1", "@图1"]; plan.authorizationCount = 1; await render(plan);
     act(() => input('[aria-label="素材1路径"]', "C:\\fixture\\replacement.mp4"));
-    expect(host.querySelector<HTMLSelectElement>('[aria-label="素材1人物检查"]')!.value).toBe("unknown");
+    expect(host.querySelector('[aria-label="素材1人物检查"]')).toBeNull();
+    expect(host.textContent).toContain("等待授权");
     await act(async () => button("保存方案").click());
     const saved = vi.mocked(api.saveGenerationPlan!).mock.calls[0][1].materials[0] as any;
     expect(saved.containsPerson).toBeUndefined(); expect(saved.personCheck).toBeUndefined();

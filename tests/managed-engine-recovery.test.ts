@@ -68,7 +68,7 @@ describe("new held private-engine recovery, not restore activation", () => {
   });
 
   it.each(["model", "provider", "outside", "missing-rollout", "wrong-rollout-id", "missing-history", "unknown-version"])("keeps %s recovery held, without a completion record or source edits", async scenario => {
-    if (scenario === "model") state.prepare("UPDATE threads SET model=?").run("not-the-requested-model");
+    if (scenario === "model") state.prepare("UPDATE threads SET model=?").run("invalid model id");
     if (scenario === "provider") state.prepare("UPDATE threads SET model_provider=?").run("another-provider");
     if (scenario === "outside") state.prepare("UPDATE threads SET rollout_path=?").run(path.join(root, "external-secret.jsonl"));
     if (scenario === "missing-rollout") { const kept = path.join(root, "retained-rollout.jsonl"); fs.renameSync(path.join(source, rollout), kept); }

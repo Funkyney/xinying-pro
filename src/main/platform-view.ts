@@ -8,6 +8,7 @@ import { AsyncOperationQueue } from "./async-operation-queue";
 import { backgroundAutomationBounds } from "./platform-layout";
 import { webGenerationUrl } from "./web-generation-url";
 import { websiteHistoryRequestScript, type WebsiteHistoryQuery } from "./website-history-bridge";
+import { accountTaskListScript, type AccountTaskListRequest } from "./account-task-bridge";
 import { AppError } from "../core/errors";
 
 const ALLOWED_HOSTS = [
@@ -403,6 +404,34 @@ export class PlatformViewManager {
       const login = result?.code === "WEBSITE_HISTORY_LOGIN_REQUIRED";
       throw new AppError(login ? "WEBSITE_HISTORY_LOGIN_REQUIRED" : "WEBSITE_HISTORY_READ_FAILED", login
         ? "请先登录官网历史通道（与 MCP 授权独立）；不会影响 MCP 生成。" : "官网历史查询失败，请稍后刷新；未切换会话或提交生成。");
+    }
+    return result.data;
+  }
+
+  /** Account-wide generation tasks. The page stays hidden; only the JSON body
+   * crosses back, and no credential leaves the signed-in origin. */
+  async readAccountTaskPage(request: AccountTaskListRequest): Promise<unknown> {
+    const script = accountTaskListScript(request);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unavailable = () => new AppError("ACCOUNT_PROGRESS_UNAVAILABLE", "账号生成进度读取失败，稍后自动重试");
+    let result: { ok?: boolean; code?: string; data?: unknown };
+    try {
+      result = await Promise.race([
+        (async () => {
+          const contents = this.view.webContents;
+          if (!contents.getURL() || contents.getURL() === "about:blank") await contents.loadURL(this.selectors.baseUrl);
+          return contents.executeJavaScript(script);
+        })(),
+        new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(unavailable()), 20_000); }),
+      ]);
+    } catch (error) {
+      throw error instanceof AppError ? error : unavailable();
+    } finally { if (timer) clearTimeout(timer); }
+    if (result?.ok !== true) {
+      if (result?.code === "LOGIN_REQUIRED") {
+        throw new AppError("ACCOUNT_PROGRESS_LOGIN_REQUIRED", "请先在原网页模式登录心影账号");
+      }
+      throw unavailable();
     }
     return result.data;
   }

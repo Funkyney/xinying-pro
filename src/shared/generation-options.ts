@@ -3,7 +3,8 @@ import { modelProfile } from "./model-profiles";
 
 /** 已核验 Seedance 2.0/2.5 的官方图片审核；视频和其他模型保留独立授权。 */
 export function nativeImageAuditEnabled(options: GenerationOptions & { modelName?: string }): boolean {
-  return options.autoPortraitAudit ?? /^Seedance 2\.(?:0|5)\s/.test(options.modelName ?? "");
+  return options.autoPortraitAudit ?? modelProfile(options.modelName)?.autoPortraitAuditSupported
+    ?? /^Seedance 2\.(?:0|5)\s/.test(options.modelName ?? "");
 }
 
 /** Local routing only, never submission approval. Native txt2img accepts image

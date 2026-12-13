@@ -1,0 +1,33 @@
+/* Result records, source/quality filters, density control and media handlers are
+   the original live components. Only their readable card presentation changes. */
+@media(min-width:901px){
+ :root[data-ui="liquid"][data-shell="suite"] .results-page .page-heading{margin-bottom:18px;gap:16px}
+ :root[data-ui="liquid"][data-shell="suite"] .results-page .page-heading h1{font-size:27px;letter-spacing:-.04em;font-weight:600}
+ :root[data-ui="liquid"][data-shell="suite"] .result-source-tabs{margin-bottom:8px;padding:3px;border-radius:20px}
+ :root[data-ui="liquid"][data-shell="suite"] .results-page .result-source-tabs button{min-height:28px;padding:0 10px;font-size:11px}
+ :root[data-ui="liquid"][data-shell="suite"] .result-review-toolbar{min-height:32px;margin-bottom:6px;padding:4px 0;background:transparent;border-color:transparent;box-shadow:none}
+ :root[data-ui="liquid"][data-shell="suite"] .results-page .result-filter-chips button{min-height:28px;padding:4px 8px;font-size:10px}
+ :root[data-ui="liquid"][data-shell="suite"] .results-page .result-quality-filter-row{gap:6px;margin-bottom:8px}
+ :root[data-ui="liquid"][data-shell="suite"] .results-page .result-quality-filter-label{font-size:10px}
+ :root[data-ui="liquid"][data-shell="suite"] .results-page .result-batch-bar{gap:8px;margin-bottom:14px;padding:7px 10px;background:transparent;border-color:var(--ui-soft-line)}
+ :root[data-ui="liquid"][data-shell="suite"] .results-page .result-batch-bar .button{min-height:28px;padding:5px 8px;font-size:10px}
+ :root[data-ui="liquid"][data-shell="suite"] .result-grid{gap:26px 18px;align-items:start}
+ :root[data-ui="liquid"][data-shell="suite"] .result-card{border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible;min-width:0}
+ :root[data-ui="liquid"][data-shell="suite"] .result-card :is(.result-preview,.result-preview>video,.result-preview>img){border-radius:12px}
+ :root[data-ui="liquid"][data-shell="suite"] .result-card .result-preview{overflow:hidden;isolation:isolate;background:var(--ui-raised)}
+ :root[data-ui="liquid"][data-shell="suite"] .result-card.selected-result .result-preview{outline:2px solid var(--ui-accent);outline-offset:3px}
+ :root[data-ui="liquid"][data-shell="suite"] .result-card .result-select{z-index:5;left:auto;right:9px;top:9px;background:var(--ui-glass);border-color:var(--ui-rim);color:var(--ui-muted);backdrop-filter:blur(12px)}
+ :root[data-ui="liquid"][data-shell="suite"] .result-body{padding:11px 1px 0}
+ :root[data-ui="liquid"][data-shell="suite"] .result-body>div:first-child{align-items:flex-start;flex-wrap:wrap;gap:4px}
+ :root[data-ui="liquid"][data-shell="suite"] .result-body>div:first-child strong{font-size:11px;font-weight:550;color:var(--ui-ink);line-height:1.6}
+ :root[data-ui="liquid"][data-shell="suite"] .result-body>div:first-child>span{font-size:9px;color:var(--ui-muted)}
+ :root[data-ui="liquid"][data-shell="suite"] .result-body>p{height:auto;max-height:34px;margin:5px 0 8px;font-size:10px;line-height:1.7;color:var(--ui-muted);-webkit-line-clamp:2}
+ :root[data-ui="liquid"][data-shell="suite"] .result-card-actions{display:flex;align-items:center;justify-content:flex-end;border-top:1px solid var(--ui-soft-line);padding-top:7px;gap:6px}
+ :root[data-ui="liquid"][data-shell="suite"] .result-card-actions .button{min-height:27px;height:auto;padding:4px 7px;font-size:9px;border-radius:8px;box-shadow:none}
+ :root[data-ui="liquid"][data-shell="suite"] .result-card-actions .button.secondary.full:not(.danger){flex:0 1 auto;border-color:transparent;background:transparent;color:var(--ui-muted)}
+ :root[data-ui="liquid"][data-shell="suite"] .result-kind{font-size:8px;backdrop-filter:blur(12px)}
+ :root[data-ui="liquid"][data-shell="suite"] .result-quality-badge{font-size:8px;border-radius:5px}
+ :root[data-ui="liquid"][data-shell="suite"] .result-mark{z-index:6}
+ :root[data-ui="liquid"][data-shell="suite"] .result-card:hover{transform:none;box-shadow:none}
+ :root[data-ui="liquid"][data-shell="suite"] .results-page .empty-state{grid-column:1/-1;min-height:300px;background:transparent;border:0}
+}

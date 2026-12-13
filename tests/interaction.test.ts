@@ -20,4 +20,8 @@ describe("userFacingError", () => {
   it("keeps a regular application error intact", () => {
     expect(userFacingError(new Error("请先登录心影"))).toBe("请先登录心影");
   });
+
+  it.each(["SqliteError: database is locked", "Error invoking remote method 'dashboard:get': SqliteError: database table is locked", "SQLITE_BUSY", "SQLITE_LOCKED"])("explains transient local contention without claiming a database repair: %s", message => {
+    expect(userFacingError(new Error(message))).toBe("本地数据暂时忙碌，请稍后重试；若持续出现，请先保存当前内容并重启心影Pro。");
+  });
 });

@@ -1,0 +1,224 @@
+{
+  "schemaVersion": 1,
+  "kind": "authorized-models-covers-business-transition",
+  "reviewedOn": "2026-12-14",
+  "historicalGateSources": {
+    "scripts/floating-ui-baseline.mjs": "e95106984e9f6688780a956b9a7b659880175e9e1889d81a273f7cb23638fb46",
+    "scripts/ui-liquid-baseline.mjs": "e80b2a426324b6dcd41a43fee2692c0eb34374d40cd816f45fb23248d2d21f50",
+    "scripts/qa/ui-window-presentation-contract.mjs": "f8c05fbe4661c4f7c3fb9e9a8f864e6815ce8a66883ba3cc866011853de44a32",
+    "scripts/qa/opensource-ui-audit.mjs": "e58b7846c290d6d45487f6d9b1ef111a05687bb8965f2f662e9f6f28f44afa96"
+  },
+  "authorization": "Explicit scoped official-model discovery/adaptation and local custom/dynamic homepage covers; this is a reviewed feature transition, not a UI-only equality claim or approval to install/publish.",
+  "authorizedFeatures": [
+    "scoped-official-model-catalog",
+    "local-home-cover-settings"
+  ],
+  "baselines": [
+    {
+      "id": "floating",
+      "path": "artifacts/floating-ui-integration-20261213/baseline.json",
+      "sha256": "b2dff1a247211b7e2ec578c8f8c6822e0f5eb9f9c44573784264e6daef4faee0",
+      "businessFiles": 310,
+      "folders": [
+        "src/core",
+        "src/main",
+        "src/shared",
+        "src/cli"
+      ]
+    },
+    {
+      "id": "liquid",
+      "path": "artifacts/ui-liquid-20261213/source-baseline.json",
+      "sha256": "9d3304cd4204e3d87d004e8fbc1190a7d067ea22dbbed2831b98dca2967b6f7c",
+      "businessFiles": 307,
+      "folders": [
+        "src/core",
+        "src/main",
+        "src/shared"
+      ]
+    },
+    {
+      "id": "suite",
+      "path": "artifacts/suite-ui-20261213/source-baseline.json",
+      "sha256": "eba1d0ee9e9d327ed20a761557a471c442b0b29dc308e70b7ad00ea975cec0a4",
+      "businessFiles": 307,
+      "folders": [
+        "src/core",
+        "src/main",
+        "src/shared"
+      ]
+    }
+  ],
+  "changed": {
+    "src/core/service.ts": {
+      "beforeSha256": "54a41d009fe95e3b0890e6af164af4fcbbbd20164294156e02d101415e2f3965",
+      "afterSha256": "5c70e304b8d257a963a1f5cd63154d706012371d07a0f9d225180ca4f340d6eb",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Validate registered dynamic model target, exact advertised parameters and sparse durations in existing workbench/director/result-reedit flows; no automatic model substitution."
+    },
+    "src/main/ai/chat-generation-results.ts": {
+      "beforeSha256": "db0cf30bf63454285f72c799c8ac125ff312f8d9c4ed08e3c12731303498990f",
+      "afterSha256": "3439b4ee44a7ceb1e86947294505f79d4bdf62d0202e8c04b878ecc1eff7df70",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Project the scoped dynamic catalog into existing image/result re-edit model choices while retaining the original result identity and generation execution path."
+    },
+    "src/main/ai/generation-plan.ts": {
+      "beforeSha256": "67a861d5c936a69c7a0cff949b65ef9633abd69cbf49e79040cbade251d683d6",
+      "afterSha256": "430bf7e6b726183f9a3da5d0fe6f089e7c330805368f81ef9c3529d66c98fbb0",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Expose the active scoped model projection in the existing Director plan context and retain the user-owned model lock, plan revision and ordinary executor."
+    },
+    "src/main/ai/store.ts": {
+      "beforeSha256": "5f5f475845764164736637e04fc625688cb22aa138755d8d3a4b59bb2d6d4d23",
+      "afterSha256": "8942b3e1b3ead61837a85f0c29dc35cd6b269eae3792b9965584f227c541bb3c",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Validate newly selected dynamic model names against the conversation's exact generation target; preserve old stored preferences rather than silently replacing them."
+    },
+    "src/main/ipc-handlers.ts": {
+      "beforeSha256": "6cbc3f969bbacad0ce7e161de8febcd4274db6ca5c7b38af339516b859070432",
+      "afterSha256": "b13b7b508527e85847e1d05c8d6444cafa1e4a1b3a58150ef6fae2b166435a13",
+      "feature": "shared-feature-ipc",
+      "reason": "Add only the three trusted-main-frame official model catalog status/refresh/configure IPC handlers with strict arguments; retain all original business handlers."
+    },
+    "src/main/main.ts": {
+      "beforeSha256": "d2be1d1571d1090804c5b9d8529f63ae675024ab543b03296bcf31ea35848082",
+      "afterSha256": "9c87848277dee82e1b1a557a8e473f7bd53bc40b89b87629b3cc4aac82c6597d",
+      "feature": "local-home-cover-settings",
+      "reason": "Compose the managed local home-cover service, dedicated privileged media protocol, activity-gated settings IPC and window-close cleanup; legacy main bytes are separately projected and checked."
+    },
+    "src/main/official-mcp/image-plan.ts": {
+      "beforeSha256": "06f4aa600b6597c5d99191a8c5087a8531122b8756434b7da3a5638515f915b4",
+      "afterSha256": "7c667d7d5b5e64caddbc8327e4ccaf4c51375c89138e77e83059e63878762879",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Apply new model required/audit adaptation guards to the real image planner so directory compatibility cannot omit a required model-side field or weaken native image authorization."
+    },
+    "src/main/official-mcp/plan.ts": {
+      "beforeSha256": "9930028fed77204426b8fc7e7016c31a5a2d7d1da408a0a2f8b6eaba45ebed09",
+      "afterSha256": "68ed12fa3a52253f591b653be87555e166ff9c9862f8dd4fb88248d6625b9d07",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Apply the same live adaptation/required-body fail-closed checks to the real video planner while preserving exact audit, network, format and material-routing controls."
+    },
+    "src/main/official-mcp/service.ts": {
+      "beforeSha256": "9137705daca2641b7529accad03f8c6651b929d3134517930098e8faa22f0ae3",
+      "afterSha256": "fdbc323981d0039369e3eaedc3a8a21d6ea6e0890c2c9babf25adf4453a7beec",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Own per-identity/project/session read-only model discovery/cache and force live dynamic-model adaptation at actual submission; model_list must remain a fully validated query."
+    },
+    "src/main/preload.ts": {
+      "beforeSha256": "405622c6d616c3480369e68df0e40f9a3bcc721ad76b6adf0c654e8064eb0934",
+      "afterSha256": "f9fa2f29c2a5a04ec78eb557c1ff090c35b74fd27e04fe94b376963c942f2d08",
+      "feature": "shared-feature-ipc",
+      "reason": "Expose only fixed catalog and local-cover APIs/subscriptions through the sandboxed existing bridge; no arbitrary method, path, upload, generation or credential capability is added."
+    },
+    "src/shared/ai-generation-models.ts": {
+      "beforeSha256": "07be1145dc0d1a5763b8de38767e1e1f9f878366ec20f41ad9c6f08d84f0f687",
+      "afterSha256": "2579fe71e913bf9cee87d911780485fdeafb9adf9f664d5188bc6c63506a59bb",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Validate user-owned image/video model selection using the active registry without changing BANANA/Seedance static defaults or permitting the agent to replace a selection."
+    },
+    "src/shared/ai-quick-generation.ts": {
+      "beforeSha256": "d2b356922f4d62411bebb67eaa34fb72382af4312cb0a2e4d31c41664cc50556",
+      "afterSha256": "ee013aee6990e58356bdad3e87db2f17f902e82b8271c30ce8149b5c9407c0c5",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Use dynamic model profile constraints and exact sparse durations when validating the existing quick-generation options; retain the original preparation/submission flow."
+    },
+    "src/shared/contracts.ts": {
+      "beforeSha256": "174bd508f261aad5cc205fe852aef83583945822497b48da1fe35ac94e191e2a",
+      "afterSha256": "e295a5a1f7b0aba29d1fd61360ec138535e88fa63a827eb936e21b7ffd683193",
+      "feature": "shared-feature-ipc",
+      "reason": "Add the typed generationModels and homeCover bridge surfaces only; original project, conversation, authorization, generation and download contracts remain present."
+    },
+    "src/shared/generation-options.ts": {
+      "beforeSha256": "3776b422fd35e7b164e22bac9fa23f64e7c0d0b3b19ef3b88dcd17700be66555",
+      "afterSha256": "3e5b78bdfedfc82c5d08e2434f39ac6d7bb0c94d1dec33a456260f82bf3427ef",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Derive newly discovered model option support from the scoped profile while keeping existing model audit semantics and explicitly selected controls unchanged."
+    },
+    "src/shared/ipc.ts": {
+      "beforeSha256": "26013d5a815fd4fb22b147246efaa95a3983d0de24eddcdda810efe3a565797d",
+      "afterSha256": "732bf98cd75032aff697f173ad533dbaf9dbd23c397f6040c139badfd4e3a4d5",
+      "feature": "shared-feature-ipc",
+      "reason": "Add exactly three model-catalog and six local-cover channel constants, with no renamed or removed original IPC channel."
+    },
+    "src/shared/model-profiles.ts": {
+      "beforeSha256": "fdb78339e7199512ed8a88bb44f9ca7db727eb719eedf63eb644c0c85de7023f",
+      "afterSha256": "3f7b2d43b281e2ee4ee216f31de67b2d94275ba695592056bcf2dcbccf3c0e7f",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Add a validated target-scoped declaration registry, sparse duration metadata and shared getters; retain original static profiles, defaults and immutable execution authorization boundaries."
+    },
+    "src/shared/project-draft.ts": {
+      "beforeSha256": "1c28052808ece01b35080138675859dea1071f4ed9c43af26944281e80608a82",
+      "afterSha256": "5d09bd87168a5795d6928d4580f96dbdb45d17c36cab6d30409e4d399ce07755",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Preserve and validate dynamic model creative settings in the existing draft serializer using exact profile values; do not silently substitute unavailable model choices."
+    }
+  },
+  "added": {
+    "src/main/home-cover-ipc.ts": {
+      "afterSha256": "96f01ec0f053ce18bf7905ce52eda83da745239a8180704680daf08f4f7ff71b",
+      "feature": "local-home-cover-settings",
+      "reason": "Main-frame-only native picker/settings registration, app activity drain and native visibility subscription for the dedicated local-only cover service; no renderer-provided file path."
+    },
+    "src/main/home-cover-service.ts": {
+      "afterSha256": "02d27943ca1fffb396216dfdadd6ce2739c311892f8bf3d7154ae5201d37df4a",
+      "feature": "local-home-cover-settings",
+      "reason": "Manage verified ordinary media copies and atomic configuration under one explicit home-cover directory, generate static posters, validate content/probe bounds and serve only registered opaque asset IDs with Range support."
+    },
+    "src/main/official-mcp/generation-model-adapter.ts": {
+      "afterSha256": "d5e16f6501cc982eff872fe5915d0226f9cc0f27aab5e8d006a456ffea946e2d",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Pure bounded projection of new official model declarations through strict known shapes, real planners and original CREATE schema; unknown required/audit/media constraints stay unadapted."
+    },
+    "src/main/official-mcp/generation-model-catalog.ts": {
+      "afterSha256": "dbdb24ecb01326fee16878bed7cbc1be5feec21cd3fdd369f3f1a8921bc71145",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Persist bounded model declarations per actor/project/session with TTL, busy priority and stale-result guards; never grant execution permission from cached compatibility."
+    },
+    "src/main/official-mcp/model-adaptation-contract.ts": {
+      "afterSha256": "ed5dc12262cb93475ed1fddd4e19a83921b1a28d713f2eeef9878dbe0c69e71c",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Reject unknown nested required/conditional/reference/audit mechanisms and verify that required model-side controls are actually emitted by the real mapper."
+    },
+    "src/shared/generation-model-catalog.ts": {
+      "afterSha256": "7ed5b3e8161733addfbb363844c49a2996a27dce31d6af65c59b6f45c1bcdbdb",
+      "feature": "scoped-official-model-catalog",
+      "reason": "Declare typed read-only catalog states and status/refresh/configure APIs; mark all compatibility metadata as not actual generation verification."
+    },
+    "src/shared/home-cover.ts": {
+      "afterSha256": "37dd750126bc5f84d9eb8ec7f9babd63d1613e26343c23ced57ce934d18a2317",
+      "feature": "local-home-cover-settings",
+      "reason": "Declare local-only day/night cover choices, position/motion controls, revision-guarded settings, fixed IPC names and bounded supported-media limits."
+    }
+  },
+  "packages": {
+    "package.json": "57c6c4fd785538d5cbbdc583c5b9f2526146a29e3935f39b1b2906eee70fd2b5",
+    "package-lock.json": "be4c80835d3457e7565d740c6fd3dc9af7d484ae7a0e6b74771f9a6333e439db"
+  },
+  "legacyRendererApiExceptions": {
+    "window.xinying.generationProgress.stop": {
+      "before": 2,
+      "after": 1,
+      "reason": "Previously approved single shared read-only progress release owner."
+    },
+    "window.xinying.references.mediaUrl": {
+      "before": 16,
+      "after": 19,
+      "reason": "Previously approved mutually exclusive square media tile render branches; URI formatting only."
+    }
+  },
+  "newTypedBridgeSurfaces": {
+    "generationModels": [
+      "status",
+      "refresh",
+      "configure"
+    ],
+    "homeCover": [
+      "get",
+      "import",
+      "update",
+      "reset",
+      "onChanged",
+      "onVisibility"
+    ]
+  }
+}

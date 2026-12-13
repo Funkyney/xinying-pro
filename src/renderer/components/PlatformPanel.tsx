@@ -19,12 +19,14 @@ export function fitPlatformPanelBounds(
 }
 
 export function PlatformPanel() {
+  const isMobileWeb = typeof document !== "undefined" && document.documentElement.dataset.xinyingMobile === "1";
   const containerRef = useRef<HTMLDivElement>(null);
   const refreshGateRef = useRef(new InteractionGate());
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
+    if (isMobileWeb) return;
     let active = true;
     void window.xinying.session.showPlatform().catch((cause) => {
       if (active) setError(userFacingError(cause));
@@ -62,6 +64,31 @@ export function PlatformPanel() {
       setRefreshing(false);
     }
   };
+
+  if (isMobileWeb) {
+    return (
+      <div className="platform-page platform-page-mobile">
+        <div className="platform-toolbar">
+          <div>
+            <span className="eyebrow">OFFICIAL WEB FALLBACK</span>
+            <h1>心影原网页模式</h1>
+          </div>
+          <div className="toolbar-note"><ShieldCheck size={15} />仅在桌面端内嵌展示</div>
+        </div>
+        <section className="panel platform-mobile-notice">
+          <div className="platform-mobile-notice-icon"><ExternalLink size={26} /></div>
+          <h2>桌面端原生窗口功能</h2>
+          <p>「原网页模式」依赖桌面端内置浏览器登录态，无法在手机浏览器内嵌套显示；此页面已自动隔离，不会遮挡桌面端主界面。</p>
+          <p>如需在手机上直接访问心影官网，可点下方按钮在新标签页打开。</p>
+          <div className="platform-mobile-notice-actions">
+            <a className="button primary" href="https://www.blueaivideo.com/home" target="_blank" rel="noopener noreferrer">
+              <ExternalLink size={16} />在浏览器中打开心影官网
+            </a>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="platform-page">

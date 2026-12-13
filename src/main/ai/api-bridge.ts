@@ -26,7 +26,7 @@ export class AiApiBridge {
   private readonly active = new Set<AbortController>();
   private readonly pending = new Set<Promise<void>>();
   private readonly modelToolNames: Set<string>;
-  constructor(private readonly baseUrl: string, private readonly apiKey: string, private readonly request = fetch, private readonly tools?: AiBridgeTools, private readonly observe?: AiModelRequestObserverFactory, toolNames: readonly string[] = AI_TOOL_NAMES) {
+  constructor(private readonly baseUrl: string, private readonly apiKey: string, private readonly request = fetch, private readonly tools?: AiBridgeTools, private readonly observe?: AiModelRequestObserverFactory, toolNames: readonly string[] = AI_TOOL_NAMES, private readonly model: string = AI_MODEL) {
     validateAiBaseUrl(baseUrl);
     // Main-process-owned allowlist. Diagnostics uses one inert tool, never the
     // production file/generation tool surface. No request can change this list.
@@ -127,7 +127,7 @@ export class AiApiBridge {
         body = Buffer.concat(chunks).toString("utf8");
         policy!.assertCurrent();
         const parsed = JSON.parse(body);
-        if (parsed.model !== AI_MODEL || parsed.background === true) {
+        if (parsed.model !== this.model || parsed.background === true) {
           res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: { message: "仅允许指定模型的前台请求，不允许自动换模型" } })); return;
         }
         // Native shell/fs tools are never allowed through. Our local MCP checks
@@ -205,7 +205,7 @@ export class AiApiBridge {
               if (data && data !== "[DONE]") {
                 const value = JSON.parse(data); this.checkToolOutput(value, policy?.names ?? this.modelToolNames); captureUsage(value, true); this.checkProviderFailure(value);
                 observe(() => observer?.event?.({ streamDelta: value.type === "response.output_text.delta" && typeof value.delta === "string" && value.delta.length > 0,
-                  modelMatched: (value.response?.model ?? value.model) === AI_MODEL }));
+                  modelMatched: (value.response?.model ?? value.model) === this.model }));
               }
               policy?.assertCurrent(); controller.signal.throwIfAborted();
               const frame = `${event}\n\n`;
@@ -234,7 +234,7 @@ export class AiApiBridge {
       } else if (upstream.body) {
         const text = await this.readBoundedText(upstream.body, controller, () => policy?.assertCurrent());
         const value = JSON.parse(text); this.checkToolOutput(value, policy?.names ?? this.modelToolNames); captureUsage(value); this.checkProviderFailure(value);
-        observe(() => observer?.event?.({ streamDelta: false, modelMatched: (value.response?.model ?? value.model) === AI_MODEL }));
+        observe(() => observer?.event?.({ streamDelta: false, modelMatched: (value.response?.model ?? value.model) === this.model }));
         policy?.assertCurrent(); controller.signal.throwIfAborted();
         res.writeHead(200, outgoingHeaders); res.write(text);
       }
@@ -286,7 +286,7 @@ export class AiApiBridge {
   }
   private checkToolOutput(value: any, names: ReadonlySet<string>): void {
     const model = value.response?.model ?? value.model;
-    if (typeof model === "string" && model !== AI_MODEL) throw new Error("服务返回不同模型，已阻止静默切换");
+    if (typeof model === "string" && model !== this.model) throw new Error("服务返回不同模型，已阻止静默切换");
     const items = [value.item, ...(value.response?.output ?? []), ...(value.output ?? [])].filter(Boolean);
     for (const item of items) {
       if (!/_call$/.test(item.type ?? "")) continue;

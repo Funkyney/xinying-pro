@@ -123,7 +123,7 @@ export function parseOfficialCreationSnapshot(p: JsonObject, mediaKind: "image" 
     const variantMode = String(p.model_variant ?? "").split(":").pop();
     const mode: ProjectMode = mediaKind === "image" ? "image-generation" : ({ reference2video: "reference-to-video", img2video: "image-to-video", "start-end2video": "first-last-frame", text2video: "text-to-video" } as Record<string, ProjectMode>)[variantMode!] ?? (materials.length ? "reference-to-video" : "text-to-video");
     const settings: Partial<ProjectInput> = { prompt, modelName, mode, aspectRatio: p.aspect === "adaptive" ? "自适应" : text(p.aspect), resolution: text(p.resolution),
-      ...(typeof p.duration === "number" ? { duration: p.duration } : {}), ...(typeof p.generateAudio === "boolean" ? { audioEnabled: p.generateAudio } : {}),
+      ...(typeof p.duration === "number" ? { duration: p.duration } : p.duration === "adaptive" ? { duration: 0 } : {}), ...(typeof p.generateAudio === "boolean" ? { audioEnabled: p.generateAudio } : {}),
       ...(["mov", "mp4"].includes(p.output_format) ? { videoFormat: p.output_format } : {}),
       ...(exactTools(p.tools) ? { networkEnabled: p.tools.length === 1 } : {}),
       ...Object.fromEntries([["autoPortraitAudit", "auto_portrait_audit"], ["promptOptimizer", "prompt_optimizer"], ["draftMode", "is_draft"], ["smartBalance", "enhance_video_hd"]]

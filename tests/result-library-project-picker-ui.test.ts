@@ -35,8 +35,16 @@ it("uses a labelled native project selector with workspace groups and exact IDs,
   expect(host.querySelectorAll("optgroup")).toHaveLength(2);
   expect([...select.options].map(option => option.value)).toEqual(["catalog", "other", "team-2-project"]);
   expect(select.options[0].textContent).toContain("remote"); expect(select.options[1].textContent).toContain("other-id");
-  act(() => { select.value = "other"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  const trigger = host.querySelector<HTMLButtonElement>(".result-project-picker-trigger")!;
+  await act(async () => trigger.click());
+  const options = [...host.querySelectorAll<HTMLButtonElement>('.result-project-picker-popover [role="option"]')];
+  expect(options).toHaveLength(3);
+  await act(async () => options[1].click());
   expect(onChange).toHaveBeenCalledExactlyOnceWith("other");
+  expect(host.querySelector(".result-project-picker-popover")).toBeNull();
+  onChange.mockClear();
+  act(() => { select.value = "team-2-project"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(onChange).toHaveBeenCalledExactlyOnceWith("team-2-project");
   expect(status).not.toHaveBeenCalled(); expect(sync).not.toHaveBeenCalled(); expect(bind).not.toHaveBeenCalled();
   await act(async () => root.render(createElement(ResultLibraryProjectPicker, { projects: [], value: "", onChange })));
   expect(host.querySelector("select")!.disabled).toBe(true); expect(host.textContent).toContain("暂无项目记录");

@@ -43,7 +43,7 @@ describe("simplified dashboard and progressive recent projects", () => {
     expect(welcome.getAttribute("aria-labelledby")).toBe("dashboard-welcome-title");
     expect(welcome.getAttribute("aria-describedby")).toBe("dashboard-welcome-description");
     expect(welcome.querySelector(".hero-brand-logo")?.getAttribute("src")).toContain("xinying-logo.svg");
-    expect(welcome.querySelector(".hero-brand-logo")?.getAttribute("alt")).toBe("心影Pro 金色标志");
+    expect(welcome.querySelector(".hero-brand-logo")?.getAttribute("alt")).toBe("心影Pro 标志");
     expect(welcome.querySelector("h1")?.textContent).toBe("/DEASWork PRO");
     expect(welcome.querySelector(".hero-tagline")?.textContent).toBe("心之所影，自在其中。");
     expect(welcome.querySelector(".hero-copy h2")?.textContent).toBe("基于心影MCP集成打造的一站式生成平台。");

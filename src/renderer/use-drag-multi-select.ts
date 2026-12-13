@@ -106,7 +106,11 @@ export function useDragMultiSelect({ enabled = true, isSelected, setSelected }: 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     if (!enabled || event.button !== 0 || event.pointerType !== "mouse") return;
     const target = event.target instanceof Element ? event.target : null;
-    if (!target || target.closest("button, a, input, select, textarea, [contenteditable='true']")) return;
+    if (!target || target.closest("summary, a, input, select, textarea, [role='button'], [data-drag-select-ignore], [contenteditable='true']")) return;
+    // Result media is a real keyboard-accessible button. Its explicit opt-in
+    // preserves the original media-surface sweep; ordinary controls stay out.
+    const button = target.closest("button");
+    if (button && !button.hasAttribute("data-drag-select-preview")) return;
     const card = target.closest<HTMLElement>(`[${CARD_ATTRIBUTE}]`);
     const startId = card?.dataset.dragSelectId;
     if (!card || !startId || !event.currentTarget.contains(card)) return;

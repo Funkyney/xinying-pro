@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StudioParameters } from "../src/renderer/components/StudioParameters";
 import { SharedMaterialLibrary } from "../src/renderer/components/SharedMaterialLibrary";
 import type { Project, SharedMediaAsset, XinyingApi } from "../src/shared/contracts";
-import { projectDraft, type ProjectDraft } from "../src/shared/project-draft";
+import { projectDraft, projectModelSwitch, resolveProjectDraft, type ProjectDraft } from "../src/shared/project-draft";
 
 const project: Project = { id: "local", name: "不应显示的项目名", description: "不应显示的项目说明", prompt: "原提示词",
   modelName: "Seedance 2.5 全能参考", platformUrl: "", platformWorkspaceId: "space", platformProjectId: "project",
@@ -17,7 +17,7 @@ const field = (label: string) => [...host.querySelectorAll("label")].find(node =
 const checkbox = (label: string) => [...host.querySelectorAll(".switch-row")].find(node => node.querySelector("strong")?.textContent === label)!.querySelector<HTMLInputElement>("input")!;
 function Harness() {
   const [value, setValue] = useState<ProjectDraft>(projectDraft(project));
-  return createElement(StudioParameters, { value, project, onModelChange: chooseModel, onChange: patch => { change(patch); setValue(current => ({ ...current, ...patch })); } });
+  return createElement(StudioParameters, { value, project, onModelChange: model => { chooseModel(model); setValue(current => ({ ...current, ...projectModelSwitch(resolveProjectDraft(project, current), model) })); }, onChange: patch => { change(patch); setValue(current => ({ ...current, ...patch })); } });
 }
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); localStorage.clear();
@@ -31,7 +31,7 @@ it("groups the model and five menu parameters in one tab without project metadat
   act(() => root.render(createElement(Harness)));
   expect(tab("模型").getAttribute("aria-selected")).toBe("true");
   expect(host.querySelectorAll(".studio-model-options select")).toHaveLength(5);
-  expect(field("时长").options).toHaveLength(27); expect(field("时长").value).toBe("5");
+  expect(field("时长").options).toHaveLength(28); expect(field("时长").value).toBe("5");
   expect(field("视频格式").value).toBe("mov");
   expect(host.textContent).not.toContain("不应显示"); expect(host.textContent).not.toContain("灵感镜头");
   expect(host.querySelector<HTMLElement>(".studio-advanced-panel")!.hidden).toBe(true);
@@ -53,7 +53,7 @@ it("places all six advanced switches together and preserves draft-mode constrain
   act(() => root.render(createElement(Harness)));
   act(() => tab("高级选项").click());
   expect(host.querySelector<HTMLElement>(".studio-advanced-panel")!.hidden).toBe(false);
-  expect(host.querySelectorAll(".studio-advanced-panel input[type=checkbox]")).toHaveLength(6);
+  expect(host.querySelectorAll('.studio-advanced-panel input[data-product-native-mirror="switch"]')).toHaveLength(6);
   expect(checkbox("自动图片人像审核").checked).toBe(true);
   act(() => checkbox("样片模式").click());
   expect(change).toHaveBeenLastCalledWith({ draftMode: true, resolution: "480p", videoFormat: "mp4", smartBalance: false });
@@ -133,7 +133,7 @@ it("switches Seedance 2.5 editions without resetting prompt, material order or a
   expect([...select.options].map(option => option.text)).toEqual(["国内版", "海外版"]);
   expect(select.value).toBe("Seedance 2.5 全能参考");
   act(() => { select.value = "Seedance 2.5 全能参考(海外版)"; select.dispatchEvent(new Event("change", { bubbles: true })); });
-  expect(change).toHaveBeenCalledExactlyOnceWith({ modelName: "Seedance 2.5 全能参考(海外版)" });
+  expect(chooseModel).toHaveBeenCalledExactlyOnceWith("Seedance 2.5 全能参考(海外版)");
   expect(host.querySelectorAll(".model-choice")).toHaveLength(2);
   expect(host.querySelector(".model-choice")?.getAttribute("aria-pressed")).toBe("true");
   expect(field("视频格式").value).toBe("mov"); expect(field("时长").value).toBe("5");
@@ -141,16 +141,16 @@ it("switches Seedance 2.5 editions without resetting prompt, material order or a
   act(() => tab("高级选项").click()); act(() => tab("模型").click());
   expect(field("模型版本").value).toBe("Seedance 2.5 全能参考(海外版)");
   act(() => host.querySelector<HTMLButtonElement>(".model-choice")!.click());
-  expect(chooseModel).not.toHaveBeenCalled();
+  expect(chooseModel).toHaveBeenCalledTimes(1);
   act(() => { select.value = "Seedance 2.5 全能参考"; select.dispatchEvent(new Event("change", { bubbles: true })); });
-  expect(change).toHaveBeenLastCalledWith({ modelName: "Seedance 2.5 全能参考" });
+  expect(chooseModel).toHaveBeenLastCalledWith("Seedance 2.5 全能参考");
 });
 
 it("restores an overseas draft as Seedance 2.5 and does not show editions for 2.0", () => {
   const value = projectDraft({ ...project, modelName: "Seedance 2.5 全能参考(海外版)" });
   act(() => root.render(createElement(StudioParameters, { value, project, onChange: change, onModelChange: chooseModel })));
   expect(field("模型版本").value).toBe(value.modelName);
-  expect(field("时长").options).toHaveLength(27); expect(field("视频格式").options).toHaveLength(2);
+  expect(field("时长").options).toHaveLength(28); expect(field("视频格式").options).toHaveLength(2);
   expect(host.querySelector(".model-choice")?.getAttribute("aria-pressed")).toBe("true");
   act(() => root.render(createElement(StudioParameters, { value: { ...value, modelName: "Seedance 2.0 全能参考" }, project, onChange: change, onModelChange: chooseModel })));
   expect(host.querySelector(".studio-model-edition")).toBeNull();
@@ -169,7 +169,7 @@ it("supports arrow, Home and End navigation with one tab stop", () => {
 it("uses a single disabled MP4 menu and caps duration for Seedance 2.0", () => {
   const value = projectDraft({ ...project, modelName: "Seedance 2.0 全能参考", videoFormat: "mp4" });
   act(() => root.render(createElement(StudioParameters, { value, project, onChange: change, onModelChange: chooseModel })));
-  expect(field("时长").options).toHaveLength(12);
+  expect(field("时长").options).toHaveLength(13);
   expect(field("视频格式").disabled).toBe(true); expect(field("视频格式").value).toBe("mp4");
   expect(checkbox("样片模式").disabled).toBe(true);
 });
@@ -201,13 +201,22 @@ it("hides video-only portrait controls for images while allowing inherited netwo
   act(() => root.render(createElement(StudioParameters, { value, project: imageProject, onChange: change, onModelChange: chooseModel })));
   act(() => tab("高级选项").click());
   for (const name of ["联网搜索", "提示词优化", "智能均衡模式"]) {
-    expect(checkbox(name).checked).toBe(true); expect(checkbox(name).disabled).toBe(false);
+    expect(checkbox(name).checked).toBe(true);
+    expect(checkbox(name).disabled).toBe(false);
   }
-  expect(checkbox("样片模式").disabled).toBe(true);
+  expect([...host.querySelectorAll(".switch-row strong")].map(node => node.textContent)).not.toContain("样片模式");
   expect(change).not.toHaveBeenCalled(); expect(sync).toHaveBeenCalledExactlyOnceWith("image-generation");
   expect(host.textContent).not.toContain("自动图片人像审核");
   act(() => checkbox("联网搜索").click());
   expect(change).toHaveBeenLastCalledWith({ networkEnabled: false });
+});
+
+it("clears incompatible switches on an explicit image model change", () => {
+  const patch = projectModelSwitch({ ...project, autoPortraitAudit: true, draftMode: true, smartBalance: true, promptOptimizer: true }, "GPT Image 2 稳定版");
+  expect(patch).toMatchObject({ modelName: "GPT Image 2 稳定版", mode: "image-generation", resolution: "2K",
+    audioEnabled: false, networkEnabled: false, autoPortraitAudit: false, draftMode: false, smartBalance: false, promptOptimizer: false });
+  expect(patch).not.toHaveProperty("prompt");
+  expect(patch).not.toHaveProperty("materialOrder");
 });
 
 it("offers verified transparent backgrounds and retains incompatible selections without silently resetting", () => {
@@ -229,7 +238,7 @@ it("does not substitute an unsupported image resolution, and makes returning to 
   act(() => root.render(createElement(StudioParameters, { value, project, onChange: change, onModelChange: chooseModel })));
   const select = field("分辨率");
   expect(select.value).toBe("720p"); expect(select.selectedOptions[0].disabled).toBe(true);
-  expect(select.selectedOptions[0].text).toContain("不支持"); expect(change).not.toHaveBeenCalled();
+  expect(select.selectedOptions[0].text).toContain("原参数保留，需核对"); expect(change).not.toHaveBeenCalled();
   act(() => host.querySelector<HTMLButtonElement>(".model-choice")!.click());
   expect(chooseModel).toHaveBeenCalledExactlyOnceWith("Seedance 2.5 全能参考");
 });

@@ -9,7 +9,10 @@ import { officialSourceVideoResolution } from "./material-video-quality";
 
 const object = (value: unknown): value is JsonObject => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const integer = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
-const invalid = () => new AppError("OFFICIAL_LIBRARY_INVALID", "官方素材列表、分页或素材身份不完整；原结果、收藏和剪辑标记已保留，未改走网页");
+// The reason is user visible: a failed sync must name the check that failed so
+// the next report identifies the offending field without another repro round.
+const invalid = (reason: string) => new AppError("OFFICIAL_LIBRARY_INVALID",
+  `官方素材列表、分页或素材身份不完整（${reason}）；原结果、收藏和剪辑标记已保留，未改走网页`, { reason });
 const failed = (value: JsonObject) => value.code !== undefined && value.code !== 0 && value.code !== "0"
   || value.success === false || ["fail", "failed", "error"].includes(String(value.status).toLowerCase());
 const MAX_ITEMS_PER_TYPE = 50_000;
@@ -26,12 +29,12 @@ function pageSize(schema: unknown, body: JsonObject, maximum = 200, preferred = 
 
 function https(value: unknown): string | null {
   if (value === null || value === undefined || value === "") return null;
-  if (typeof value !== "string" || value.length > 8192) throw invalid();
+  if (typeof value !== "string" || value.length > 8192) throw invalid("素材地址格式异常");
   try {
     const url = new URL(value);
-    if (url.protocol !== "https:" || url.username || url.password) throw invalid();
+    if (url.protocol !== "https:" || url.username || url.password) throw invalid("素材地址不可用");
     return value; // Exact official URL, including signatures. Never derive an original from a cover/preview.
-  } catch { throw invalid(); }
+  } catch { throw invalid("素材地址不可用"); }
 }
 
 export interface OfficialLibraryRead {
@@ -51,11 +54,11 @@ export interface OfficialLibraryRead {
  * all page identities and the ORIGINAL complete request schema instead. */
 export async function readOfficialMaterialLibrary(input: OfficialLibraryRead): Promise<PlatformResult[]> {
   const { project, context, source, document, query, assertCurrent } = input;
-  if (!["personal", "project"].includes(source)) throw invalid();
+  if (!["personal", "project"].includes(source)) throw invalid("来源类型未知");
   const dataSchema = document.response_schema?.properties?.data?.properties;
   if (document.api_code !== "material_list" || document.operation !== "query"
     || !document.request_schema || !dataSchema?.items?.items?.properties?.material_id
-    || !dataSchema.page_info?.properties?.total_count || !dataSchema.has_more_after) throw invalid();
+    || !dataSchema.page_info?.properties?.total_count || !dataSchema.has_more_after) throw invalid("素材接口契约已变化");
   const syncedAt = input.syncedAt ?? new Date().toISOString();
   const previous = new Map(input.previous.map(result => [result.id, result]));
   const results: PlatformResult[] = [], materialIds = new Set<number>();
@@ -90,13 +93,20 @@ export async function readOfficialMaterialLibrary(input: OfficialLibraryRead): P
         }
       }
       assertCurrent();
-      if (!object(response) || failed(response) || !object(response.data) || failed(response.data)) throw invalid();
+      if (!object(response) || failed(response) || !object(response.data) || failed(response.data)) throw invalid("返回结构或状态异常");
       const data = response.data, info = data.page_info;
-      if (Object.hasOwn(data, "project_id") && data.project_id !== context.project_id
-        || Object.hasOwn(data, "avp_session_id") && source === "personal" && data.avp_session_id !== context.avp_session_id) throw invalid();
+      // The echoed project is advisory: a shared workspace library and the MCP
+      // gateway can both report the workspace project instead of the requested
+      // one, while rows are still keyed to this local project. The echoed
+      // conversation is authoritative for "my generations" and must be exact.
+      if (Object.hasOwn(data, "avp_session_id") && source === "personal" && data.avp_session_id !== context.avp_session_id) throw invalid("返回数据所属会话与当前选择不一致");
+      // total_page is advisory: the walk is bounded by has_more_after plus the
+      // observed total, and a response may round the page count with a page size
+      // other than the requested one. Requiring an exact ceil() here rejected
+      // otherwise complete lists.
       if (!object(info) || !Array.isArray(data.items) || data.items.length > size
-        || !integer(info.total_count) || !integer(info.total_page) || info.total_page !== Math.ceil(info.total_count / size)
-        || info.count !== data.items.length || info.page_index !== 1 || typeof data.has_more_after !== "boolean") throw invalid();
+        || !integer(info.total_count) || !integer(info.total_page) || info.total_count > 0 && info.total_page < 1
+        || info.count !== data.items.length || info.page_index !== 1 || typeof data.has_more_after !== "boolean") throw invalid("分页字段不完整");
       // Descending IDs form a bounded high-water cursor walk, not a database
       // snapshot. New head inserts belong to the next sync; observed deletions
       // can reduce the remaining tail. Never restart the walk on every insert.
@@ -111,13 +121,17 @@ export async function readOfficialMaterialLibrary(input: OfficialLibraryRead): P
         if (!object(item) || !integer(item.material_id) || item.material_id === 0 || materialIds.has(item.material_id)
           || cursor !== undefined && item.material_id >= cursor
           || ![mediaKind, `ai_${mediaKind}`].includes(item.material_type)
-          || !Object.hasOwn(item, "cdn_url") || item.material_name != null && typeof item.material_name !== "string") throw invalid();
-        if (Object.hasOwn(item, "project_id") && item.project_id !== context.project_id) throw invalid();
-        if (item.task_create_parmas != null && !object(item.task_create_parmas)) throw invalid();
+          || !Object.hasOwn(item, "cdn_url") || item.material_name != null && typeof item.material_name !== "string") throw invalid("素材标识或类型异常");
+        if (item.task_create_parmas != null && !object(item.task_create_parmas)) throw invalid("素材生成参数格式异常");
+        // Materials are shareable. A reused original still records the project or
+        // conversation that created it, while this list is already scoped by the
+        // query, so its foreign origin must not abort the whole sync. Skip that
+        // snapshot instead of adopting its project, session or prompt.
         const snapshot = item.task_create_parmas;
-        if (snapshot?.project_id != null && snapshot.project_id !== context.project_id
-          || source === "personal" && snapshot?.avp_session_id != null && snapshot.avp_session_id !== context.avp_session_id) throw invalid();
-        if (item.tag_list != null && (!Array.isArray(item.tag_list) || item.tag_list.some((tag: unknown) => typeof tag !== "string"))) throw invalid();
+        const foreignOrigin = Object.hasOwn(item, "project_id") && item.project_id !== context.project_id
+          || snapshot?.project_id != null && snapshot.project_id !== context.project_id
+          || source === "personal" && snapshot?.avp_session_id != null && snapshot.avp_session_id !== context.avp_session_id;
+        if (item.tag_list != null && (!Array.isArray(item.tag_list) || item.tag_list.some((tag: unknown) => typeof tag !== "string"))) throw invalid("素材收藏标记格式异常");
         const id = `official-material:${crypto.createHash("sha256").update(JSON.stringify([project.id, context.project_id, source, item.material_id])).digest("hex")}`;
         const old = previous.get(id), outputUrl = https(item.cdn_url), previewUrl = https(item.post_cdn_url);
         // Keep only the two known generation fields; never turn an arbitrary
@@ -149,7 +163,7 @@ export async function readOfficialMaterialLibrary(input: OfficialLibraryRead): P
         let createdAt = old?.createdAt ?? syncedAt; // Missing server date = first seen, NOT an invented generation time.
         let timestampSource: "server" | "first-seen" = old?.officialMaterial?.timestampSource === "server" ? "server" : "first-seen";
         if (item.show_updated_time != null) {
-          if (typeof item.show_updated_time !== "string" || !Number.isFinite(Date.parse(item.show_updated_time))) throw invalid();
+          if (typeof item.show_updated_time !== "string" || !Number.isFinite(Date.parse(item.show_updated_time))) throw invalid("素材时间格式异常");
           createdAt = new Date(item.show_updated_time).toISOString();
           timestampSource = "server";
         }
@@ -159,7 +173,7 @@ export async function readOfficialMaterialLibrary(input: OfficialLibraryRead): P
             ...(Object.keys(videoQuality).length ? { videoQuality } : {}),
             ...(source === "personal" ? { sessionId: context.avp_session_id } : {}) },
           name: item.material_name || old?.name || `${mediaKind}-${item.material_id}`,
-          prompt: typeof snapshot?.prompt === "string" ? snapshot.prompt : old?.prompt ?? "",
+          prompt: !foreignOrigin && typeof snapshot?.prompt === "string" ? snapshot.prompt : old?.prompt ?? "",
           outputUrl, previewUrl: previewUrl ?? (mediaKind === "image" ? outputUrl : null), outputPath: old?.outputPath ?? null,
           marked: old?.marked ?? false,
           ...(Object.hasOwn(item, "tag_list") ? { platformMarked: item.tag_list?.includes("liked") ?? false } : {}),
@@ -167,10 +181,10 @@ export async function readOfficialMaterialLibrary(input: OfficialLibraryRead): P
         materialIds.add(item.material_id); cursor = item.material_id; count++;
       }
       if (!data.has_more_after) {
-        if (count < minimumExpected || count > maximumObserved) throw invalid();
+        if (count < minimumExpected || count > maximumObserved) throw invalid("列表尾部数量与总数不一致");
         break;
       }
-      if (!data.items.length || count >= maximumObserved) throw invalid();
+      if (!data.items.length || count >= maximumObserved) throw invalid("分页游标提前结束");
     }
   }
   assertCurrent();

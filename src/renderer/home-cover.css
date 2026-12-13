@@ -1,0 +1,37 @@
+.home-cover-settings { min-width: 0; }
+.home-cover-settings > header { margin-block-end: 18px; }
+.home-cover-settings h2 { margin: 0 0 7px; }
+.home-cover-settings > header p,.home-cover-limits { max-width: 70ch; margin: 0; color: var(--floating-muted,var(--text-muted,#536275)); font-size: 13px; line-height: 1.65; }
+.home-cover-theme-tabs,.home-cover-source,.home-cover-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.home-cover-theme-tabs { margin-block-end: 18px; }
+.home-cover-theme-tabs .active,.home-cover-source [aria-pressed="true"] { color: var(--floating-accent,#0879ec); background: var(--ui-selected,rgba(8,121,236,.09)); }
+/* Keep the saved target/source legible above the existing Floating ghost
+   button skin. This is local state styling, not a global theme override. */
+:root[data-ui="liquid"][data-shell="suite"][data-design="floating"] .app-shell[data-page="settings"] .home-cover-settings :is(.home-cover-theme-tabs .button[aria-selected="true"],.home-cover-source .button[aria-pressed="true"]):not(:disabled) {
+  color: var(--floating-accent,#0879ec);
+  background: color-mix(in srgb,var(--floating-accent,#0879ec) 13%,transparent);
+  border: 1px solid color-mix(in srgb,var(--floating-accent,#0879ec) 40%,transparent);
+  font-weight: 600;
+}
+.home-cover-editor { display: grid; grid-template-columns: minmax(0,1fr) minmax(270px,1fr); gap: 24px; align-items: start; }
+.home-cover-preview { position: relative; min-width: 0; overflow: hidden; aspect-ratio: 12 / 5; border-radius: 16px; background: var(--floating-canvas,#edf1f5); }
+.home-cover-preview-media { display: block; width: 100%; height: 100%; object-fit: cover; }
+.home-cover-preview > span { position: absolute; inset-inline-start: 12px; bottom: 10px; max-width: calc(100% - 24px); padding: 4px 9px; border-radius: 12px; color: #fff; background: rgba(16,26,36,.78); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-cover-controls { display: grid; min-width: 0; gap: 16px; }
+.home-cover-file { margin: 0; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
+.home-cover-file small { display: block; margin-block-start: 4px; color: var(--floating-muted,#536275); font-size: 12px; font-variant-numeric: tabular-nums; }
+.home-cover-motion { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; column-gap: 9px; row-gap: 5px; font-size: 14px; }
+.home-cover-motion span { grid-column: 2; color: var(--floating-muted,#536275); font-size: 12px; line-height: 1.5; }
+.home-cover-playback { margin: -8px 0 0; color: var(--floating-muted,#536275); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.home-cover-playback[data-playback="playing"] { color: var(--floating-accent,#0879ec); }
+.home-cover-position { display: grid; grid-template-columns: 70px minmax(70px,1fr) 42px; gap: 10px; align-items: center; font-size: 13px; }
+.home-cover-position input { min-width: 0; width: 100%; accent-color: var(--floating-accent,#0879ec); }
+.home-cover-position output { text-align: end; font-variant-numeric: tabular-nums; }
+.home-cover-actions { margin-block-start: 4px; }
+.home-cover-actions button { max-width: 100%; white-space: normal; }
+.home-cover-error,.home-cover-message { margin-block: 16px 0; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.home-cover-error { color: var(--danger-text,#b42318); }
+.home-cover-error p { margin: 0 0 8px; }
+.home-cover-settings :is(button,input):focus-visible { outline: 2px solid var(--floating-accent,#0879ec); outline-offset: 3px; }
+@media (max-width:1000px) { .home-cover-editor { grid-template-columns: minmax(0,1fr); gap: 20px; } .home-cover-preview { max-width: 620px; } }
+@media (forced-colors:active) { .home-cover-preview > span { color: CanvasText; background: Canvas; border: 1px solid CanvasText; } }

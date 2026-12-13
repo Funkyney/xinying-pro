@@ -1,0 +1,10 @@
+/* The registry's real utility classes, without Tailwind preflight replacing
+   native form/media defaults in the existing product. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "@liqui-design/glass/tokens.css";
+@import "@liqui-design/glass/styles.css";
+/* Scan shipped UI only. Test reports, archives and generated packages are not
+   class sources and can crash the native extractor when scanned as content. */
+@source "../";

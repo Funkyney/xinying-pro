@@ -40,14 +40,10 @@ describe("official image request equivalence", () => {
       Object.assign(task.parameters, { modelName: model.model_name, aspectRatio: params.aspect.default, resolution: params.resolution.default, autoPortraitAudit });
       task.references = [{ ...reference("person"), role: "character" }]; task.parameters.materialOrder = ["reference:person"];
       const before = structuredClone(task), plan = planOfficialJob(task, context, [model], { ...fields, auto_portrait_audit: false });
-      // MidJourney currently declares maxSize:null. That independent upload
-      // contract remains a refusal, never a video portrait-audit prerequisite.
-      if (model.function_list[0].inputConfig.imageValidation.maxSize === null) {
-        expect(plan, model.model_name).toMatchObject({ supported: false, reason: "官方模型未给出可验证的素材上传限制" });
-      } else {
-        expect(plan, model.model_name).toMatchObject({ supported: true, body: { model_variant: model.model_variant }, materials: [{ reference: { id: "person", role: "character" } }] });
-        expect(plan.supported && plan.body).not.toHaveProperty("auto_portrait_audit");
-      }
+      // Explicit maxSize:null uses the official upload interface's 500-MiB
+      // total cap, while retaining this model's formats and reference count.
+      expect(plan, model.model_name).toMatchObject({ supported: true, body: { model_variant: model.model_variant }, materials: [{ reference: { id: "person", role: "character" } }] });
+      expect(plan.supported && plan.body).not.toHaveProperty("auto_portrait_audit");
       expect(task).toEqual(before);
       task.references = [];
       task.parameters.conversationHistorySource = { remoteProjectId: context.project_id, sessionId: context.avp_session_id, eventId: "100", bindingId: "a".repeat(64),

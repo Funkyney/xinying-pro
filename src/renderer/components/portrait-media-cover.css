@@ -1,0 +1,15 @@
+.portrait-cover-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 18px 12px 32px;
+  color: var(--ui-muted, #667387);
+  background: var(--ui-raised, #e9eef4);
+  text-align: center;
+}
+.portrait-cover-fallback > span { font-size: 13px; line-height: 1.5; }
+.portrait-cover-fallback > small { font-size: 11px; line-height: 1.5; }

@@ -8,6 +8,7 @@ import { XinyingDatabase } from "../src/core/database";
 import { XinyingService } from "../src/core/service";
 import { referenceMaterialKey } from "../src/shared/material-order";
 import type { DirectorManifest } from "../src/shared/contracts";
+import { DEFAULT_XINYING_MODEL, modelProfile, replaceDynamicModelProfiles } from "../src/shared/model-profiles";
 
 describe("XinyingService", () => {
   let tempDir: string;
@@ -29,6 +30,7 @@ describe("XinyingService", () => {
   });
 
   afterEach(() => {
+    replaceDynamicModelProfiles(null, []);
     vi.unstubAllGlobals();
     database.close();
     fs.rmSync(tempDir, { recursive: true, force: true });
@@ -481,6 +483,8 @@ describe("XinyingService", () => {
   });
 
   it("requires exactly two ordered roles for first/last-frame mode", () => {
+    replaceDynamicModelProfiles("a".repeat(64), [{ ...structuredClone(modelProfile(DEFAULT_XINYING_MODEL)!), name: "Seedance 2.5 首尾帧", outputKind: "video",
+      modes: ["first-last-frame"], }], { projectId: "platform-project", sessionId: "test-session" });
     const project = service.createProject({ name: "首尾帧", prompt: "人物从远处走近", mode: "first-last-frame", modelName: "Seedance 2.5 首尾帧" });
     const one = service.addReferences(project.id, [fixture("start.png", "start")]);
     expect(service.previewSubmission(project.id).ready).toBe(false);
@@ -489,8 +493,7 @@ describe("XinyingService", () => {
     service.updateReferenceRole(two[1].id, "last-frame");
     expect(service.previewSubmission(project.id).ready).toBe(true);
 
-    const mismatch = service.createProject({ name: "模型不匹配", prompt: "固定机位", mode: "text-to-video", modelName: "Seedance 2.5 首尾帧" });
-    expect(service.previewSubmission(mismatch.id).warnings).toContain("当前生成模式与首尾帧模型不匹配");
+    expect(() => service.createProject({ name: "模型不匹配", prompt: "固定机位", mode: "text-to-video", modelName: "Seedance 2.5 首尾帧" })).toThrow("不支持该生成模式");
   });
 
   it("accepts image, video, and Heart-supported wav/mp3 audio references with independent numbering", () => {

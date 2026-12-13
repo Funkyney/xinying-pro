@@ -9,7 +9,7 @@ export const AI_VIDEO_MODEL_CHOICES = XINYING_MODEL_PROFILES.filter(item => item
 
 export function validateAiGenerationModels(value: AiGenerationModels): AiGenerationModels {
   if (!value || Object.keys(value).length !== 2 || modelProfile(value.imageModel)?.outputKind !== "image"
-    || !AI_VIDEO_MODEL_CHOICES.some(item => item.name === value.videoModel)) throw Error("请选择有效的生图模型和视频模型；不会自动替换模型");
+    || !modelProfile(value.videoModel) || modelProfile(value.videoModel)?.outputKind === "image") throw Error("请选择有效的生图模型和视频模型；不会自动替换模型");
   return { imageModel: value.imageModel, videoModel: value.videoModel };
 }
 export function selectedAiGenerationModel(models: AiGenerationModels, mode: string): string {

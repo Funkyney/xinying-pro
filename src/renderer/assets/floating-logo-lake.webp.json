@@ -1,0 +1,35 @@
+{
+  "method": "native vector-logo material edit and deterministic lake-photo compositing; no image model or API used",
+  "sourcePhoto": {
+    "path": "suite-landscape.jpg",
+    "sha256": "61d73f4025920c9634f0915dfbad8664922fdbe3107fc95d4f6cf68f0afaeb85"
+  },
+  "sourceLogo": {
+    "path": "xinying-logo.svg",
+    "sha256": "797992cc40c4e3cb48cc34e0995379fe151b38b7ee3367992a9412f73afad1a0"
+  },
+  "output": {
+    "path": "src/renderer/assets/floating-logo-lake.webp",
+    "sha256": "db64552c0354b704ac6eccced10183312c2a14460d8d6f0d28b3784888775f8b",
+    "width": 2400,
+    "height": 1000
+  },
+  "placement": {
+    "centredHorizontally": true,
+    "logo": {
+      "left": 885,
+      "top": 164,
+      "width": 630,
+      "height": 485
+    },
+    "waterline": 649,
+    "reflectionHeight": 233
+  },
+  "invariants": [
+    "Original source images retained",
+    "Original vector logo contour and alpha retained",
+    "Cool silver material, no gold",
+    "Reflection vertically mirrored, ripple-displaced and distance-faded",
+    "No user/account data used"
+  ]
+}

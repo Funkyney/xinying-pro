@@ -15,9 +15,9 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   props = {
-    page: "studio", compact: false, moreOpen: false, theme: "light", busy: false,
+    page: "studio", moreOpen: false, theme: "light", busy: false,
     updateState: { status: "idle", currentVersion: "1.0.0" },
-    onNavigate: vi.fn(), onExpand: vi.fn(), onToggleMore: vi.fn(), onToggleTheme: vi.fn(), onUpdate: vi.fn(), onRefresh: vi.fn(),
+    onNavigate: vi.fn(), onToggleMore: vi.fn(), onToggleTheme: vi.fn(), onUpdate: vi.fn(), onRefresh: vi.fn(),
   };
 });
 
@@ -41,10 +41,10 @@ function button(label: string) {
 describe("AI director floating navigation", () => {
   it("adds one circular director entry without dropping any of the five existing entries", () => {
     render();
-    expect([...host.querySelectorAll("nav button")].map((node) => node.getAttribute("aria-label"))).toEqual(["总览", "生成工作台", "虚拟人像", "AI 导演", "结果库", "更多"]);
+    expect([...host.querySelectorAll("nav button")].map((node) => node.getAttribute("aria-label"))).toEqual(["总览", "生成工作台", "虚拟人像", "AI 导演", "结果库", "原网页模式", "更多"]);
     expect(host.querySelectorAll(".global-director-button")).toHaveLength(1);
     expect(host.querySelectorAll(".global-tab-group-left button")).toHaveLength(3);
-    expect(host.querySelectorAll(".global-tab-group-right button")).toHaveLength(2);
+    expect(host.querySelectorAll(".global-tab-group-right button")).toHaveLength(3);
     expect(button("AI 导演").type).toBe("button");
     act(() => button("AI 导演").click());
     expect(props.onNavigate).toHaveBeenCalledExactlyOnceWith("director");
@@ -59,7 +59,7 @@ describe("AI director floating navigation", () => {
     expect(host.querySelector(".global-tab-lens")).toBeNull();
   });
 
-  it.each(["dashboard", "studio", "portraits", "results"] as const)("preserves direct navigation to %s", (page) => {
+  it.each(["dashboard", "studio", "portraits", "results", "platform"] as const)("preserves direct navigation to %s", (page) => {
     render({ page });
     const label = navigation.find((item) => item.key === page)!.label;
     act(() => button(label).click());
@@ -71,9 +71,9 @@ describe("AI director floating navigation", () => {
   it("moves the director out of More and preserves every other secondary route and utility", () => {
     render({ moreOpen: true, page: "settings" });
     const links = [...host.querySelectorAll<HTMLButtonElement>(".global-nav-popover-links button")];
-    expect(links.map((node) => node.textContent)).toEqual(["空间与项目", "任务队列", "Codex扩展", "设置", "原网页模式"]);
+    expect(links.map((node) => node.textContent)).toEqual(["空间与项目", "任务队列", "扩展", "设置"]);
     for (const link of links) act(() => link.click());
-    expect(props.onNavigate).toHaveBeenCalledTimes(5);
+    expect(props.onNavigate).toHaveBeenCalledTimes(4);
     act(() => button("夜间模式").click());
     expect(props.onToggleTheme).toHaveBeenCalledOnce();
     act(() => button("刷新工作台").click());
@@ -86,19 +86,12 @@ describe("AI director floating navigation", () => {
     expect(host.querySelectorAll(".global-director-material-light, .global-director-material-dark")).toHaveLength(2);
   });
 
-  it.each(navigation.map((item) => item.key))("keeps a one-click AI entry and an expand control when collapsed on %s", (page) => {
-    render({ page, compact: true });
-    expect(host.querySelectorAll("nav button")).toHaveLength(3);
+  it.each(navigation.map((item) => item.key))("keeps all dock entries available on %s", (page) => {
+    render({ page });
+    expect(host.querySelectorAll("nav button")).toHaveLength(7);
+    expect(host.querySelector(".global-tabbar.compact")).toBeNull();
     expect(button("AI 导演").disabled).toBe(false);
-    act(() => button("AI 导演").click());
-    expect(props.onNavigate).toHaveBeenCalledExactlyOnceWith("director");
-    act(() => button("更多").click());
-    expect(props.onExpand).toHaveBeenCalledOnce();
-    expect(props.onToggleMore).not.toHaveBeenCalled();
-    if (page !== "director") {
-      const label = navigation.find((item) => item.key === page)!.label;
-      act(() => button(label).click());
-      expect(props.onExpand).toHaveBeenCalledTimes(2);
-    }
+    act(() => button("原网页模式").click());
+    expect(props.onNavigate).toHaveBeenCalledExactlyOnceWith("platform");
   });
 });

@@ -1,0 +1,110 @@
+{
+  "api_code": "material_upload_proxy",
+  "api_name": "素材-代理上传",
+  "api_type": "exec",
+  "http_method": "POST",
+  "operation": "create",
+  "description": "Agent 专用代理上传。输入 multipart 文件（视频/图片/音频，≤500MB），同步上传至火山 VOD 并写入素材库，输出 material_id；带 AI 处理参数时返回 task_id 异步轮询。",
+  "request_schema": {
+    "type": "object",
+    "contentType": "multipart/form-data",
+    "properties": {
+      "file": {
+        "type": "string",
+        "format": "binary",
+        "description": "上传的文件（视频/图片/音频），≤500MB"
+      },
+      "project_id": {
+        "type": "string",
+        "description": "项目ID"
+      },
+      "upload_source": {
+        "type": "string",
+        "default": "agent",
+        "description": "素材来源，默认 agent"
+      },
+      "filename": {
+        "type": "string",
+        "description": "素材名称，缺省则用上传文件名"
+      },
+      "material_sub_type": {
+        "type": "string",
+        "description": "素材子类型（缺省不填；公共素材库子类型 commercial_music / tiktok_music 不可创建）"
+      },
+      "delete_status": {
+        "type": "string",
+        "default": "NORMAL",
+        "description": "删除状态"
+      },
+      "extra_args": {
+        "type": "string",
+        "description": "JSON 字符串：素材来源所需额外参数"
+      },
+      "custom_tag_ids": {
+        "type": "string",
+        "description": "JSON 字符串：自定义标签ID列表"
+      }
+    },
+    "required": [
+      "file",
+      "project_id"
+    ]
+  },
+  "response_schema": {
+    "description": "Agent 视角的上传结果。",
+    "properties": {
+      "success": {
+        "description": "是否上传成功并入库（material_id 有值即为成功）",
+        "type": "boolean"
+      },
+      "material_id": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "素材ID，成功时有值"
+      },
+      "cdn_url": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "素材 CDN 访问地址"
+      },
+      "task_id": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "AI 处理任务ID，有 AI 参数时返回，需轮询任务状态"
+      }
+    },
+    "required": [
+      "success"
+    ],
+    "type": "object"
+  },
+  "depends_on": [],
+  "poll_query_api": null,
+  "success_condition": {
+    "op": "eq",
+    "field": "success",
+    "value": true
+  },
+  "async_mode": "sync"
+}

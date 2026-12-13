@@ -29,10 +29,10 @@ export class AiExecution {
   private timer?: NodeJS.Timeout;
   private readonly pulse: NodeJS.Timeout;
   constructor(private readonly store: AiStore, conversationId: string, id: string,
-    private readonly changed: (record: AiExecutionRecord) => void, private readonly clock = () => performance.now()) {
+    private readonly changed: (record: AiExecutionRecord) => void, private readonly clock = () => performance.now(), model: string = AI_MODEL) {
     this.started = this.stageStarted = clock();
     const stamp = new Date().toISOString();
-    this.record = { id, conversationId, model: AI_MODEL, revision: 0, status: "running", startedAt: stamp, updatedAt: stamp, elapsedMs: 0,
+    this.record = { id, conversationId, model, revision: 0, status: "running", startedAt: stamp, updatedAt: stamp, elapsedMs: 0,
       stages: [{ name: "prepare", elapsedMs: 0 }], modelRequests: { attempted: 0, completed: 0, failed: 0, interrupted: 0, unknown: 0, pending: 0, elapsedMs: 0, input: counter(), output: counter(), cached: counter() }, tools: [] };
     this.publish();
     this.pulse = setInterval(() => this.publish(), 5000); this.pulse.unref?.();

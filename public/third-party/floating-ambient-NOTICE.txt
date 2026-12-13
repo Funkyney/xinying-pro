@@ -1,0 +1,15 @@
+Floating Studio decorative ambient photograph
+
+Local product file: src/renderer/assets/floating-ambient.jpg
+Local crop source: prototypes/floating-studio-20261213/public/assets/coast.jpg
+
+The approved UI prototype maps its "coast" image to the following Unsplash
+photograph (prototypes/opensource-suite-20261213/src/data.ts):
+https://images.unsplash.com/photo-1475924156734-496f6cac6ec1
+License information: https://unsplash.com/license
+
+The local crop was taken from the prototype's rendered photograph area and is
+used as a blurred decorative ambient background. It is not a user project,
+generated result, or claim about the product's AI output. No photographer name
+is inferred from the image identifier. No original photograph was redownloaded
+for this release preparation.

@@ -246,9 +246,12 @@ describe("AI generation plan → existing workbench (local fixtures, no platform
   it("keeps the official automatic image audit while retaining person-video authorization and model validation", () => {
     const input = proposal({ materials: [{ kind: "file", path: file("person.png"), role: "character", containsPerson: true }, { kind: "file", path: file("person.mp4"), containsPerson: true }] });
     const plan = plans.save(conversationId, input, 0); expect(plan.authorizationCount).toBe(1);
-    expect(() => plans.save(conversationId, proposal({ materials: [{ kind: "file", path: file("unknown.mp4") }] }), 1)).toThrow("人物检查");
     expect(() => plans.save(conversationId, proposal({ settings: { modelName: "Seedance 2.0 全能参考", duration: 30 } }), 1)).toThrow("时长范围");
     expect(store.generationPlan(conversationId)).toEqual(plan);
+    const conservative = plans.save(conversationId, proposal({ materials: [{ kind: "file", path: file("unknown.mp4") }] }), 1);
+    expect(conservative.manifest.materials[0]).toMatchObject({ authorizeAsPortrait: true });
+    expect((conservative.manifest.materials[0] as any).containsPerson).toBeUndefined();
+    expect(core.mediaAnalysisCache([file("unknown.mp4")])[0].containsPerson).toBeNull();
   });
   it.each(["unread", "parameters", "materials", "turn"] as const)("requires a current model-read generation context after %s changes", async kind => {
     const input = proposal(); const initial = plans.save(conversationId, input, 0); const events: unknown[] = [];

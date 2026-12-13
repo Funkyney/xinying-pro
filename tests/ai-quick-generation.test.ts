@@ -56,7 +56,9 @@ describe("quick chat → the existing official MCP plan/confirmation (no model o
     const result = await run(value);
     expect(result.status).toBe("cancelled"); expect(result.message).toContain("取消"); expect(confirm).toHaveBeenCalledTimes(1);
     expect(result.plan!.manifest.prompt).toBe(value.text); expect(result.plan!.manifest.materials.map(item => item.kind === "file" && item.path)).toEqual([a.path, b.path]);
-    expect(result.plan!.manifest.settings).toMatchObject({ mode: "image-generation", modelName: value.options.modelName, autoPortraitAudit: true, smartBalance: false, networkEnabled: false, draftMode: false });
+    // Native image references retain their own official content review; do
+    // not inject a Seedance-only video portrait-audit toggle into image tools.
+    expect(result.plan!.manifest.settings).toMatchObject({ mode: "image-generation", modelName: value.options.modelName, autoPortraitAudit: false, smartBalance: false, networkEnabled: false, draftMode: false });
     expect(store.message(conversationId, value.requestId).attachments?.every(item => Boolean(item.archive?.sha256))).toBe(true);
     expect(store.getConversation(conversationId)).toMatchObject({ draft: value.text, draftAttachments: [a, b] });
     expect(core.getProject(projectId)).toEqual(before); expect(core.listJobs()).toEqual([]);

@@ -1,0 +1,44 @@
+/* Product geometry is custom; colour, refraction and interactive controls are
+   the selected Liqui Design system. Only one optical kernel is mounted. */
+:root[data-ui="liquid"] {
+  --ui-ink: var(--lq-text); --ui-muted: var(--lq-text-dim);
+  --ui-accent: var(--lq-accent); --ui-danger: var(--lq-danger-text);
+  --ui-rim: var(--lq-rim-hi); --suite-line: var(--lq-rim-lo);
+}
+:root[data-ui="liquid"] .product-button { cursor: pointer; }
+:root[data-ui="liquid"] .product-button:disabled { cursor: not-allowed; }
+:root[data-ui="liquid"] .product-input { display: inline-flex; min-width: 0; vertical-align: middle; }
+:root[data-ui="liquid"] .product-input > .liqui-glass__content { min-width: 0; width: 100%; }
+:root[data-ui="liquid"] input.product-input-native { width: 100%; min-width: 0; min-height: 28px; height: auto; padding: 0; border: 0; border-radius: 0; color: var(--lq-text); background: transparent; box-shadow: none; }
+:root[data-ui="liquid"] input.product-input-native:focus { outline: none; }
+:root[data-ui="liquid"] .product-glass-backdrop { position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit; overflow: hidden; }
+:root[data-ui="liquid"] .ai-composer > .product-glass-backdrop { position: absolute; inset: 0; z-index: -1; }
+:root[data-ui="liquid"] :is(.suite-sidebar,.ai-composer):has(> .product-glass-backdrop) { isolation: isolate; background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+:root[data-ui="liquid"] .liqui-glass[data-open] { color: var(--lq-text); }
+:root[data-ui="liquid"] .liquid-workspace-switcher { display: contents; }
+@media(min-width:901px) { :root[data-ui="liquid"][data-shell="suite"] .liquid-workspace-switcher { display: none; } }
+:root[data-ui="liquid"] .global-nav-popover.product-menu,
+:root[data-ui="liquid"][data-shell="suite"] .global-nav-popover.product-menu { position: relative; inset: auto; width: 260px; max-width: var(--available-width); max-height: var(--available-height); padding: 0; color: var(--lq-text); border: 0; background: transparent; box-shadow: var(--lq-shadow); backdrop-filter: none; transform: none; animation: none; transform-origin: var(--transform-origin); transition: transform 160ms var(--ease-out), opacity 160ms var(--ease-out); }
+:root[data-ui="liquid"] .global-nav-popover.product-menu:is([data-starting-style],[data-ending-style]) { opacity: 0; transform: scale(.97); }
+:root[data-ui="liquid"] .global-nav-popover.product-menu > .liqui-glass__content { padding: 0; }
+:root[data-ui="liquid"][data-ui-input="keyboard"] .global-nav-popover.product-menu { transition: none; }
+:root[data-ui="liquid"] .product-menu .global-nav-popover-links { display: grid; }
+:root[data-ui="liquid"] .product-menu :is(button,[role="button"]) { width: 100%; min-height: 32px; text-align: left; font-size: 13px; }
+:root[data-ui="liquid"] .product-dock-tabs { display: contents; }
+:root[data-ui="liquid"] .ai-dock-heading .product-dock-tablist { min-width: 0; flex: 1; padding: 3px; }
+:root[data-ui="liquid"] .product-dock-tablist .ai-dock-tab { flex: 1 0 auto; }
+:root[data-ui="liquid"] .product-dock-tablist .ai-dock-tab > [role="tab"] { z-index: 1; background: transparent; box-shadow: none; }
+:root[data-ui="liquid"] .product-dock-tablist .ai-dock-tab[data-selected="true"] { background: transparent; box-shadow: none; }
+:root[data-ui="liquid"] .product-dock-tablist .product-dock-indicator { pointer-events: none; }
+/* The selected menu portals out of editors. Keep its positioner above existing
+   modal-backdrop (200), media previews (2000) and image detail shells (4000). */
+body > [data-base-ui-portal]:has(.product-select-popup) { position: relative; z-index: 5000; }
+@media (prefers-reduced-motion: reduce) {
+  :root[data-ui="liquid"] .liqui-glass,
+  :root[data-ui="liquid"] .liqui-glass * { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root[data-ui="liquid"] { --lq-tint: var(--ui-bg); --lq-tint-deep: var(--ui-bg); }
+  :root[data-ui="liquid"] :is(.suite-sidebar,.ai-composer):has(> .product-glass-backdrop) { background: var(--ui-bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  :root[data-ui="liquid"] .product-glass-backdrop { display: none; }
+}

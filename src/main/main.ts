@@ -1,5 +1,5 @@
 import path from "node:path";
-import { app, BrowserWindow, dialog, net, protocol, safeStorage, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage, shell } from "electron";
 import { pathToFileURL } from "node:url";
 import { createAppPaths } from "../core/paths";
 import { XinyingDatabase } from "../core/database";
@@ -13,6 +13,7 @@ import { registerAppUpdater } from "./app-updater";
 import { IPC } from "../shared/ipc";
 import { reserveAutomationPort } from "../shared/automation-port";
 import { CodexExtensionManager } from "./codex-extension";
+import { DshExtensionManager } from "./dsh-extension";
 import { guardClosedOutputPipe } from "./output-pipe";
 import { localVideoResponse } from "./local-video-response";
 import { OfficialOAuth } from "./official-mcp/oauth";
@@ -32,9 +33,16 @@ import { revealAppWindow } from "./app-window-visibility";
 import { configureLocalPreview, prepareLocalPreviewPort, recordLocalPreviewPort } from "../shared/local-preview-profile";
 import { configureProductionProfile } from "../shared/production-profile";
 import { prepareBundledSkills } from "./ai/bundled-skills";
+import { xinyingIpcRegistry } from "./mobile-access/ipc-registry";
+import { EmbeddedMobileAccessHost } from "./mobile-access/embedded-dsh-mobile";
+import { isTrustedAiFrame } from "./ai/permissions";
+import { HomeCoverService } from "./home-cover-service";
+import { registerHomeCoverIpc, registerHomeCoverProtocol } from "./home-cover-ipc";
+import { HOME_COVER_SCHEME } from "../shared/home-cover";
 
 guardClosedOutputPipe(process.stdout);
 guardClosedOutputPipe(process.stderr);
+xinyingIpcRegistry.install();
 
 const localPreview = (() => {
   try {
@@ -62,18 +70,22 @@ app.commandLine.appendSwitch("remote-debugging-port", String(CDP_PORT));
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "xinying-media", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  { scheme: HOME_COVER_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ]);
 
 let mainWindow: BrowserWindow | null = null;
 let platformManager: PlatformViewManager | null = null;
 let worker: JobWorker | null = null;
 let database: XinyingDatabase | null = null;
+let mobileAccessHost: EmbeddedMobileAccessHost | null = null;
 let officialOAuth: OfficialOAuth | null = null;
 let drainOfficialRuntime: (() => Promise<void>) | null = null;
 let aiDirector: AiDirectorService | null = null;
 let coreService: XinyingService | null = null;
 let removeAiIpc: (() => void) | null = null;
 let removeQuitRequest: (() => void) | null = null;
+let homeCover: HomeCoverService | null = null;
+let removeHomeCoverIpc: (() => void) | null = null;
 const appActivity = new AppActivityGate();
 const rendererQuit = new RendererQuitBarrier(() => mainWindow);
 
@@ -81,6 +93,7 @@ function createWindow(): void {
   const paths = createAppPaths();
   database = new XinyingDatabase(paths.databasePath);
   const service = new XinyingService(database, paths);
+  service.videoAuthorizations.enable();
   coreService = service;
   aiDirector = new AiDirectorService(new AiStore(database, {
     available: () => {
@@ -110,6 +123,9 @@ function createWindow(): void {
     height: 920,
     minWidth: 1120,
     minHeight: 720,
+    autoHideMenuBar: true,
+    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "hidden",
+    titleBarOverlay: process.platform === "win32" ? { color: "#00000000", symbolColor: "#718197", height: 36 } : false,
     backgroundColor: "#090b10",
     title: localPreview ? "心影Pro · 纯 MCP 本地体验版" : "心影Pro",
     show: false,
@@ -122,6 +138,7 @@ function createWindow(): void {
     },
   });
   if (localPreview) mainWindow.on("page-title-updated", event => event.preventDefault());
+  if (homeCover) removeHomeCoverIpc = registerHomeCoverIpc(mainWindow, homeCover, { devUrl: process.env.VITE_DEV_SERVER_URL, activity: appActivity });
   registerManagedBackupIpc(mainWindow, paths.dataDir, appActivity, quitCoordinator, undefined, () => rendererQuit.recoverySnapshot());
   removeQuitRequest = registerRendererQuitRequest(mainWindow, () => app.quit());
 
@@ -177,9 +194,56 @@ function createWindow(): void {
   });
   // The external Codex integration is optional and changes only after an
   // explicit action on its settings page. The built-in engine is independent.
+  const dshExtension = new DshExtensionManager({
+    appVersion: app.getVersion(), appExecutable: process.execPath, cliEntry, mcpEntry, bundledSkillPath,
+    externalChangesDisabled: Boolean(localPreview),
+  });
+  xinyingIpcRegistry.attachWebContents(mainWindow.webContents);
   registerIpcHandlers(mainWindow, service, platformManager, codexExtension, worker, typeSafe, officialMcp, appActivity,
-    action => aiDirector!.generationTargets!.sharedSelection(action));
+    action => aiDirector!.generationTargets!.sharedSelection(action), dshExtension);
   removeAiIpc = registerAiIpc(mainWindow, aiDirector, appActivity);
+  if (!mobileAccessHost) {
+    const vendorDir = app.isPackaged
+      ? path.join(process.resourcesPath, "dsh-mobile")
+      : path.join(app.getAppPath(), "vendor", "dsh-mobile");
+    const distDir = path.join(__dirname, "../../dist");
+    mobileAccessHost = new EmbeddedMobileAccessHost({
+      dataDir: paths.dataDir,
+      distDir,
+      vendorDir,
+      devServerUrl: process.env.VITE_DEV_SERVER_URL,
+      getMainWindow: () => mainWindow,
+      getDatabase: () => database,
+      getAiDirector: () => aiDirector,
+    });
+    ipcMain.removeHandler(IPC.mobileAccessStatus);
+    ipcMain.removeHandler(IPC.mobileAccessRequest);
+    ipcMain.removeHandler(IPC.mobileAccessClientBundle);
+    const requireMobileDesktopFrame = (event: Electron.IpcMainInvokeEvent) => {
+      const win = mainWindow;
+      if (!win || win.isDestroyed() || win.webContents.isDestroyed() || !isTrustedAiFrame({
+        senderId: event.sender.id, expectedSenderId: win.webContents.id,
+        frameIsMain: event.senderFrame === win.webContents.mainFrame,
+        url: event.senderFrame?.url ?? "", entryPath: path.join(__dirname, "../../dist/index.html"), devUrl: process.env.VITE_DEV_SERVER_URL,
+      })) throw new Error("手机访问设置仅允许在桌面主窗口修改");
+    };
+    ipcMain.handle(IPC.mobileAccessStatus, event => { requireMobileDesktopFrame(event); return ({
+      ready: mobileAccessHost?.ready ?? false,
+      origin: mobileAccessHost?.origin ?? "",
+      error: mobileAccessHost?.error ?? null,
+    }); });
+    ipcMain.handle(IPC.mobileAccessRequest, (_event, apiPath: string, method?: string, bodyText?: string) => {
+      requireMobileDesktopFrame(_event);
+      if (!mobileAccessHost) return { status: 503, ok: false, body: JSON.stringify({ error: "not_initialized" }) };
+      return mobileAccessHost.adminRequest(String(apiPath ?? ""), String(method ?? "GET"), typeof bodyText === "string" ? bodyText : undefined);
+    });
+    ipcMain.handle(IPC.mobileAccessClientBundle, event => {
+      requireMobileDesktopFrame(event);
+      if (!mobileAccessHost) throw new Error("内置手机访问引擎未初始化");
+      return mobileAccessHost.clientBundle();
+    });
+    void mobileAccessHost.start();
+  }
   // Begin before renderer status reads. No network wait in window startup;
   // the service owns progress, failure and its shutdown drain.
   if (app.isPackaged && !appActivity.frozen) void officialMcp.prepareRuntime().catch(() => undefined);
@@ -221,6 +285,7 @@ function createWindow(): void {
     event.preventDefault(); app.quit();
   });
   mainWindow.on("closed", () => {
+    removeHomeCoverIpc?.(); removeHomeCoverIpc = null;
     removeQuitRequest?.(); removeQuitRequest = null;
     platformManager?.destroy();
     platformManager = null;
@@ -231,6 +296,8 @@ function createWindow(): void {
 app.whenReady().then(async () => {
   if (!singleInstance) return;
   if (localPreview) CDP_PORT = await recordLocalPreviewPort(localPreview);
+  homeCover = new HomeCoverService(path.join(createAppPaths().dataDir, "home-cover"));
+  registerHomeCoverProtocol(protocol, homeCover);
   protocol.handle("xinying-media", async (request) => {
     const url = new URL(request.url);
     if (url.hostname === "ai-preview") return aiDirector?.mediaPreviews.response(request) ?? new Response(null, { status: 404 });
@@ -282,7 +349,8 @@ const quitCoordinator = new AppQuitCoordinator({
     worker?.stop();
   },
   drain: () => drainAppResources([
-    [{ owner: "ai-engine", run: () => aiDirector?.shutdown() },
+    [{ owner: "mobile-access", run: () => mobileAccessHost?.shutdown() },
+      { owner: "ai-engine", run: () => aiDirector?.shutdown() },
       { owner: "task-queue", run: () => worker?.drain() }, { owner: "result-edits", run: () => coreService?.shutdownResultEdits() },
       { owner: "local-ipc", run: () => appActivity.drain() }],
     [{ owner: "official-upload", run: () => drainOfficialRuntime?.() }],

@@ -5,7 +5,7 @@ import type { XinyingService } from "../../core/service";
 import type { AiGenerationContext, AiGenerationMaterialPreview, AiGenerationMaterialPreviewInput, AiGenerationPlan, AiGenerationPlanApplication, AiGenerationTarget } from "../../shared/ai-contracts";
 import type { Project } from "../../shared/contracts";
 import { generationOptions } from "../../shared/generation-options";
-import { modelProfile, seedance25Edition, XINYING_MODEL_PROFILES } from "../../shared/model-profiles";
+import { modelAspectRatios, modelProfile, seedance25Edition, generationModelProfiles } from "../../shared/model-profiles";
 import { projectDraft } from "../../shared/project-draft";
 import { assignMediaLabels } from "../../shared/media";
 import { referenceMediaKindForPath } from "../../shared/reference-formats";
@@ -17,6 +17,8 @@ import { throwIfAiAborted } from "./cancellation";
 import sharp from "sharp";
 import { pendingPlanReferenceReview } from "../../shared/ai-plan-references";
 import { assertAiGenerationModel, selectedAiGenerationModel } from "../../shared/ai-generation-models";
+import type { VideoReferenceAuthorization } from "../../shared/video-reference-authorization";
+import { AppError } from "../../core/errors";
 
 export const aiGenerationMaterialPreviewSchema = z.object({ requestId: z.string().uuid(),
   revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 1), materialIndex: z.number().int().min(0).max(49),
@@ -39,6 +41,8 @@ export function generationContextForModel(value: AiGenerationContext, choiceMode
     return plan;
   })() : null;
   const profile = modelProfile(choiceModelName);
+  const hasFirstFrame = value.plan ? value.plan.manifest.materials.some((material, index) => material.kind === "file"
+    ? referenceMediaKindForPath(material.path) === "image" : value.plan!.materialLabels[index]?.startsWith("@图")) : undefined;
   const selectedModelName = value.plan?.manifest.settings?.modelName ?? value.project.modelName;
   // Use the exact existing workbench mapping, not a model guess or a new
   // default. A queried menu may differ from the saved generation selection.
@@ -53,18 +57,29 @@ export function generationContextForModel(value: AiGenerationContext, choiceMode
     note: "仅本地菜单，非提交许可；最终提交仍核对官方契约，不支持则停止。其他模型菜单传modelName，模型目录传includeModels:true。",
     // Model discovery is on demand: do not resend the entire catalog for
     // every read/save loop on the same model. Its settings remain available.
-    ...(includeModels ? { models: XINYING_MODEL_PROFILES.map(item => ({ modelName: item.name, outputKind: item.outputKind ?? "video" })) } : {}),
+    ...(includeModels ? { models: generationModelProfiles().map(item => ({ modelName: item.name, outputKind: item.outputKind ?? "video" })) } : {}),
     modelName: choiceModelName,
     settings: profile ? {
       modes: [...profile.modes],
       materialsByMode: Object.fromEntries(profile.modes.map(mode => [mode,
         mode === "text-to-video" ? "forbidden" : mode === "image-generation" ? "optional-images-only" : "required"])),
-      aspectRatios: [...profile.aspectRatios], resolutions: [...profile.resolutions],
+      aspectRatios: [...(modelAspectRatios(profile, profile.modes.includes(selectedMode) ? selectedMode : profile.modes[0], hasFirstFrame) ?? [])], resolutions: [...profile.resolutions],
       ...(profile.outputKind === "image"
         ? { imageBackgrounds: ["default", ...(profile.imageBackgrounds ?? [])] }
-        : { duration: { min: profile.minDuration, max: profile.maxDuration, step: 1 },
-          videoFormats: [...profile.videoFormats], audioSupported: profile.audioSupported }),
+        : { duration: { ...(profile.durations ? { options: [...profile.durations] } : { min: profile.minDuration, max: profile.maxDuration, step: 1 }),
+            ...(profile.specialDurations ? { specialValues: [...profile.specialDurations], specialValuesNote: "官方明确时长值，按原值传递；不能把0换算为-1" } : {}),
+            ...(profile.durations !== undefined || profile.specialDurations !== undefined ? { adaptiveSupported: profile.adaptiveDuration === true } : {}) },
+          videoFormats: profile.parameterSupport?.videoFormat === false ? [] : [...profile.videoFormats],
+          ...(profile.parameterSupport?.videoFormat === false ? { outputFormat: "model-default" } : {}), audioSupported: profile.audioSupported }),
       networkSearchSupported: profile.networkSearchSupported, materialLimits: { ...profile.materialLimits },
+      ...(profile.officialModelVariant ? { officialModelVariant: profile.officialModelVariant } : {}),
+      ...(profile.officialTaskType ? { officialTaskType: profile.officialTaskType } : {}),
+      ...(profile.imageAspectRatios ? { firstFrameAspectRatios: [...profile.imageAspectRatios] } : {}),
+      ...(profile.parameterSupport ? { parameterSupport: { ...profile.parameterSupport } } : {}),
+      ...(profile.promptRequired !== undefined ? { promptRequired: profile.promptRequired } : {}),
+      ...(profile.autoPortraitAuditSupported !== undefined ? { autoPortraitAuditSupported: profile.autoPortraitAuditSupported } : {}),
+      ...(profile.controlDefaults ? { controlDefaults: { ...profile.controlDefaults } } : {}),
+      ...(profile.controlSupport ? { controlSupport: { ...profile.controlSupport }, controlRestriction: "false表示当前通道仅确认官方声明默认。不得擅自把用户已有设置改为默认；请说明差异，由用户在生成方案明确采用。" } : {}),
     } : null,
   };
   // Explicitly opt in to a plan-only read. The canonical saved proposal stays
@@ -78,6 +93,49 @@ export function generationContextForModel(value: AiGenerationContext, choiceMode
 }
 
 export class AiGenerationPlanService {
+  private readonly videoSelections = new Map<string, Set<string>>();
+  /** Trusted reference-use action, separate from analysis attachments. Reads
+   * never start an upload, and a model cannot manufacture a platform grant. */
+  async videoReferences(conversationId: string, paths: string[], start = false): Promise<Record<string, VideoReferenceAuthorization>> {
+    const project = this.project(conversationId), conversation = this.store.getConversation(conversationId);
+    const sources = paths.filter(file => referenceMediaKindForPath(file) === "video").map(file => ({ ...this.workspace.generationSource(conversationId, file), requestedPath: file }));
+    const grant = JSON.stringify(conversation.workspace), target = JSON.stringify(conversation.generationTarget);
+    if (start) this.videoSelections.set(conversationId, new Set(sources.map(source => source.path)));
+    const readGuard = () => {
+      const current = this.store.getConversation(conversationId);
+      if (JSON.stringify(current.workspace) !== grant || JSON.stringify(current.generationTarget) !== target || current.projectId !== project.id) {
+        throw new AppError("VIDEO_AUTHORIZATION_SELECTION_CHANGED", "视频读取权限或生成目标已变化，已停止准备");
+      }
+      for (const source of sources) {
+        const actual = this.workspace.generationSource(conversationId, source.path);
+        if (actual.path !== source.path || actual.stamp !== source.stamp) throw new AppError("VIDEO_AUTHORIZATION_SOURCE_CHANGED", "视频在准备期间变化，请重新加入参考");
+      }
+    };
+    // Hash off-thread first. Only genuinely new, permitted applications need
+    // portrait/snapshot copies; editing the prompt or polling must not copy a
+    // large video twice again merely to observe its existing authorization.
+    await this.core.prepareMedia(sources.map(source => source.path), 0, () => undefined, readGuard);
+    readGuard();
+    const fresh = start && conversation.workspace?.platformUpload && this.core.videoAuthorizations.isEnabled
+      ? sources.filter(source => this.core.videoAuthorizations.state(project.id, source.path).status === "idle") : [];
+    return this.core.prepareMedia(fresh.map(source => source.path), 2, () => { readGuard(); return Object.fromEntries(sources.map(source => {
+      const check = () => {
+        const current = this.store.getConversation(conversationId);
+        if (!current.workspace?.platformUpload || JSON.stringify(current.workspace) !== grant
+          || JSON.stringify(current.generationTarget) !== target || current.projectId !== project.id
+          || !this.videoSelections.get(conversationId)?.has(source.path)
+          || this.workspace.generationSource(conversationId, source.path).path !== source.path
+          || this.workspace.generationSource(conversationId, source.path).stamp !== source.stamp) throw new AppError("VIDEO_AUTHORIZATION_SELECTION_CHANGED", "视频已移除、替换，或文件权限与生成目标已变化，提前授权已暂停");
+        this.project(conversationId);
+      };
+      const waitingPermission: VideoReferenceAuthorization = { status: "idle", message: "尚未开启向心影上传素材权限；未上传视频", jobId: null };
+      if (start && !conversation.workspace?.platformUpload) return [source.requestedPath, waitingPermission];
+      try {
+        const state = start ? this.core.videoAuthorizations.start(project.id, source.path, check) : this.core.videoAuthorizations.state(project.id, source.path);
+        return [source.requestedPath, state.status === "idle" && !conversation.workspace?.platformUpload ? waitingPermission : state];
+      } catch (error) { return [source.requestedPath, this.core.videoAuthorizations.failed(project.id, source.path, error)]; }
+    })); }, readGuard);
+  }
   readonly workbench: AiGenerationWorkbenchService;
   constructor(private readonly store: AiStore, private readonly workspace: AiWorkspaceService, private readonly core: XinyingService, assertIdle?: () => void) {
     this.workbench = new AiGenerationWorkbenchService(store, core, id => this.workbenchVersion(core.getProject(id)), assertIdle);
@@ -95,7 +153,7 @@ export class AiGenerationPlanService {
     return projectGenerationTarget(project);
   }
   workbenchVersion(project: Project): string {
-    return createHash("sha256").update(JSON.stringify({ draft: projectDraft(project), references: this.core.listReferences(project.id),
+    return createHash("sha256").update(JSON.stringify({ draft: projectDraft(project), references: this.core.listReferences(project.id).map(({ videoAuthorization: _status, ...ref }) => ref),
       ...(project.generationExecution ? { generationExecution: project.generationExecution } : {}) })).digest("hex");
   }
   assertWorkbenchContext(conversationId: string, version: string): void {
@@ -201,7 +259,8 @@ export class AiGenerationPlanService {
     const materials = input.materials.map(material => {
       if (material.kind !== "file") return material;
       const source = this.workspace.generationSource(conversationId, material.path, cloud);
-      sources.push(source); return { ...material, path: source.path };
+      sources.push(source); return { ...material, path: source.path,
+        ...(referenceMediaKindForPath(source.path) === "video" && material.containsPerson !== false ? { authorizeAsPortrait: true } : {}) };
     });
     const base = projectDraft(project); const { name: _name, description: _description, platformUrl: _url, platformWorkspaceId: _space, platformProjectId: _remote, portraitIds: _portraits, materialOrder: _order, historySource: _history, prompt: _prompt, ...settings } = base;
     const manifest = parseDirectorManifest({ version: 1, projectId: project.id, prompt: input.prompt, count: input.count, replaceMaterials: true,
@@ -225,7 +284,11 @@ export class AiGenerationPlanService {
       ...(conversation.generationModels ? { generationModelsRevision: conversation.generationModelsRevision } : {}), sources, materialLabels, authorizationCount: validation.authorizationCount,
       createdAt: existing?.createdAt ?? now, updatedAt: now, appliedAt: null };
     plan.referenceReview = pendingPlanReferenceReview(existing, manifest);
-    this.store.saveGenerationPlan(plan, expectedRevision); return plan;
+    this.store.saveGenerationPlan(plan, expectedRevision);
+    // Retain validated exact-byte checks now, not only at final generation.
+    // Unknown remains unknown; an existing positive check cannot be downgraded.
+    this.core.rememberDirectorMediaAnalyses(manifest);
+    return plan;
   }
   async saveAsync(conversationId: string, value: unknown, expectedRevision: number, cloud = false, beforeSave: () => void = () => undefined): Promise<AiGenerationPlan> {
     const input = aiGenerationPlanInputSchema.parse(value);
@@ -233,10 +296,14 @@ export class AiGenerationPlanService {
     if (conversation.generationModels) assertAiGenerationModel(conversation.generationModels, input.settings?.mode ?? project.mode, input.settings?.modelName ?? project.modelName);
     const guard = () => { beforeSave(); if (this.store.getConversation(conversationId).generationModelsRevision !== conversation.generationModelsRevision) throw Error("准备期间模型选择已变化，未保存或生成，请重新读取方案"); };
     const sources = input.materials.flatMap(item => item.kind === "file" ? [this.workspace.generationSource(conversationId, item.path, cloud)] : []);
-    return this.core.prepareMedia(sources.map(item => item.path), 0, () => { guard(); return this.save(conversationId, input, expectedRevision, cloud); }, () => {
+    const plan = await this.core.prepareMedia(sources.map(item => item.path), 0, () => { guard(); return this.save(conversationId, input, expectedRevision, cloud); }, () => {
       guard();
       for (const source of sources) if (this.workspace.generationSource(conversationId, source.path, cloud).stamp !== source.stamp) throw new Error("准备期间素材或工作区权限已变化，未保存方案");
     });
+    // A new saved generation proposal is reference use, not a directory read.
+    // Keep saving independent of remote success; each card owns its status.
+    await this.videoReferences(conversationId, plan.sources.map(source => source.path), true);
+    return plan;
   }
   /** Human IPC only. The model's proposal tool cannot acknowledge this review. */
   confirmReferences(conversationId: string, revision: number): AiGenerationPlan {

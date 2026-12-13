@@ -18,6 +18,7 @@ import { inspectOfficialModelContract, officialModelCategory } from "./model-ins
 import { officialImageUploadIssue, officialMaterialUploadFailure } from "./material-contract";
 import { assertNativeImageConstraints, officialImageConstraints } from "./image-constraints";
 import { assertPreparedPortraitUpload, preparePortraitImageUpload, type PreparedPortraitImage } from "./portrait-image-upload";
+import { applyPortraitVideoRange, preparePortraitVideo } from "./portrait-video";
 import { inspectOfficialOptionTransmission } from "./option-transmission";
 import { parseOfficialContextResponse } from "./context-response";
 import { officialCreateIds, officialInputMismatches, officialReturnedIdEvidence, verifyOfficialCreateReceipt, verifyOfficialTaskDetailReceipt } from "./create-receipt";
@@ -48,6 +49,11 @@ import type { OfficialMcpToolCatalog } from "../../shared/contracts";
 import { planDraftUpgrade, validateDraftUpgradeInput } from "./draft-upgrade";
 import type { DraftUpgradeInput } from "../../shared/draft-upgrade";
 import type { OfficialRuntimeSetup } from "../../shared/contracts";
+import type { GenerationModelCatalogSnapshot } from "../../shared/generation-model-catalog";
+import { GenerationModelCatalog, type GenerationModelCatalogScope } from "./generation-model-catalog";
+import { inspectGenerationModelCatalog } from "./generation-model-adapter";
+import { XINYING_MODEL_PROFILES, modelProfile } from "../../shared/model-profiles";
+import { assertNativeMaterialConstraints, fromOfficialMaterialDetailMetadata, type NativeMaterialMetadata } from "./native-material-constraints";
 
 type Transport = Pick<OfficialMcpTransport, "callTool" | "reset"> & Partial<Pick<OfficialMcpTransport, "listTools">>;
 type OAuth = Pick<OfficialOAuth, "store" | "connecting" | "connect" | "disconnect" | "accessToken">;
@@ -84,6 +90,7 @@ export class OfficialMcpService {
   private readonly pendingModelReads = new Map<string, Promise<GenerationCapabilities>>();
   private readonly reconciler: OfficialSubmissionReconciler;
   private readonly resultHistoryEdits: ResultHistoryEdits;
+  private readonly generationModels: GenerationModelCatalog;
   private readonly draftUpgradeChoices = new Map<string, { input: DraftUpgradeInput; stamp: string; projectStamp: string; key: string; prompt: string; parameters: JsonObject; at: number }>();
 
   constructor(private readonly service: XinyingService, private readonly oauth: OAuth, private readonly runtime: Runtime = new OfficialRuntime(service.paths.dataDir), transport?: Transport,
@@ -91,6 +98,8 @@ export class OfficialMcpService {
     this.transport = transport ?? new OfficialMcpTransport(() => oauth.accessToken());
     this.reconciler = new OfficialSubmissionReconciler(service);
     this.resultHistoryEdits = new ResultHistoryEdits(service, result => this.readResultHistoryEvidence(result));
+    this.generationModels = new GenerationModelCatalog({ scope: () => this.generationModelScope(), busy: () => this.busy || Boolean(this.service.nextQueuedJob()),
+      read: key => this.read(key, null), write: (key, value) => this.write(key, value), scan: scope => this.scanGenerationModels(scope) });
   }
 
   /** Local admission hint only, not a receipt or authorization check. Workers
@@ -129,6 +138,35 @@ export class OfficialMcpService {
   private write(key: string, value: unknown): void {
     this.service.database.db.prepare(`INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?)
       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`).run(key, JSON.stringify(value), new Date().toISOString());
+    if (key === CONTEXT_KEY || key === ENABLED_KEY) this.generationModels?.status();
+  }
+
+  generationModelStatus(): GenerationModelCatalogSnapshot { return this.generationModels.status(); }
+  refreshGenerationModels(input: { automatic?: boolean } = {}): Promise<GenerationModelCatalogSnapshot> { return this.generationModels.refresh(input); }
+  configureGenerationModels(input: { autoCheck: boolean }): GenerationModelCatalogSnapshot { return this.generationModels.configure(input); }
+  private generationModelScope(): GenerationModelCatalogScope | null {
+    const credential = this.oauth.store.read(), context = this.read<OfficialContext | null>(CONTEXT_KEY, null);
+    if (!credential || this.oauth.connecting || this.read(ENABLED_KEY, true) !== true || !context?.project_id || !context.avp_session_id || context.mode !== "capability") return null;
+    return { key: crypto.createHash("sha256").update(JSON.stringify([credential.clientId, context.project_id, context.avp_session_id, context.mode])).digest("hex"), target: { projectId: context.project_id, sessionId: context.avp_session_id } };
+  }
+  private async scanGenerationModels(scope: GenerationModelCatalogScope) {
+    const stamp = this.capabilityStamp(this.capabilityOriginal());
+    const current = () => { this.assertCapabilityScope(stamp); if (this.generationModelScope()?.key !== scope.key) throw new AppError("OFFICIAL_CATALOG_SCOPE_CHANGED", "模型目录目标已变化，未采用旧查询"); };
+    const read = async <T,>(action: () => Promise<T>): Promise<T> => {
+      current();
+      if (this.busy || this.service.nextQueuedJob()) throw new AppError("OFFICIAL_BUSY", "生成优先，模型目录保留，未排队抢占通道");
+      this.busy = true;
+      try { const result = await action(); current(); return result; } finally { this.busy = false; }
+    };
+    const context = await read(() => this.capabilityContext(stamp));
+    const document = await read(() => this.apiDocs("t2v_session_task_create", context, true));
+    const models: JsonObject[] = [];
+    // An explicit user model scan is a complete discovery, including digital
+    // humans and processing entries. Unsupported workflows stay visible with
+    // their actual reason rather than disappearing from the directory.
+    models.push(...await read(() => this.models(context, "全部", true, true)));
+    current();
+    return inspectGenerationModelCatalog(models, document);
   }
   /** Called only after checking the uploaded snapshot's bytes. Confirmation
    * and clearing its pending receipt must commit together, including wake hints.
@@ -1564,19 +1602,21 @@ export class OfficialMcpService {
     return document.operation === "query" ? retryOfficialRead(dispatch, beforeDispatch) : dispatch();
   }
 
-  private async models(context: OfficialContext, category: string, refresh = false): Promise<JsonObject[]> {
+  private async models(context: OfficialContext, category: string, refresh = false, includeIncomplete = false): Promise<JsonObject[]> {
     const stamp = this.capabilityStamp(context), cacheKey = JSON.stringify([stamp, category]);
     const doc = await this.apiDocs("model_list", context, refresh);
     this.assertCapabilityScope(stamp);
-    if (!doc.request_schema.properties?.select_tag_list) throw new AppError("OFFICIAL_MODELS_UNAVAILABLE", "官方模型目录查询契约不兼容");
+    const body = { select_tag_list: [category] };
+    if (doc.operation !== "query" || !doc.request_schema.properties?.select_tag_list || validateOfficialRequest(doc.request_schema, body)) throw new AppError("OFFICIAL_MODELS_UNAVAILABLE", "官方模型目录查询契约不兼容；未执行非查询或猜测必填参数");
     const cached = this.modelCache.get(cacheKey);
     if (!refresh && cached && Date.now() >= cached.at && Date.now() - cached.at < 10 * 60_000) return cached.models;
-    const result = await this.api("model_list", { select_tag_list: [category] }, context, () => this.assertCapabilityScope(stamp));
+    const result = await this.api("model_list", body, context, () => this.assertCapabilityScope(stamp));
     this.assertCapabilityScope(stamp);
-    const models = collectObjects(result.data, item => Boolean(item.model_name && item.model_variant && item.agent_schema));
+    const records = collectObjects(result.data, item => typeof item.model_name === "string" && Boolean(item.model_name.trim()));
+    const models = records.filter(item => item.model_variant && item.agent_schema);
     this.modelCache.set(cacheKey, { at: Date.now(), models });
     while (this.modelCache.size > 32) this.modelCache.delete(this.modelCache.keys().next().value!);
-    return models;
+    return includeIncomplete ? records : models;
   }
 
   /** Standalone image/video authorization uses official registration, never
@@ -1595,9 +1635,21 @@ export class OfficialMcpService {
     try {
       const original = this.capabilityOriginal(), stamp = this.capabilityStamp(original), target = generationTargetIdentity(job.parameters.platformUrl);
       if (!target || target.projectId !== original.project_id || target.sessionId !== original.avp_session_id) throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "审核快照与原官方项目或会话不一致，未切换目标或上传");
-      const assertCurrent = () => { this.requireSubmitting(job.id); this.assertCapabilityScope(stamp); };
+      let assertReapplication: (() => void) | undefined;
+      const assertCurrent = () => { this.requireSubmitting(job.id); this.assertCapabilityScope(stamp); assertReapplication?.(); };
+      const reference = job.references[0];
+      // Both the portrait-library and AI-director entry points reach this same
+      // preflight. Invalid videos stop BEFORE discovery, lease or upload.
+      const video = await preparePortraitVideo(reference, assertCurrent); assertCurrent();
       const context = await this.capabilityContext(stamp); assertCurrent();
-      const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex"), reference = job.references[0];
+      const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
+      const reapplication = JSON.stringify(job.parameters.officialPortraitReapplication);
+      const reuseOnlyMaterialId = this.service.assertPortraitReapplication(job, actor, context.project_id, context.avp_session_id);
+      assertReapplication = () => {
+        const current = this.service.getJob(job.id);
+        if (JSON.stringify(current.parameters.officialPortraitReapplication) !== reapplication) throw new AppError("PORTRAIT_REAPPLICATION_INVALID", "本次重新申请记录已变化，未继续提交");
+        this.service.assertPortraitReapplication(current, actor, context.project_id, context.avp_session_id);
+      };
       const createDoc = await this.apiDocs("portrait_create", context), queryDoc = await this.apiDocs("portrait_query", context); assertCurrent();
       if (createDoc.operation !== "create" || !createDoc.response_schema || queryDoc.operation !== "query"
         || validateOfficialRequest(queryDoc.request_schema, { task_ids: [1] })) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方审核声明无法安全解析，未上传或注册");
@@ -1607,12 +1659,14 @@ export class OfficialMcpService {
       const metadata = exactOfficialProjectMetadata(await this.api("project_list", projectBody, context, assertCurrent), context.project_id); assertCurrent();
       if (typeof metadata.team_id !== "string" || !metadata.team_id.trim()) throw new AppError("OFFICIAL_PORTRAIT_TEAM_REQUIRED", "未核实人像注册的团队归属，尚未上传");
       const body = officialPortraitRegistration(job, 1, metadata.team_id); body.project_id = context.project_id;
+      applyPortraitVideoRange(createDoc, body, video);
       if (validateOfficialRequest(createDoc.request_schema, body)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方注册声明与审核设置不兼容，未上传或猜测参数");
       const detailDoc = await this.apiDocs("material_detail", context); assertCurrent();
       if (officialMaterialDetailContractFailure(detailDoc, undefined, reference.mimeType)) throw new AppError("OFFICIAL_MATERIAL_DETAIL_INVALID", "官方素材详情声明不兼容，未上传审核素材");
       const prepared = await this.preparePortraitUpload(job, reference, assertCurrent), uploadReference = prepared.upload;
       const cacheKey = `official_upload:${actor}:${context.project_id}:${uploadReference.sha256}`;
       let materialId = this.confirmedUploadId(cacheKey);
+      if (reuseOnlyMaterialId !== undefined && materialId !== reuseOnlyMaterialId) throw new AppError("PORTRAIT_REAPPLICATION_INVALID", "已确认原视频编号无法复用，未重新上传或注册");
       if (materialId === null && !await this.uploadRuntimeAvailable()) throw new AppError("OFFICIAL_RUNTIME_REQUIRED", "官方上传组件尚未就绪，请在设置中重试准备组件");
       assertCurrent(); await assertPreparedPortraitUpload(reference, prepared); assertCurrent();
       this.patch(job.id, { executionEngine: "official-mcp" });
@@ -1632,6 +1686,7 @@ export class OfficialMcpService {
       await assertPreparedPortraitUpload(reference, prepared); assertCurrent();
       body.items[0].material_id = materialId;
       const finalDoc = await this.apiDocs("portrait_create", context); assertCurrent();
+      applyPortraitVideoRange(finalDoc, body, video);
       if (finalDoc.operation !== "create" || !finalDoc.response_schema || validateOfficialRequest(finalDoc.request_schema, body)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方注册参数核验失败，已确认素材编号保留，未发送注册");
       const attempt = { state: "sending", actor, context, materialId, kind: reference.mimeType.split("/")[0], body,
         sha256: reference.sha256, sentAt: new Date().toISOString() };
@@ -1930,17 +1985,30 @@ export class OfficialMcpService {
       const submissionStamp = this.capabilityStamp(context);
       const assertCurrent = () => { this.requireSubmitting(job.id); this.assertCapabilityScope(submissionStamp); };
       if (job.parameters.reuseFromPlatformTaskId) return this.decline(job, "旧网页重新编辑快照尚未转换为可验证的官方素材请求，未重提生成");
-      const createDoc = await this.apiDocs("t2v_session_task_create", context);
+      const dynamicModel = !XINYING_MODEL_PROFILES.some(profile => profile.name === job.parameters.modelName);
+      const createDoc = await this.apiDocs("t2v_session_task_create", context, dynamicModel);
       const planningContract = officialCreatePlanningContract(createDoc);
       if (!planningContract) return this.decline(job, "官方生成接口参数声明无法安全解析，未猜测嵌套字段或采用分支默认值");
       const requestProperties = planningContract.properties;
       const requestRouteFailure = officialJobRequestRouteFailure(job, requestProperties);
       if (requestRouteFailure) return this.decline(job, requestRouteFailure);
       let models: JsonObject[];
-      try { models = await this.models(context, officialModelCategory(job.parameters.mode)); }
+      try {
+        models = await this.models(context, modelProfile(typeof job.parameters.modelName === "string" ? job.parameters.modelName : undefined)?.catalogCategory ?? officialModelCategory(job.parameters.mode), dynamicModel);
+        // Queued jobs keep their original target even if the active renderer's
+        // scoped registry has since changed. Find the exact NAME in that job's
+        // current official declarations, never choose a different model.
+        if (!models.some(model => model.model_name === job.parameters.modelName)) models = await this.models(context, "全部", dynamicModel);
+      }
       catch (error) {
         if (error instanceof AppError && error.code === "OFFICIAL_MODELS_UNAVAILABLE") return this.decline(job, error.message);
         throw error;
+      }
+      if (dynamicModel) {
+        // Running jobs own their frozen target: validate THIS context's actual
+        // schemas, never grant execution from another active scope's registry.
+        const discovered = inspectGenerationModelCatalog(models.filter(model => model.model_name === job.parameters.modelName), createDoc)[0];
+        if (discovered?.status !== "compatible" || !discovered.modes.includes(job.parameters.mode as ProjectMode)) return this.decline(job, discovered?.reason ?? "新模型尚未通过当前任务原目标的完整契约适配；未替换模型或上传");
       }
       const personFree = new Set(job.references.filter(reference => {
         const row = this.service.database.db.prepare("SELECT contains_person FROM media_analysis_cache WHERE sha256 = ? AND mime_type = ?").get(reference.sha256, reference.mimeType) as { contains_person: number } | undefined;
@@ -1968,6 +2036,7 @@ export class OfficialMcpService {
       // Verify EVERY reused cloud material before uploading new local files.
       // Identity is re-read per attempt; a history snapshot is not proof that
       // the remote material still exists or has the requested media kind.
+      const materialMetadata = new Map<OfficialMaterial, NativeMaterialMetadata>();
       for (const item of plan.materials) if (item.value?.material_id !== undefined) {
         const document = await this.apiDocs("material_detail", context); assertCurrent();
         const mime = `${item.kind}/x-official-material`;
@@ -1975,7 +2044,9 @@ export class OfficialMcpService {
         if (failure) return this.decline(job, failure);
         const detail = await this.api("material_detail", { material_id: item.value.material_id }, context, assertCurrent); assertCurrent();
         resolveOfficialUploadedMaterial(document, detail, item.value.material_id, mime);
+        if (dynamicModel && item.kind) materialMetadata.set(item, fromOfficialMaterialDetailMetadata(detail, item.kind));
       }
+      if (dynamicModel) await assertNativeMaterialConstraints(plan.materials, models.find(model => model.model_variant === plan.body.model_variant), assertCurrent, undefined, materialMetadata);
       const uploadKey = (sha256: string) => `official_upload:${actor}:${context.project_id}:${sha256}`;
       // Check every local audited image before the first upload. Native image
       // models do not inherit Seedance's portrait-library dimension policy.
@@ -2161,6 +2232,7 @@ export class OfficialMcpService {
   private requireSubmitting(jobId: string): void {
     const job = this.service.getJob(jobId);
     if (job.status !== "submitting") throw new AppError("OFFICIAL_JOB_CANCELLED", "本地任务已停止，未继续上传或向官方提交生成");
+    this.service.videoAuthorizations.assertAllowed(job);
     this.assertSubmissionAllowed(job);
   }
 

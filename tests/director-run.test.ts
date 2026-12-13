@@ -169,6 +169,34 @@ describe("director run", () => {
     expect(service.listJobEvents(interrupted.id).some((event) => event.code === "DIRECTOR_AUTO_RESUMED")).toBe(true);
     database.close();
   });
+  it.each(["registration", "upload"])("does not resume or rewrite an earlier unknown %s while preparing a new batch", async kind => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-director-review-owner-")); temporaryDirectories.push(directory);
+    const paths = createAppPaths(directory), database = new XinyingDatabase(paths.databasePath), service = new XinyingService(database, paths);
+    try {
+      const source = path.join(directory, "person.mp4"); fs.writeFileSync(source, "synthetic portrait video");
+      const project = service.createProject({ name: "原审核保护", platformWorkspaceId: "team", platformProjectId: "catalog",
+        platformUrl: "https://blueaivideo.com/agentlab?projectId=remote&sessionId=original" });
+      const manifest: DirectorManifest = { version: 1, projectId: project.id, prompt: "@视频1 人物", count: 1, replaceMaterials: true,
+        materials: [{ kind: "file", path: source, containsPerson: true }] };
+      const prepared = service.prepareDirectorRun(manifest), review = service.authorizeReference(prepared.authorizationReferenceIds[0], project.id, true);
+      service.recordJobExecutionState(review.id, kind === "registration" ? { officialPortraitAttempt: { state: "sending", materialId: 101 } }
+        : { officialUploadPending: { returnedMaterialId: 101 } }, { status: "needs-human", errorCode: "OFFICIAL_MCP_REJECTED", errorMessage: "original rejection",
+          ...(kind === "registration" ? { platformTaskId: `official-portrait-pending:${review.id}` } : {}) });
+      const before = service.getJob(review.id), events = service.listJobEvents(review.id), resume = vi.spyOn(service, "resumeJob");
+      await expect(runDirectorManifest(service, manifest, { requestId: "new-independent-batch", timeoutMs: 1000, ensureAppReady: async () => ({ ready: true }) }))
+        .rejects.toMatchObject({ code: "DIRECTOR_AUTHORIZATION_BLOCKED", message: expect.stringContaining(review.id) });
+      expect(resume).not.toHaveBeenCalled(); expect(service.getJob(review.id)).toEqual(before); expect(service.listJobEvents(review.id)).toEqual(events);
+      expect(service.listJobsByKind("generation")).toEqual([]);
+      expect(() => service.resumeJob(review.id)).toThrow(kind === "registration" ? "正式审核回执" : "上传回执待核实");
+      expect(service.getJob(review.id)).toEqual(before);
+      // An unrelated, separately approved generation is not globally blocked.
+      await runDirectorManifest(service, { ...manifest, prompt: "无人风景", materials: [], settings: { mode: "text-to-video" } }, {
+        requestId: "unrelated-clean-batch", timeoutMs: 1000, ensureAppReady: async () => ({ ready: true }),
+        sleep: async () => { for (const pending of service.listJobsByKind("generation")) service.updateJob(pending.id, { status: "running", platformTaskId: "chat:remote:original:0" }); },
+      });
+      expect(service.listJobsByKind("generation")).toHaveLength(1); expect(service.getJob(review.id)).toEqual(before);
+    } finally { database.close(); }
+  });
 
   it("shares an in-flight request before preparation and rejects a conflicting count", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-director-single-flight-"));

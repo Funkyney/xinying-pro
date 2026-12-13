@@ -20,6 +20,7 @@ const codes = new Set([
   "OFFICIAL_OPTION_READBACK_PENDING", "OFFICIAL_OPTION_READBACK_MISMATCH", "OFFICIAL_JOB_CANCELLED", "OFFICIAL_RESULT_CHANGED",
   "OFFICIAL_PORTRAIT_SUBMISSION_UNKNOWN", "OFFICIAL_PORTRAIT_REVIEW_REJECTED", "OFFICIAL_PORTRAIT_CONTEXT_INVALID",
   "OFFICIAL_PORTRAIT_RECEIPT_INVALID", "OFFICIAL_PORTRAIT_CONTRACT", "OFFICIAL_PORTRAIT_TEAM_REQUIRED",
+  "OFFICIAL_MCP_REJECTED", "OFFICIAL_PORTRAIT_VIDEO_CONSTRAINT", "OFFICIAL_PORTRAIT_VIDEO_INVALID", "PORTRAIT_REVIEW_QUEUED",
   "OFFICIAL_HISTORY_BINDING_INVALID", "OFFICIAL_MATERIAL_DETAIL_INVALID", "OFFICIAL_UPLOAD_CONTENT_CHANGED",
   "AI_SUBMISSION_PERMISSION_CHANGED", "OFFICIAL_REJECTED", "OFFICIAL_REQUEST_REJECTED", "OFFICIAL_TRANSPORT_ERROR",
 ]);
@@ -66,6 +67,10 @@ export function buildJobDiagnosticReport(job: Job, events: JobEvent[], generated
       inputs.push({ slot, position, source: identities !== 1 ? "unknown" : materialId !== null ? "material" : portrait ? "portrait" : "asset", materialId });
     }
     if (body[slot].length > inputs.filter(item => item.slot === slot).length) inputListTruncated = true;
+  }
+  if (job.kind === "portrait-review" && positive(portraitAttempt.materialId) && ["image", "video"].includes(portraitAttempt.kind)) {
+    if (inputs.length < 200) inputs.push({ slot: portraitAttempt.kind, position: 0, source: "material", materialId: portraitAttempt.materialId });
+    else inputListTruncated = true;
   }
   let snapshotRequestMatch: boolean | null = null;
   if (Array.isArray(attempt.historyMaterials)) {

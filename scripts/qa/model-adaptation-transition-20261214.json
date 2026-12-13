@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "kind": "authorized-model-adaptation-business-transition",
+  "reviewedOn": "2026-12-14",
+  "authorization": "The user requested correction and adaptation of the official image/video model catalog across existing creation flows. This exact source transition is local acceptance only; it does not authorize installation, publication, uploads, paid trials or bypassing official review.",
+  "authorizedFeatures": [
+    "official-model-image-video-adaptation"
+  ],
+  "previous": {
+    "path": "scripts/qa/ui-models-covers-transition-20261214.json",
+    "sha256": "79374be077960458dd12da527a46556e6c34bf5c31a8508abc562f1b5156f784",
+    "verifierSha256": "0438b037147286e91894aa5c1edfe5e2b2dd90a77ff5f96fe21af5acb8694af4"
+  },
+  "officialDeclarations": {
+    "tests/fixtures/official-generation-models-20261214.json": "744e235340ed0dba10cef7c804d0c3670408fc3ec8b078ba7462d4e0a94ae74b",
+    "tests/fixtures/official-generation-create-20261214.json": "be7eea2c37d3cc06522d946fa5a62f5d2f6c35d4fc97edee0b7d666025709dc3",
+    "tests/fixtures/official-generation-upload-20261214.json": "9061a7999ca4d8d70d7abd0a9c7827e07b942d0e829c34c9746377f4d098b79e"
+  },
+  "changed": {
+    "src/core/service.ts": {
+      "beforeSha256": "5c70e304b8d257a963a1f5cd63154d706012371d07a0f9d225180ca4f340d6eb",
+      "afterSha256": "9d3d2f6ca6383df0bb96ed04df6cb17f55b980675e09eb238a95aeadf3f025a5",
+      "reason": "Validate exact model-declared modes, scalar enums, special durations and contextual material constraints without rewriting saved settings or bypassing execution review."
+    },
+    "src/main/ai/generation-plan.ts": {
+      "beforeSha256": "430bf7e6b726183f9a3da5d0fe6f089e7c330805368f81ef9c3529d66c98fbb0",
+      "afterSha256": "c3c0dc42de469a3f8566c5e1f70f6359dfdeccbc594df372db12c32b7bf269ee",
+      "reason": "Expose exact sparse model parameters and fixed-default restrictions to the existing Agent plan context without automatic model substitution or paid submission."
+    },
+    "src/main/official-mcp/boolean-options.ts": {
+      "beforeSha256": "a4dc438453c4bdf2e6a0cee3db3d6d1c3106b77eb5564305a2bbd41bda1af905",
+      "afterSha256": "681741397312c3381e725e1c3d2f90c6ecffaec6d9eb51aacb37be5795635f42",
+      "reason": "Adapt the existing official image/video request planner to documented variants, declared defaults and upload/material contracts; retain exact submission and audit preflight."
+    },
+    "src/main/official-mcp/generation-model-adapter.ts": {
+      "beforeSha256": "d5e16f6501cc982eff872fe5915d0226f9cc0f27aab5e8d006a456ffea946e2d",
+      "afterSha256": "0c519b0d3313ffb4627951cedc0ec05b4f363f19ae921b3f603e8de77f06253c",
+      "reason": "Adapt the existing official image/video request planner to documented variants, declared defaults and upload/material contracts; retain exact submission and audit preflight."
+    },
+    "src/main/official-mcp/generation-model-catalog.ts": {
+      "beforeSha256": "dbdb24ecb01326fee16878bed7cbc1be5feec21cd3fdd369f3f1a8921bc71145",
+      "afterSha256": "b8850d35b0d109d60dc9cc814a1087edd7a06aa009229973b551d67281ab1f1d",
+      "reason": "Adapt the existing official image/video request planner to documented variants, declared defaults and upload/material contracts; retain exact submission and audit preflight."
+    },
+    "src/main/official-mcp/image-constraints.ts": {
+      "beforeSha256": "c64cb063b425869b9aa374d4c03d0a8966d25a0e3d4a23c0eae1779af9a055b2",
+      "afterSha256": "c0e6f93052d677ea44e8f01641c125c807c861b377747a1d8458b8fc2bd828a0",
+      "reason": "Adapt the existing official image/video request planner to documented variants, declared defaults and upload/material contracts; retain exact submission and audit preflight."
+    },
+    "src/main/official-mcp/image-plan.ts": {
+      "beforeSha256": "7c667d7d5b5e64caddbc8327e4ccaf4c51375c89138e77e83059e63878762879",
+      "afterSha256": "d2e6aa669867e386319254288236155555d8bb927ea9d7c77abfa13bb89ae49d",
+      "reason": "Adapt the existing official image/video request planner to documented variants, declared defaults and upload/material contracts; retain exact submission and audit preflight."
+    },
+    "src/main/official-mcp/material-contract.ts": {
+      "beforeSha256": "a4d0f6b501e5d73dbf3f8c3f815e421ab539a76066cc8f51db3d459f083f9fbb",
+      "afterSha256": "346ed178b60407ecdd1737fdad9a85ac4dbd15255cb5a5569e2329480aacb334",
+      "reason": "Adapt the existing official image/video request planner to documented variants, declared defaults and upload/material contracts; retain exact submission and audit preflight."
+    },
+    "src/main/official-mcp/model-adaptation-contract.ts": {
+      "beforeSha256": "ed5dc12262cb93475ed1fddd4e19a83921b1a28d713f2eeef9878dbe0c69e71c",
+      "afterSha256": "be325c574472a97aa5f55459861a76ef6199167a14f0409ec9b98c2c069211c6",
+      "reason": "Adapt the existing official image/video request planner to documented variants, declared defaults and upload/material contracts; retain exact submission and audit preflight."
+    },
+    "src/main/official-mcp/model-selection.ts": {
+      "beforeSha256": "69ee28b4af829e57b6e011a99b4d7b3adaf252e8eeaa4af3f6bfafd56a7adf81",
+      "afterSha256": "bba7530babf8f82b1609e8069d00ba92953e98ea9f594106a6c02c4cd453f98c",
+      "reason": "Adapt the existing official image/video request planner to documented variants, declared defaults and upload/material contracts; retain exact submission and audit preflight."
+    },
+    "src/main/official-mcp/plan.ts": {
+      "beforeSha256": "68ed12fa3a52253f591b653be87555e166ff9c9862f8dd4fb88248d6625b9d07",
+      "afterSha256": "2ba97016ebefa110a498ef53f47abd603877086e8276653f82b21cae7236537b",
+      "reason": "Adapt the existing official image/video request planner to documented variants, declared defaults and upload/material contracts; retain exact submission and audit preflight."
+    },
+    "src/main/official-mcp/service.ts": {
+      "beforeSha256": "fdbc323981d0039369e3eaedc3a8a21d6ea6e0890c2c9babf25adf4453a7beec",
+      "afterSha256": "a9748f4c53ce2f8feb2881eb8b0a5e2a53346306a0eb84f587665a113658ab78",
+      "reason": "Adapt the existing official image/video request planner to documented variants, declared defaults and upload/material contracts; retain exact submission and audit preflight."
+    },
+    "src/shared/ai-quick-generation.ts": {
+      "beforeSha256": "ee013aee6990e58356bdad3e87db2f17f902e82b8271c30ce8149b5c9407c0c5",
+      "afterSha256": "9e66a9e2e4f51cf537c4a6ebd220e5db2d74eed3320aabc5a15cb806a1e9b66f",
+      "reason": "Project the scoped official model declaration into unified controls and validators; preserve signed values, existing drafts, default choices and explicit audit selections."
+    },
+    "src/shared/generation-options.ts": {
+      "beforeSha256": "3e5b78bdfedfc82c5d08e2434f39ac6d7bb0c94d1dec33a456260f82bf3427ef",
+      "afterSha256": "d93578b1bff4afa705d0db9aa36adacb91d67b52c06b17e79cb67461c3489084",
+      "reason": "Project the scoped official model declaration into unified controls and validators; preserve signed values, existing drafts, default choices and explicit audit selections."
+    },
+    "src/shared/image-generation-constraints.ts": {
+      "beforeSha256": "b002b5ac1fbd634efcb516306639a4c6652318cf2214a7620ae50272205e6a08",
+      "afterSha256": "a690e57388740c8ad34d0bfdd9ea640df53eb674e587e6a199ac0007a4cba4d2",
+      "reason": "Project the scoped official model declaration into unified controls and validators; preserve signed values, existing drafts, default choices and explicit audit selections."
+    },
+    "src/shared/model-profiles.ts": {
+      "beforeSha256": "3f7b2d43b281e2ee4ee216f31de67b2d94275ba695592056bcf2dcbccf3c0e7f",
+      "afterSha256": "e312abb34c5ce0486c8dea836cc76ecaf4336fc3aea5261fa028ebab84279213",
+      "reason": "Project the scoped official model declaration into unified controls and validators; preserve signed values, existing drafts, default choices and explicit audit selections."
+    },
+    "src/shared/project-draft.ts": {
+      "beforeSha256": "5d09bd87168a5795d6928d4580f96dbdb45d17c36cab6d30409e4d399ce07755",
+      "afterSha256": "5b12e84ca42c69ea5fe5a25a67079637e1ba063fa4697bb40df03404949fab0b",
+      "reason": "Project the scoped official model declaration into unified controls and validators; preserve signed values, existing drafts, default choices and explicit audit selections."
+    }
+  },
+  "added": {
+    "src/main/official-mcp/duration-options.ts": {
+      "afterSha256": "01d15031c31e93f08b02aaf179ad9a489f6f28c397e328ea6b2a5c36ee4696c2",
+      "reason": "Adapt the existing official image/video request planner to documented variants, declared defaults and upload/material contracts; retain exact submission and audit preflight."
+    },
+    "src/main/official-mcp/model-declaration.ts": {
+      "afterSha256": "548152804475f9de36915ae97a87cd8d5f2a6c4bb9b730fff01f4385a4dca5c0",
+      "reason": "Adapt the existing official image/video request planner to documented variants, declared defaults and upload/material contracts; retain exact submission and audit preflight."
+    },
+    "src/main/official-mcp/native-material-constraints.ts": {
+      "afterSha256": "7aebbfdecd2b94edc8cb57f0f807470f1b2c42bbfafb70b94c754ab0105b44d1",
+      "reason": "Adapt the existing official image/video request planner to documented variants, declared defaults and upload/material contracts; retain exact submission and audit preflight."
+    }
+  },
+  "rendererApiCountChanges": {
+    "window.xinying.generationCapabilities": {
+      "before": 6,
+      "after": 5
+    }
+  }
+}

@@ -6,6 +6,7 @@ import { historyResultMediaKind, historyResultPlaybackUrl, historySourceLabel } 
 import { HistoryPreview } from "./HistoryPreview";
 import { DraftUpgradeButton } from "./DraftUpgradeButton";
 import { historyDraftSource } from "../../shared/draft-upgrade";
+import { ProductMediaPlayer } from "./ProductMediaPlayer";
 
 const statusLabels = { completed: "已完成", running: "生成中", failed: "生成失败", unknown: "状态未知" };
 
@@ -121,11 +122,11 @@ export function HistoryResultViewer({ entry, projectId, disabled, onClose, onEdi
       <button ref={closeButton} type="button" className="icon-button" aria-label="关闭生成预览" onClick={onClose}><X size={20} /></button>
     </div></header>
     <div className="history-result-viewer-body"><div className="history-result-stage">
-      {src && !failed ? isVideo ? <video ref={video} src={src} poster={entry.previewUrl ?? undefined} controls autoPlay playsInline preload="metadata" onError={() => setFailed(true)} />
+      {src && !failed ? isVideo ? <ProductMediaPlayer kind="video" ref={video} src={src} poster={entry.previewUrl ?? undefined} controls autoPlay playsInline preload="metadata" onError={() => setFailed(true)} />
         : <HistoryPreview key={src} urls={[src]} alt="生成图片" />
         : <p role="status">{failed ? "视频暂时无法播放，请刷新记录后重试。" : "此记录尚无可查看的生成结果。"}</p>}
     </div><aside><DraftUpgradeButton source={projectId ? historyDraftSource(projectId, entry) : null} /><h3>生成提示词</h3><p>{entry.prompt || "无提示词"}</p><h3>生成参数</h3><div className="history-result-settings">
-      {[entry.settings.modelName, entry.settings.aspectRatio, entry.settings.duration ? `${entry.settings.duration} 秒` : "", entry.settings.resolution?.toUpperCase()].filter(Boolean).map((value, index) => <span key={index}>{value}</span>)}
+      {[entry.settings.modelName, entry.settings.aspectRatio, entry.settings.duration === 0 ? "自适应时长" : entry.settings.duration ? `${entry.settings.duration} 秒` : "", entry.settings.resolution?.toUpperCase()].filter(Boolean).map((value, index) => <span key={index}>{value}</span>)}
     </div><small>预览不会提交生成或修改草稿。{entry.editUnavailableReason}</small></aside></div>
   </dialog>, document.body);
 }

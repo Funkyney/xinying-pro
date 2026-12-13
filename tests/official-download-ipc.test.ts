@@ -22,7 +22,8 @@ describe("official original download IPC has no browser fallback", () => {
     result = { id: "id", jobId: "job", projectId: "local", name: "original.mp4", mediaKind: "video",
       outputPath: null, outputUrl: job.outputUrl, createdAt: job.createdAt };
     service = { getJob: vi.fn(() => job), getResult: vi.fn(() => result), getProject: vi.fn(() => ({ name: "测试项目" })),
-      downloadJob: vi.fn(async () => job), exportResult: vi.fn(async () => result), updateJob: vi.fn() };
+      downloadJob: vi.fn(async () => job), exportResult: vi.fn(async () => result), updateJob: vi.fn(),
+      batchDownloadDirectory: vi.fn(() => null), rememberBatchDownloadDirectory: vi.fn() };
     adapter = { downloadVisibleResult: vi.fn() }; platform = { withAutomationViewport: vi.fn() };
     registerIpcHandlers({ webContents: { on: vi.fn() } } as any, service, platform, {} as any, {} as any, {} as any);
   });
@@ -51,6 +52,24 @@ describe("official original download IPC has no browser fallback", () => {
     state.save.mockResolvedValue({ canceled: true, filePath: "" }); state.open.mockResolvedValue({ canceled: true, filePaths: [] });
     const result = await state.handlers.get(channel)!({}, channel === IPC.resultsBatchDownload ? ["id"] : "id");
     expect(result).toEqual({ downloadStatus: "canceled" }); expect(service.exportResult).not.toHaveBeenCalled(); expect(service.downloadJob).not.toHaveBeenCalled();
+  });
+  it("reuses the last batch folder and remembers the folder chosen for the next export", async () => {
+    const previous = path.resolve("test-results"), chosen = path.resolve("test-results", "batch");
+    service.batchDownloadDirectory.mockReturnValue(previous);
+    state.open.mockResolvedValue({ canceled: false, filePaths: [chosen] });
+    expect(await state.handlers.get(IPC.resultsBatchDownload)!({}, ["id"])).toHaveLength(1);
+    expect(state.open).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ defaultPath: previous }));
+    expect(service.rememberBatchDownloadDirectory).toHaveBeenCalledWith(chosen);
+  });
+  it("starts from Downloads when the remembered batch folder is gone", async () => {
+    service.batchDownloadDirectory.mockReturnValue(path.resolve("test-results", "folder-that-does-not-exist"));
+    expect(await state.handlers.get(IPC.resultsBatchDownload)!({}, ["id"])).toHaveLength(1);
+    expect(state.open).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ defaultPath: path.resolve("test-results") }));
+  });
+  it("does not remember a batch folder when the chooser is canceled", async () => {
+    state.open.mockResolvedValue({ canceled: true, filePaths: [] });
+    expect(await state.handlers.get(IPC.resultsBatchDownload)!({}, ["id"])).toEqual({ downloadStatus: "canceled" });
+    expect(service.rememberBatchDownloadDirectory).not.toHaveBeenCalled();
   });
   it("reports the exact partial batch count instead of a full-success receipt", async () => {
     service.exportResult.mockResolvedValueOnce(result).mockRejectedValueOnce(Error("fixture interrupted"));

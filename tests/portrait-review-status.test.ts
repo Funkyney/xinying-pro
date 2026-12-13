@@ -47,4 +47,16 @@ describe("portrait review card status", () => {
     expect(portraitReviewStatus(portrait({ platformStatus: "approved", reviewNote: "已核实" }), [job()]))
       .toMatchObject({ status: "approved", label: "已授权", message: "已核实", locked: false, attention: false });
   });
+  it("distinguishes a video preflight problem from official moderation, while uncertain receipts remain protected", () => {
+    expect(portraitReviewStatus(portrait(), [job({ platformTaskId: null, errorCode: "OFFICIAL_PORTRAIT_VIDEO_CONSTRAINT" })]).label).toBe("视频规格不符");
+    expect(portraitReviewStatus(portrait(), [job({ platformTaskId: null, errorCode: "OFFICIAL_PORTRAIT_VIDEO_INVALID" })]).label).toBe("视频需检查");
+    expect(portraitReviewStatus(portrait({ platformStatus: "local" }), [job({ status: "failed", platformTaskId: null, errorCode: "OFFICIAL_PORTRAIT_VIDEO_CONSTRAINT" })]))
+      .toMatchObject({ label: "视频规格不符", locked: false, attention: true });
+    expect(portraitReviewStatus(portrait(), [job({ errorCode: "OFFICIAL_PORTRAIT_VIDEO_CONSTRAINT" })])).toMatchObject({ label: "提交待核实", locked: true });
+  });
+  it("explains a historical resumed registration as an unknown receipt, not a request to log in again", () => {
+    const value = portraitReviewStatus(portrait(), [job({ errorCode: "AI_SUBMISSION_PERMISSION_CHANGED", errorMessage: "old expired AI owner" })]);
+    expect(value.label).toBe("提交待核实"); expect(value.message).toContain("正式审核回执");
+    expect(value.message).toContain("不代表登录失效"); expect(value.message).not.toContain("old expired AI owner");
+  });
 });

@@ -29,6 +29,7 @@ const fileMaterialSchema = z.object({
   role: referenceRoleSchema.optional(),
   containsPerson: z.boolean().optional(),
   authorizeAsPortrait: z.boolean().optional().default(false),
+  characterType: z.enum(["original-animation", "real-person", "unknown"]).optional(),
   personCheck: z.object({
     verdict: z.enum(["person", "no-person", "uncertain"]),
     confidence: z.number().min(0).max(1).optional(),

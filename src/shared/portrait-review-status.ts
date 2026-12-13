@@ -1,4 +1,5 @@
 import type { Job, PortraitAsset } from "./contracts";
+import { portraitReviewRecoveryMessage } from "./portrait-review-recovery";
 
 /** Queue membership is not official acceptance. Also project legacy stale
  * cards from their exact latest local job; names never establish identity. */
@@ -25,14 +26,19 @@ export function portraitReviewStatus(portrait: PortraitAsset, jobs: Job[]) {
     if (job.status === "needs-human" || job.status === "needs-login") {
       status = "needs-human";
       label = job.status === "needs-login" ? "连接需恢复"
-        : pendingRegistration ? "提交待核实" : pendingUpload ? "上传待核实" : "审核已暂停";
+        : pendingRegistration ? "提交待核实" : pendingUpload ? "上传待核实"
+          : job.errorCode === "OFFICIAL_PORTRAIT_VIDEO_CONSTRAINT" ? "视频规格不符"
+            : job.errorCode === "OFFICIAL_PORTRAIT_VIDEO_INVALID" ? "视频需检查" : "审核已暂停";
       message = job.errorMessage || job.requiresHumanReason || job.progressLabel || message;
+      if ((pendingRegistration || pendingUpload) && job.errorCode === "AI_SUBMISSION_PERMISSION_CHANGED") message = portraitReviewRecoveryMessage(job);
     }
     if (["failed", "cancelled"].includes(job.status)) {
       status = pendingRegistration || pendingUpload ? "needs-human"
         : job.errorCode === "OFFICIAL_PORTRAIT_REVIEW_REJECTED" ? "rejected" : "local";
       label = pendingRegistration ? "提交待核实" : pendingUpload ? "上传待核实"
-        : job.errorCode === "OFFICIAL_PORTRAIT_REVIEW_REJECTED" ? "审核未通过" : job.status === "cancelled" ? "已取消" : "提交未完成";
+        : job.errorCode === "OFFICIAL_PORTRAIT_REVIEW_REJECTED" ? "审核未通过" : job.status === "cancelled" ? "已取消"
+          : job.errorCode === "OFFICIAL_PORTRAIT_VIDEO_CONSTRAINT" ? "视频规格不符"
+            : job.errorCode === "OFFICIAL_PORTRAIT_VIDEO_INVALID" ? "视频需检查" : "提交未完成";
       message = job.errorMessage || job.requiresHumanReason || message;
     }
     if (job.status === "completed") { status = "needs-human"; label = "授权待核实"; }

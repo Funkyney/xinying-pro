@@ -38,6 +38,7 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -56,9 +57,36 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("drag multi-selection", () => {
+  function ControlHarness({ kind }: { kind: "summary" | "menu" | "button" | "preview" | "blank" }) {
+    const [selected, setSelected] = useState(false);
+    const drag = useDragMultiSelect({ isSelected: () => selected, setSelected: (_id, value) => setSelected(value) });
+    const target = kind === "summary" ? createElement("details", null, createElement("summary", { "data-control": true }, createElement("span", null, "菜单")))
+      : kind === "menu" ? createElement("div", { "data-drag-select-ignore": "" }, createElement("span", { "data-control": true }, "菜单留白"))
+      : kind === "blank" ? createElement("span", { "data-control": true }, "普通卡片留白")
+      : createElement("button", { type: "button", "data-control": true, ...(kind === "preview" ? { "data-drag-select-preview": "" } : {}) }, "操作");
+    return createElement("div", { "data-testid": "grid", ...drag.dragProps }, createElement("article", { "data-drag-select-id": "one", "data-selected": String(selected) }, target));
+  }
+
+  it.each(["summary", "menu", "button"] as const)("does not start a sweep on %s controls", kind => {
+    act(() => root.render(createElement(ControlHarness, { kind })));
+    const control = host.querySelector<HTMLElement>("[data-control]")!, grid = host.querySelector<HTMLElement>("[data-testid='grid']")!;
+    act(() => { dispatchPointer(control, "pointerdown", 10); dispatchPointer(grid, "pointermove", 24); dispatchPointer(grid, "pointerup", 24); });
+    expect(host.querySelector("[data-selected]")?.getAttribute("data-selected")).toBe("false");
+    expect(HTMLElement.prototype.setPointerCapture).not.toHaveBeenCalled();
+  });
+
+  it.each(["preview", "blank"] as const)("preserves sweeps starting on the explicit %s surface", kind => {
+    act(() => root.render(createElement(ControlHarness, { kind })));
+    const control = host.querySelector<HTMLElement>("[data-control]")!, grid = host.querySelector<HTMLElement>("[data-testid='grid']")!;
+    act(() => { dispatchPointer(control, "pointerdown", 10); dispatchPointer(grid, "pointermove", 24); dispatchPointer(grid, "pointerup", 24); });
+    expect(host.querySelector("[data-selected]")?.getAttribute("data-selected")).toBe("true");
+    expect(HTMLElement.prototype.setPointerCapture).toHaveBeenCalledOnce();
+  });
+
   it("adds every brushed card without mutating the previous selection", () => {
     const original = new Set(["one"]);
     const afterTwo = withSelectionState(original, "two", true);

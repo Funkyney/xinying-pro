@@ -24,8 +24,9 @@ jobs:
       - run: npm run verify:python-bundle -- --target win32-x64
       - run: npm run build:media
       - run: npm run verify:media-bundle
-      - run: npm test
       - run: npm run build
+      # Packaged-UI fixtures validate the real renderer and copied notices.
+      - run: npm test
       - run: npx playwright-core install --with-deps chromium
       - run: node scripts/verify-web-material-order.mjs
       - run: node scripts/verify-ai-startup-isolation.mjs

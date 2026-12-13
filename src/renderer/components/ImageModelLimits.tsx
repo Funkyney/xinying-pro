@@ -1,5 +1,6 @@
 import type { GenerationCapabilities } from "../../shared/contracts";
 import { imageConstraints } from "../../shared/image-generation-constraints";
+import { modelProfile } from "../../shared/model-profiles";
 
 export function ImageModelLimits({ modelName, count, capabilities }: { modelName: string; count?: number; capabilities?: GenerationCapabilities | null }) {
   const limits = imageConstraints(modelName, capabilities);
@@ -12,6 +13,6 @@ export function ImageModelLimits({ modelName, count, capabilities }: { modelName
     {limits.longSide && ` · 长边 ${range(limits.longSide)} px`}
     {limits.shortSide && ` · 短边 ${range(limits.shortSide)} px`}
     {limits.minAspectRatio !== undefined && limits.maxAspectRatio !== undefined && ` · 宽高比 ${limits.minAspectRatio}–${limits.maxAspectRatio}`}
-    {!capabilities?.models.find(item => item.name === modelName)?.imageConstraints && " · 本地预设，提交前核对官方目录"}
+    {!capabilities?.models.find(item => item.name === modelName)?.imageConstraints && !modelProfile(modelName)?.imageConstraints && " · 本地预设，提交前核对官方目录"}
   </small>;
 }

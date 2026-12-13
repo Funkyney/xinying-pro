@@ -49,6 +49,33 @@ it("starts collapsed without history/media requests, loads on demand and release
   expect(edit).not.toHaveBeenCalled();
 });
 
+it("moves focus from the disappearing closed-stage action to a stable history summary", async () => {
+  localStorage.clear();
+  act(() => root.render(createElement(ConversationHistory, { projectId: "local", sessionId: "a", presentation: "stage", onEdit: edit })));
+  const opener = button("查看当前会话结果");
+  act(() => { opener.focus(); opener.click(); });
+  const summary = host.querySelector<HTMLElement>('.floating-history-tools > summary')!;
+  expect(document.activeElement).toBe(summary);
+  expect(opener.isConnected).toBe(false);
+  await settle(); expect(document.activeElement).toBe(summary);
+  expect(history).toHaveBeenCalledOnce(); expect(edit).not.toHaveBeenCalled();
+});
+
+it("does not steal focus when the requested stage records arrive or refresh in the background", async () => {
+  localStorage.clear();
+  let finish!: (value: ConversationHistoryPage) => void;
+  history.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  act(() => root.render(createElement(ConversationHistory, { projectId: "local", sessionId: "a", presentation: "stage", onEdit: edit })));
+  act(() => button("查看当前会话结果").click());
+  const external = document.createElement("input"); document.body.append(external); external.focus();
+  try {
+    await act(async () => finish(page()));
+    expect(document.activeElement).toBe(external);
+    await act(async () => button("刷新记录").click());
+    expect(document.activeElement).toBe(external); expect(history).toHaveBeenCalledTimes(2); expect(edit).not.toHaveBeenCalled();
+  } finally { external.remove(); }
+});
+
 it("loads the exact conversation without editing or submitting, then explicitly fills the selected record", async () => {
   render(); await settle(); expect(history).toHaveBeenCalledExactlyOnceWith("local", "a", undefined); expect(edit).not.toHaveBeenCalled();
   act(() => button("重新编辑").click()); expect(edit).toHaveBeenCalledExactlyOnceWith(entry("123"));

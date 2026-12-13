@@ -1,14 +1,85 @@
 import { randomUUID } from "node:crypto";
 import type { XinyingDatabase } from "../../core/database";
 import type { AiConversation, AiConversationDetail, AiConversationHistoryInput, AiConversationHistoryPage, AiConversationSummary, AiExecutionRecord, AiGenerationPlan, AiGenerationPlanBackup, AiGenerationSubmission, AiMessage } from "../../shared/ai-contracts";
+import type { AiApiProtocol, AiEngineMode, AiHarnessState, AiProviderProfile, AiProviderProfileInput, AiSavedModelEntry } from "../../shared/ai-harness-contracts";
+import { inferApiProtocolForModel, inferModelReasoningEfforts } from "../../shared/ai-harness-contracts";
 import { validateAiBaseUrl } from "./security";
+import { validDirectorModel } from "./model-catalog";
+import { AI_MODEL } from "../../shared/ai-contracts";
 import { DEFAULT_AI_GENERATION_MODELS, validateAiGenerationModels, type AiGenerationModels } from "../../shared/ai-generation-models";
+import { dynamicModelTargetMatches } from "../../shared/model-profiles";
 import { aiConversationHistoryInputSchema, aiConversationRemovalInputSchema, aiConversationGroupChangeSchema, aiConversationOrganizationSchema } from "./conversation-history";
 import type { AiConversationGroup, AiConversationGroupChange, AiConversationOrganization } from "../../shared/ai-contracts";
 
 export interface AiSecretCodec { available(): boolean; encrypt(text: string): string; decrypt(text: string): string }
-interface StoredSettings { baseUrl: string; encryptedKey: string }
+interface StoredProviderEntry {
+  id: string;
+  name: string;
+  baseUrl: string;
+  encryptedKey: string;
+  api: AiApiProtocol;
+  models: AiSavedModelEntry[];
+}
+interface StoredSettings {
+  baseUrl: string;
+  encryptedKey: string;
+  model?: string;
+  api?: AiApiProtocol;
+  engineMode?: AiEngineMode;
+  activeProviderId?: string;
+  savedModels?: AiSavedModelEntry[];
+  providers?: StoredProviderEntry[];
+}
+export interface ResolvedDirectorModelRoute {
+  providerId: string | null;
+  providerName: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  api: Exclude<AiApiProtocol, "auto">;
+  configuredApi: AiApiProtocol;
+}
 const SETTINGS_KEY = "ai_director_api_v1";
+const VALID_PROTOCOLS: readonly AiApiProtocol[] = ["auto", "openai-completions", "openai-responses", "anthropic-messages", "google-genai"];
+function normalizeProtocol(value: unknown): AiApiProtocol {
+  return typeof value === "string" && (VALID_PROTOCOLS as readonly string[]).includes(value) ? value as AiApiProtocol : "auto";
+}
+function normalizeEngineMode(value: unknown): AiEngineMode {
+  return value === "codex" ? "codex" : "harness";
+}
+function sanitizeSavedModels(models: readonly AiSavedModelEntry[], providerId?: string): AiSavedModelEntry[] {
+  const seen = new Set<string>();
+  const out: AiSavedModelEntry[] = [];
+  for (const item of models) {
+    if (!item || !validDirectorModel(item.id)) continue;
+    const id = item.id.trim();
+    const key = (providerId ?? item.providerId ?? "") + ":" + id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const api = item.api ? normalizeProtocol(item.api) : undefined;
+    const efforts = Array.isArray(item.efforts) && item.efforts.length ? item.efforts : inferModelReasoningEfforts(id);
+    out.push({
+      id,
+      ...(typeof item.label === "string" && item.label.trim() ? { label: item.label.trim().slice(0, 120) } : {}),
+      ...(api ? { api } : {}),
+      ...(providerId ? { providerId } : item.providerId ? { providerId: item.providerId } : {}),
+      ...(typeof item.reasoning === "boolean" ? { reasoning: item.reasoning } : efforts.length ? { reasoning: true } : {}),
+      ...(efforts.length ? { efforts } : {}),
+      ...(typeof item.contextWindow === "number" && Number.isFinite(item.contextWindow) && item.contextWindow > 0 ? { contextWindow: Math.round(item.contextWindow) } : {}),
+      ...(typeof item.maxTokens === "number" && Number.isFinite(item.maxTokens) && item.maxTokens > 0 ? { maxTokens: Math.round(item.maxTokens) } : {}),
+      ...(typeof item.vision === "boolean" ? { vision: item.vision } : {}),
+    });
+    if (out.length >= 200) break;
+  }
+  return out;
+}
+function defaultProviderName(baseUrl: string): string {
+  try {
+    return new URL(baseUrl).hostname.replace(/^www\./, "") || "默认服务";
+  } catch {
+    return "默认服务";
+  }
+}
 
 export class AiStore {
   constructor(readonly database: XinyingDatabase, private readonly codec: AiSecretCodec) {
@@ -46,35 +117,347 @@ export class AiStore {
       CREATE TABLE IF NOT EXISTS ai_conversation_organization (conversation_id TEXT PRIMARY KEY, group_id TEXT, pinned INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'none', color TEXT NOT NULL DEFAULT 'none');
       CREATE INDEX IF NOT EXISTS ai_conversation_group_members ON ai_conversation_organization(group_id);
     `));
+    database.migrateSchema("ai-harness-state", () => database.db.exec(`
+      CREATE TABLE IF NOT EXISTS ai_harness_state (conversation_id TEXT PRIMARY KEY, data_json TEXT NOT NULL, updated_at TEXT NOT NULL);
+    `));
     // Never leave an interrupted stream looking live after an application restart.
     database.db.prepare("UPDATE ai_messages SET data_json = json_set(data_json, '$.status', 'interrupted') WHERE json_extract(data_json, '$.status') = 'streaming'").run();
     // Preserve last observed elapsed time; app downtime is not execution time.
     database.db.prepare("UPDATE ai_executions SET data_json = json_set(data_json, '$.status', 'interrupted', '$.recovered', json('true')) WHERE json_extract(data_json, '$.status') = 'running'").run();
   }
   available(): boolean { return this.codec.available(); }
-  settings(): { baseUrl: string; apiKey: string } {
+  private readStoredSettings(): StoredSettings | null {
     const row = this.database.db.prepare("SELECT value_json FROM settings WHERE key = ?").get(SETTINGS_KEY) as { value_json: string } | undefined;
-    if (!row) return { baseUrl: "https://api.openai.com/v1", apiKey: "" };
-    const stored = JSON.parse(row.value_json) as StoredSettings;
-    let apiKey = "";
-    if (this.available() && stored.encryptedKey) {
-      try { apiKey = this.codec.decrypt(stored.encryptedKey); } catch { /* Explicitly report unconfigured on keychain/device mismatch. */ }
-    }
-    return { baseUrl: stored.baseUrl, apiKey };
+    if (!row) return null;
+    try { return JSON.parse(row.value_json) as StoredSettings; } catch { return null; }
   }
-  configure(baseUrl: string, apiKey?: string): void {
+  private writeStoredSettings(value: StoredSettings): void {
+    this.database.db.prepare("INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at")
+      .run(SETTINGS_KEY, JSON.stringify(value), new Date().toISOString());
+  }
+  private decryptSecret(encryptedKey: string | undefined): string {
+    if (!this.available() || !encryptedKey) return "";
+    try { return this.codec.decrypt(encryptedKey); } catch { return ""; }
+  }
+  private normalizedProviders(stored: StoredSettings | null): StoredProviderEntry[] {
+    if (!stored) return [];
+    if (Array.isArray(stored.providers) && stored.providers.length) {
+      return stored.providers.map(entry => ({
+        id: entry.id,
+        name: entry.name || defaultProviderName(entry.baseUrl),
+        baseUrl: entry.baseUrl,
+        encryptedKey: entry.encryptedKey,
+        api: normalizeProtocol(entry.api),
+        models: sanitizeSavedModels(entry.models ?? [], entry.id),
+      }));
+    }
+    if (!stored.baseUrl) return [];
+    const fallbackModels = sanitizeSavedModels(
+      stored.savedModels?.length ? stored.savedModels : stored.model ? [{ id: stored.model }] : [],
+      "default",
+    );
+    return [{
+      id: "default",
+      name: defaultProviderName(stored.baseUrl),
+      baseUrl: stored.baseUrl,
+      encryptedKey: stored.encryptedKey,
+      api: normalizeProtocol(stored.api),
+      models: fallbackModels,
+    }];
+  }
+  settings(): { baseUrl: string; apiKey: string } {
+    const stored = this.readStoredSettings();
+    if (!stored) return { baseUrl: "https://api.openai.com/v1", apiKey: "" };
+    const providers = this.normalizedProviders(stored);
+    const active = providers.find(p => p.id === stored.activeProviderId) ?? providers[0];
+    if (active) return { baseUrl: active.baseUrl, apiKey: this.decryptSecret(active.encryptedKey) };
+    return { baseUrl: stored.baseUrl, apiKey: this.decryptSecret(stored.encryptedKey) };
+  }
+  apiProtocol(): AiApiProtocol {
+    const stored = this.readStoredSettings();
+    const providers = this.normalizedProviders(stored);
+    const active = providers.find(p => p.id === stored?.activeProviderId) ?? providers[0];
+    return normalizeProtocol(active?.api ?? stored?.api);
+  }
+  engineMode(): AiEngineMode {
+    const stored = this.readStoredSettings();
+    return normalizeEngineMode(stored ? stored.engineMode ?? "codex" : "harness");
+  }
+  setEngineMode(mode: AiEngineMode): void {
+    const normalized = normalizeEngineMode(mode);
+    const stored = this.readStoredSettings();
+    if (!stored) {
+      this.writeStoredSettings({ baseUrl: "https://api.openai.com/v1", encryptedKey: "", engineMode: normalized });
+      return;
+    }
+    this.writeStoredSettings({ ...stored, engineMode: normalized });
+  }
+  activeProviderId(): string | null {
+    const stored = this.readStoredSettings();
+    const providers = this.normalizedProviders(stored);
+    if (!providers.length) return null;
+    return providers.find(p => p.id === stored?.activeProviderId)?.id ?? providers[0].id;
+  }
+  providerProfiles(): AiProviderProfile[] {
+    const stored = this.readStoredSettings();
+    return this.normalizedProviders(stored).map(entry => {
+      const key = this.decryptSecret(entry.encryptedKey);
+      return {
+        id: entry.id,
+        name: entry.name,
+        baseUrl: entry.baseUrl,
+        maskedKey: key ? "••••" + key.slice(-4) : "",
+        hasKey: Boolean(key),
+        api: entry.api,
+        models: entry.models.map(item => ({ ...item, providerId: entry.id, baseUrl: entry.baseUrl })),
+      };
+    });
+  }
+  savedModels(): AiSavedModelEntry[] {
+    const stored = this.readStoredSettings();
+    const providers = this.normalizedProviders(stored);
+    if (!providers.length) return [];
+    const seen = new Set<string>();
+    const out: AiSavedModelEntry[] = [];
+    for (const provider of providers) {
+      for (const item of provider.models) {
+        const key = provider.id + ":" + item.id;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ ...item, providerId: provider.id, baseUrl: provider.baseUrl });
+      }
+    }
+    return out;
+  }
+  resolveModelRoute(modelOverride?: string, providerIdOverride?: string): ResolvedDirectorModelRoute {
+    const stored = this.readStoredSettings();
+    const providers = this.normalizedProviders(stored);
+    const model = validDirectorModel(modelOverride) ? modelOverride : this.directorModel();
+    let provider = providerIdOverride ? providers.find(p => p.id === providerIdOverride) : undefined;
+    if (!provider && modelOverride) {
+      provider = providers.find(p => p.id === stored?.activeProviderId && p.models.some(m => m.id === model))
+        ?? providers.find(p => p.models.some(m => m.id === model));
+    }
+    if (!provider) provider = providers.find(p => p.id === stored?.activeProviderId) ?? providers[0];
+    if (!provider) {
+      return {
+        providerId: null,
+        providerName: "默认服务",
+        baseUrl: "https://api.openai.com/v1",
+        apiKey: "",
+        model,
+        api: inferApiProtocolForModel(model, "https://api.openai.com/v1"),
+        configuredApi: "auto",
+      };
+    }
+    const savedEntry = provider.models.find(m => m.id === model);
+    const configuredApi = savedEntry?.api && savedEntry.api !== "auto" ? savedEntry.api : provider.api;
+    const resolvedApi = configuredApi !== "auto" ? configuredApi : inferApiProtocolForModel(model, provider.baseUrl);
+    return {
+      providerId: provider.id,
+      providerName: provider.name,
+      baseUrl: provider.baseUrl,
+      apiKey: this.decryptSecret(provider.encryptedKey),
+      model,
+      api: resolvedApi,
+      configuredApi,
+    };
+  }
+  allSecrets(): string[] {
+    const stored = this.readStoredSettings();
+    const secrets = new Set<string>();
+    if (stored?.encryptedKey) {
+      const k = this.decryptSecret(stored.encryptedKey);
+      if (k) secrets.add(k);
+    }
+    for (const provider of this.normalizedProviders(stored)) {
+      const k = this.decryptSecret(provider.encryptedKey);
+      if (k) secrets.add(k);
+    }
+    return [...secrets];
+  }
+  directorModel(): string {
+    const stored = this.readStoredSettings();
+    const model = stored?.model;
+    return validDirectorModel(model) ? model : AI_MODEL;
+  }
+  setDirectorModel(model: string, providerId?: string): void {
+    if (!validDirectorModel(model)) throw Error("模型 ID 无效");
+    const stored = this.readStoredSettings();
+    if (!stored) throw Error("请先保存 AI 服务配置");
+    const providers = this.normalizedProviders(stored);
+    const targetProvider = (providerId ? providers.find(p => p.id === providerId) : undefined)
+      ?? providers.find(p => p.id === stored.activeProviderId && p.models.some(m => m.id === model))
+      ?? providers.find(p => p.models.some(m => m.id === model))
+      ?? providers.find(p => p.id === stored.activeProviderId)
+      ?? providers[0];
+    if (!targetProvider) throw Error("请先保存 AI 服务配置");
+    const nextProviders = providers.map(p => {
+      if (p.id !== targetProvider.id) return p;
+      const hasModel = p.models.some(m => m.id === model);
+      return hasModel ? p : { ...p, models: sanitizeSavedModels([...p.models, { id: model }], p.id) };
+    });
+    const active = nextProviders.find(p => p.id === targetProvider.id)!;
+    this.writeStoredSettings({
+      ...stored,
+      baseUrl: active.baseUrl,
+      encryptedKey: active.encryptedKey,
+      api: active.api,
+      model,
+      activeProviderId: active.id,
+      savedModels: active.models,
+      providers: nextProviders,
+    });
+  }
+  saveModels(models: AiSavedModelEntry[], providerId?: string): void {
+    const stored = this.readStoredSettings();
+    if (!stored) throw Error("请先保存 AI 服务配置");
+    const providers = this.normalizedProviders(stored);
+    const targetId = providerId ?? stored.activeProviderId ?? providers[0]?.id;
+    const target = providers.find(p => p.id === targetId);
+    if (!target) throw Error("指定的 AI 服务配置不存在");
+    const cleaned = sanitizeSavedModels(models, target.id);
+    const nextProviders = providers.map(p => p.id === target.id ? { ...p, models: cleaned } : p);
+    const currentModel = this.directorModel();
+    const allIds = nextProviders.flatMap(p => p.models.map(m => m.id));
+    const nextModel = allIds.includes(currentModel) ? currentModel : cleaned[0]?.id ?? currentModel;
+    this.writeStoredSettings({
+      ...stored,
+      model: nextModel,
+      savedModels: target.id === (stored.activeProviderId ?? providers[0]?.id) ? cleaned : stored.savedModels,
+      providers: nextProviders,
+    });
+  }
+  saveProvider(input: AiProviderProfileInput): string {
+    const url = validateAiBaseUrl(input.baseUrl);
+    const name = input.name.trim().slice(0, 60) || defaultProviderName(url);
+    const api = normalizeProtocol(input.api);
+    const stored = this.readStoredSettings();
+    const providers = this.normalizedProviders(stored);
+    const existing = input.id ? providers.find(p => p.id === input.id) : undefined;
+    if (existing && url !== existing.baseUrl && !input.apiKey?.trim()) {
+      throw new Error("更换服务地址时必须重新输入该服务的 API Key，避免误发原密钥");
+    }
+    const previousKey = existing ? this.decryptSecret(existing.encryptedKey) : "";
+    const nextKey = input.apiKey?.trim() || previousKey;
+    if (!nextKey || nextKey.length < 8 || nextKey.length > 8192 || /\s/.test(nextKey)) {
+      throw new Error("请输入有效的 API Key");
+    }
+    if (!this.available()) throw new Error("系统安全存储不可用，未保存 API Key");
+    const id = existing?.id ?? randomUUID();
+    const cleanedModels = sanitizeSavedModels(input.models?.length ? input.models : existing?.models ?? [], id);
+    const entry: StoredProviderEntry = {
+      id,
+      name,
+      baseUrl: url,
+      encryptedKey: this.codec.encrypt(nextKey),
+      api,
+      models: cleanedModels,
+    };
+    const nextProviders = existing
+      ? providers.map(p => p.id === id ? entry : p)
+      : [...providers, entry];
+    const activeId = stored?.activeProviderId && nextProviders.some(p => p.id === stored.activeProviderId) ? stored.activeProviderId : id;
+    const active = nextProviders.find(p => p.id === activeId)!;
+    const currentModel = stored?.model && validDirectorModel(stored.model) ? stored.model : cleanedModels[0]?.id ?? AI_MODEL;
+    this.writeStoredSettings({
+      ...stored,
+      baseUrl: active.baseUrl,
+      encryptedKey: active.encryptedKey,
+      api: active.api,
+      engineMode: this.engineMode(),
+      model: currentModel,
+      activeProviderId: active.id,
+      savedModels: active.models,
+      providers: nextProviders,
+    });
+    return id;
+  }
+  removeProvider(providerId: string): void {
+    const stored = this.readStoredSettings();
+    if (!stored) return;
+    const providers = this.normalizedProviders(stored).filter(p => p.id !== providerId);
+    if (!providers.length) { this.clearKey(); return; }
+    const active = providers.find(p => p.id === stored.activeProviderId) ?? providers[0];
+    const allIds = providers.flatMap(p => p.models.map(m => m.id));
+    const currentModel = this.directorModel();
+    const nextModel = allIds.includes(currentModel) ? currentModel : active.models[0]?.id ?? AI_MODEL;
+    this.writeStoredSettings({
+      ...stored,
+      baseUrl: active.baseUrl,
+      encryptedKey: active.encryptedKey,
+      api: active.api,
+      model: nextModel,
+      activeProviderId: active.id,
+      savedModels: active.models,
+      providers,
+    });
+  }
+  configure(baseUrl: string, apiKey?: string, options?: { api?: AiApiProtocol; engineMode?: AiEngineMode }): void {
     const url = validateAiBaseUrl(baseUrl);
     const previous = this.settings();
     if (url !== previous.baseUrl && !apiKey?.trim()) throw new Error("更换服务地址时必须重新输入该服务的 API Key，避免误发原密钥");
     const nextKey = apiKey?.trim() || previous.apiKey;
     if (!nextKey || nextKey.length < 8 || nextKey.length > 8192 || /\s/.test(nextKey)) throw new Error("请输入有效的 API Key");
     if (!this.available()) throw new Error("系统安全存储不可用，未保存 API Key");
-    const value: StoredSettings = { baseUrl: url, encryptedKey: this.codec.encrypt(nextKey) };
-    this.database.db.prepare(`INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?)
-      ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`)
-      .run(SETTINGS_KEY, JSON.stringify(value), new Date().toISOString());
+    const stored = this.readStoredSettings();
+    const providers = this.normalizedProviders(stored);
+    const activeId = stored?.activeProviderId ?? providers[0]?.id ?? "default";
+    const existing = providers.find(p => p.id === activeId);
+    const api = options?.api !== undefined ? normalizeProtocol(options.api) : (existing?.api ?? normalizeProtocol(stored?.api));
+    const engineMode = options?.engineMode !== undefined ? normalizeEngineMode(options.engineMode) : this.engineMode();
+    const keepModels = url === previous.baseUrl ? (existing?.models ?? sanitizeSavedModels(stored?.savedModels ?? [], activeId)) : [];
+    const nextModel = url === previous.baseUrl ? this.directorModel() : AI_MODEL;
+    const encryptedKey = this.codec.encrypt(nextKey);
+    const updatedProvider: StoredProviderEntry = {
+      id: activeId,
+      name: existing?.name && url === previous.baseUrl ? existing.name : defaultProviderName(url),
+      baseUrl: url,
+      encryptedKey,
+      api,
+      models: keepModels,
+    };
+    const nextProviders = existing ? providers.map(p => p.id === activeId ? updatedProvider : p) : [...providers, updatedProvider];
+    const value: StoredSettings = {
+      baseUrl: url,
+      encryptedKey,
+      api,
+      engineMode,
+      activeProviderId: activeId,
+      savedModels: keepModels,
+      providers: nextProviders,
+      ...(url === previous.baseUrl ? { model: nextModel } : {}),
+    };
+    this.writeStoredSettings(value);
   }
   clearKey(): void { this.database.db.prepare("DELETE FROM settings WHERE key = ?").run(SETTINGS_KEY); }
+  harnessState(conversationId: string): AiHarnessState {
+    const row = this.database.db.prepare("SELECT data_json FROM ai_harness_state WHERE conversation_id = ?").get(conversationId) as { data_json: string } | undefined;
+    if (!row) return { planMode: false, todos: [], pendingQuestion: null, subagents: [], queue: [] };
+    try {
+      const parsed = JSON.parse(row.data_json) as Partial<AiHarnessState>;
+      return {
+        planMode: Boolean(parsed.planMode),
+        ...(parsed.planSummary ? { planSummary: parsed.planSummary } : {}),
+        todos: Array.isArray(parsed.todos) ? parsed.todos : [],
+        pendingQuestion: null,
+        subagents: Array.isArray(parsed.subagents) ? parsed.subagents.slice(-20) : [],
+        queue: [],
+      };
+    } catch {
+      return { planMode: false, todos: [], pendingQuestion: null, subagents: [], queue: [] };
+    }
+  }
+  saveHarnessState(conversationId: string, state: AiHarnessState): void {
+    const persisted = {
+      planMode: state.planMode,
+      ...(state.planSummary ? { planSummary: state.planSummary } : {}),
+      todos: state.todos.slice(0, 100),
+      subagents: state.subagents.slice(-20),
+    };
+    this.database.db.prepare("INSERT INTO ai_harness_state (conversation_id, data_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at")
+      .run(conversationId, JSON.stringify(persisted), new Date().toISOString());
+  }
   list(): AiConversation[] {
     const rows = this.database.db.prepare("SELECT data_json FROM ai_conversations WHERE NOT EXISTS (SELECT 1 FROM ai_conversation_trash WHERE conversation_id = ai_conversations.id) ORDER BY updated_at DESC, id DESC LIMIT 200").all() as Array<{ data_json: string }>;
     return rows.map(row => JSON.parse(row.data_json));
@@ -305,13 +688,18 @@ export class AiStore {
   /** Activate the single-Agent policy without rewriting historical plans or receipts. */
   ensureGenerationModels(id: string): AiConversation {
     const current = this.getConversation(id);
-    if (current.generationModels) { validateAiGenerationModels(current.generationModels); return current; }
+    // Reading an old conversation must not fail after its account/catalog
+    // changes. New selections and every submission are checked separately.
+    if (current.generationModels) return current;
     return this.update(id, { generationModels: { ...DEFAULT_AI_GENERATION_MODELS }, generationModelsRevision: 1 });
   }
   setGenerationModels(id: string, models: AiGenerationModels, expectedRevision: number): AiConversation {
     const value = validateAiGenerationModels(models);
     return this.database.transaction(() => {
       const current = this.getConversation(id);
+      const savedProject = current.projectId ? this.database.db.prepare("SELECT platform_url FROM projects WHERE id = ?").get(current.projectId) as { platform_url: string } | undefined : undefined;
+      const target = current.generationTarget?.platformUrl ?? savedProject?.platform_url;
+      if (![value.imageModel, value.videoModel].every(name => dynamicModelTargetMatches(name, target))) throw Error("动态模型目录与本对话生成目标不同，请先同步当前项目模型；未改变原模型");
       if ((current.generationModelsRevision ?? 0) !== expectedRevision) throw Error("模型选择已变化，请重新打开当前对话后再选择；未覆盖");
       if (JSON.stringify(current.generationModels) === JSON.stringify(value)) return current;
       return this.update(id, { generationModels: value, generationModelsRevision: expectedRevision + 1 });

@@ -1,0 +1,5 @@
+.settings-workspace { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.settings-workspace-tabs { width: min(100%,560px); flex: 0 0 auto; }
+.settings-workspace-tabs [role="tab"] { min-height: 36px; padding-inline: 12px; font-size: 13px; white-space: normal; }
+.settings-workspace > [role="tabpanel"] { min-width: 0; }
+.settings-workspace > [role="tabpanel"][hidden] { display: none !important; }

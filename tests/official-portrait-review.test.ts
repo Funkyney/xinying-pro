@@ -16,6 +16,7 @@ import { officialAuthBoundaryFixture } from "./official-auth-fixture";
 import { AppError } from "../src/core/errors";
 import { pngImageFixture } from "./fixtures/png-image";
 import sharp from "sharp";
+import { AiMediaProcessor } from "../src/main/ai/media";
 
 // Typed projections of the real 2026-12-02 independent registration/query.
 const createDoc = () => ({
@@ -26,6 +27,7 @@ const createDoc = () => ({
       project_id: { type: "string" },
       items: { type: "array", items: { type: "object", required: ["material_id"], properties: {
         material_id: { type: "integer" }, display_name: { type: "string", maxLength: 50 }, gender: { type: "string" }, age_group: { type: "string" }, ethnicity: { type: "string" },
+        second_start: { type: "number" }, second_end: { type: "number" },
       } } },
       owner_type: { type: "string" }, team_id: { type: "string" }, agreement_confirmed: { type: "boolean" },
       application_scope_list: { type: "array", items: { enum: ["seedance", "seedance_overseas"] } },
@@ -43,6 +45,8 @@ const queried = (task = 201, scope = "seedance", kind = "image") => ({ task_id: 
 describe("pure official standalone portrait authorization", () => {
   let temp: string, db: XinyingDatabase, core: XinyingService, projectId: string;
   beforeEach(() => {
+    // Synthetic video bytes here test queue/receipt identity, not decoding.
+    vi.spyOn(AiMediaProcessor.prototype, "probe").mockResolvedValue({ kind: "video", format: "mov,mp4", durationSeconds: 3, frameRate: 24, width: 720, height: 1280, hasAudio: false, warnings: [] });
     temp = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-portrait-review-")); const paths = createAppPaths(temp); db = new XinyingDatabase(paths.databasePath); core = new XinyingService(db, paths);
     projectId = core.createProject({ name: "独立授权", platformWorkspaceId: "local-team", platformProjectId: "catalog", platformUrl: "https://blueaivideo.com/avpAgent?projectId=remote-project&sessionId=remote-session" }).id;
     db.db.prepare("INSERT INTO settings(key,value_json,updated_at) VALUES(?,?,?)").run("official_mcp_context_v1", JSON.stringify(context), "saved");
@@ -71,6 +75,78 @@ describe("pure official standalone portrait authorization", () => {
     return { official, state, runtime, callTool };
   }
   function submitting(id: string) { return core.updateJob(id, { status: "submitting" }); }
+  async function lostVideoApplication() {
+    const queued = prepare("video"), h = harness(); h.state.queryRows = [queried(201, "seedance", "video")];
+    h.state.responseLost = true;
+    const worker = new JobWorker(core, h.official); await worker.processQueue(); h.state.responseLost = false;
+    const parent = core.getJob(queued.id);
+    expect(parent.status).toBe("needs-human"); expect(parent.parameters.officialPortraitReceipt).toBeUndefined();
+    expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1);
+    return { parent, h, worker };
+  }
+  it("requires explicit separate consent and a stable request ID before reapplying an unknown video", async () => {
+    const { parent } = await lostVideoApplication(), before = db.db.serialize(), id = crypto.randomUUID();
+    expect(() => core.reapplyPortraitReview(parent.id, id, false)).toThrow(/必须明确同意/);
+    expect(() => core.reapplyPortraitReview(parent.id, "", true)).toThrow(/固定 UUID/);
+    expect(db.db.serialize()).toEqual(before);
+  });
+  it("keeps the old unknown request immutable, reuses its upload once and completes an independently approved video application", async () => {
+    const { parent, h, worker } = await lostVideoApplication(), events = core.listJobEvents(parent.id), requestId = crypto.randomUUID();
+    const next = core.reapplyPortraitReview(parent.id, requestId, true);
+    expect(next.id).not.toBe(parent.id); expect(next.status).toBe("queued");
+    expect(next.parameters.officialPortraitAttempt).toBeUndefined(); expect(next.parameters.officialPortraitReceipt).toBeUndefined();
+    expect(next.parameters.officialPortraitReapplication).toMatchObject({ parentJobId: parent.id, requestId, materialId: 101 });
+    expect(next.references[0].sha256).toBe(parent.references[0].sha256); expect(next.references[0].filePath).not.toBe(parent.references[0].filePath);
+    expect(core.reapplyPortraitReview(parent.id, requestId.toUpperCase(), true).id).toBe(next.id);
+    expect(() => core.reapplyPortraitReview(parent.id, crypto.randomUUID(), true)).toThrow(/已有另一条申请/);
+    await worker.processQueue();
+    expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(2); // one old unknown + one explicitly new
+    const writes = h.callTool.mock.calls.filter(([name, args]) => name === "blue_exec_api" && args.api_code === "portrait_create");
+    expect(writes.at(-1)![1].body.items).toMatchObject([{ material_id: 101, second_start: 0, second_end: 3 }]);
+    await worker.monitorRunning(); expect(core.getJob(next.id).status).toBe("completed");
+    expect(core.getPortrait(parent.portraitId!).platformStatus).toBe("approved");
+    expect(core.reapplyPortraitReview(parent.id, requestId, true).id).toBe(next.id);
+    expect(core.getJob(parent.id)).toEqual(parent); expect(core.listJobEvents(parent.id)).toEqual(events);
+    expect(core.listJobsByKind("generation")).toEqual([]);
+  });
+  it.each(["actor", "project", "cache", "parent", "intent", "request-receipt"] as const)("refuses %s drift before a new registration, never falling back to upload", async change => {
+    const { parent, h, worker } = await lostVideoApplication();
+    const next = core.reapplyPortraitReview(parent.id, crypto.randomUUID(), true), attempt = parent.parameters.officialPortraitAttempt as any;
+    if (change === "actor") h.state.actor = "other-client";
+    if (change === "project") db.db.prepare("UPDATE settings SET value_json=? WHERE key='official_mcp_context_v1'").run(JSON.stringify({ ...context, project_id: "other" }));
+    if (change === "cache") db.db.prepare("DELETE FROM settings WHERE key=?").run(`official_upload:${attempt.actor}:${context.project_id}:${attempt.sha256}`);
+    if (change === "parent") core.recordJobExecutionState(parent.id, { officialPortraitAttempt: { ...attempt, materialId: 102 } });
+    if (change === "intent") {
+      const patch = { officialPortraitReapplication: { ...(next.parameters.officialPortraitReapplication as any), materialId: 102 } };
+      expect(() => core.recordJobExecutionState(next.id, patch)).toThrow(/不能修改任务的生成参数快照/);
+      // Simulate independent storage corruption, not an allowed app mutation.
+      db.db.prepare("UPDATE jobs SET parameters_json=? WHERE id=?").run(JSON.stringify({ ...next.parameters, ...patch }), next.id);
+    }
+    if (change === "request-receipt") db.db.prepare("DELETE FROM settings WHERE key LIKE 'portrait_review_reapplication_v1:%'").run();
+    await worker.processQueue();
+    expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1);
+    expect(core.getJob(next.id).parameters.officialPortraitAttempt).toBeUndefined();
+    expect(core.getJob(next.id).status).not.toBe("completed");
+  });
+  it("does not allocate a new request after loss of its durable receipt, even after its child is cancelled", async () => {
+    const { parent } = await lostVideoApplication(), requestId = crypto.randomUUID();
+    const next = core.reapplyPortraitReview(parent.id, requestId, true);
+    core.updateJob(next.id, { status: "cancelled" });
+    db.db.prepare("DELETE FROM settings WHERE key LIKE 'portrait_review_reapplication_v1:%'").run();
+    expect(() => core.reapplyPortraitReview(parent.id, requestId, true)).toThrow(/已有另一条申请/);
+    expect(core.listJobsByKind("portrait-review")).toHaveLength(2);
+  });
+  it("uses the newly approved exact-content reference instead of an older unknown observer, without resuming it", async () => {
+    const file = path.join(temp, "linked.mp4"); fs.writeFileSync(file, "synthetic linked video");
+    const reference = core.addReferences(projectId, [file])[0], original = core.authorizeReference(reference.id, projectId, true), h = harness();
+    h.state.queryRows = [queried(201, "seedance", "video")]; h.state.responseLost = true;
+    const worker = new JobWorker(core, h.official); await worker.processQueue(); h.state.responseLost = false;
+    const parent = core.getJob(original.id), next = core.reapplyPortraitReview(parent.id, crypto.randomUUID(), true);
+    await worker.processQueue(); await worker.monitorRunning();
+    expect(core.getJob(next.id).status).toBe("completed");
+    expect(core.authorizeReference(reference.id, projectId, true).id).toBe(next.id);
+    expect(core.getJob(parent.id)).toEqual(parent); expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(2);
+  });
   it("also scales oversized standalone portrait images without changing their approved original-content identity", async () => {
     const bytes = pngImageFixture("portrait-wide", 6200, 500), queued = prepare("image", "domestic", bytes), h = harness();
     const job = submitting(queued.id), source = job.references[0];
@@ -144,9 +220,12 @@ describe("pure official standalone portrait authorization", () => {
     const restored = new OfficialMcpService(core, auth.oauth, h.runtime, auth.transport());
     const next = new JobWorker(core, restored);
     await (next as any).processQueue(); expect(auth.state.toolCreates).toBe(sent ? 1 : 0);
-    core.resumeJob(job.id); await (next as any).processQueue();
+    if (sent) {
+      expect(() => core.resumeJob(job.id)).toThrow("正式审核回执");
+      expect(core.getJob(job.id)).toEqual(original);
+    } else { core.resumeJob(job.id); await (next as any).processQueue(); }
     expect(auth.state.toolCreates).toBe(1); expect(h.state.uploads).toBe(1); // Reuse verified upload, never re-register an uncertain write.
-    expect(core.getJob(job.id)).toMatchObject(sent ? { status: "needs-human", errorCode: "OFFICIAL_PORTRAIT_SUBMISSION_UNKNOWN" }
+    expect(core.getJob(job.id)).toMatchObject(sent ? { status: "needs-human", errorCode: original.errorCode }
       : { status: "running", platformTaskId: "official-portrait:201" });
     expect(auth.store.clear).not.toHaveBeenCalled(); expect(auth.browser).not.toHaveBeenCalled();
     for (const method of Object.values(browser)) expect(method).not.toHaveBeenCalled();
@@ -159,7 +238,7 @@ describe("pure official standalone portrait authorization", () => {
     fs.writeFileSync(core.getPortrait(job.portraitId!).filePath, "edited original after queuing");
     await (worker as any).processQueue(); expect(core.getJob(job.id).status).toBe("running"); expect(h.state.creates).toBe(1);
     const sent = h.callTool.mock.calls.find(([name, args]) => name === "blue_exec_api" && args.api_code === "portrait_create")![1];
-    expect(sent.body).toEqual({ project_id: context.project_id, items: [{ material_id: 101, display_name: "portrait" }], owner_type: "team", team_id: "official-team", agreement_confirmed: true, application_scope_list: ["seedance"] });
+    expect(sent.body).toEqual({ project_id: context.project_id, items: [{ material_id: 101, display_name: "portrait", ...(kind === "video" ? { second_start: 0, second_end: 3 } : {}) }], owner_type: "team", team_id: "official-team", agreement_confirmed: true, application_scope_list: ["seedance"] });
     expect(core.getPortrait(job.portraitId!).platformStatus).toBe("reviewing");
     await (worker as any).monitorRunning(); expect(core.getJob(job.id).status).toBe("completed");
     expect(core.getPortrait(job.portraitId!)).toMatchObject({ platformStatus: "approved", platformAssetId: "asset-201" });
@@ -181,6 +260,17 @@ describe("pure official standalone portrait authorization", () => {
     const job = prepare(), h = harness(); await h.official.submitPortraitReview(submitting(job.id));
     core.recoverInterruptedJobs(); expect(core.getJob(job.id).status).toBe("running");
     const next = harness(); expect((await next.official.inspectPortraitReviews([core.getJob(job.id)])).get(job.id)).toMatchObject({ status: "completed", platformPortrait: { officialPortraitId: "portrait-201" } }); expect(next.state.creates).toBe(0); expect(next.state.uploads).toBe(0);
+  });
+  it("resumes an existing receipt directly as read-only monitoring, without an expired AI write owner", async () => {
+    const job = prepare(), h = harness(); await h.official.submitPortraitReview(submitting(job.id));
+    core.updateJob(job.id, { status: "needs-human", errorCode: "AI_SUBMISSION_PERMISSION_CHANGED", errorMessage: "old owner ended" });
+    const resumed = core.resumeJob(job.id);
+    expect(resumed).toMatchObject({ status: "running", automationStage: "monitoring", errorCode: null });
+    const guard = vi.fn(() => { throw Error("No new upload consent after restart"); });
+    const worker = new JobWorker(core, h.official, guard);
+    await (worker as any).processQueue(); expect(h.state.creates).toBe(1);
+    await (worker as any).monitorRunning(); expect(core.getJob(job.id).status).toBe("completed");
+    expect(guard).not.toHaveBeenCalled(); expect(h.state.creates).toBe(1); expect(h.state.uploads).toBe(1);
   });
   it("requires both independent scopes before approving a both-scope request", async () => {
     const job = prepare("image", "both"), h = harness(); await h.official.submitPortraitReview(submitting(job.id));
@@ -240,6 +330,25 @@ describe("pure official standalone portrait authorization", () => {
     expect(core.getJob(job.id).parameters.officialPortraitReceipt).toMatchObject({ materialId: 101 });
     expect(db.db.prepare("SELECT value_json FROM settings WHERE key LIKE 'official_upload:%'").all()).toEqual([{ value_json: "101" }]);
     expect(h.state.creates).toBe(1); expect(h.state.uploads).toBe(1);
+  });
+  it("stops the actual 30.05s shape locally, before MCP discovery, lease, upload or registration", async () => {
+    vi.mocked(AiMediaProcessor.prototype.probe).mockResolvedValue({ kind: "video", format: "mov,mp4", durationSeconds: 30.05, frameRate: 24, width: 1920, height: 1080, hasAudio: true, warnings: [] });
+    const queued = prepare("video"), h = harness(), worker = new JobWorker(core, h.official), before = fs.readFileSync(queued.references[0].filePath);
+    await (worker as any).processQueue();
+    expect(core.getJob(queued.id)).toMatchObject({ status: "failed", errorCode: "OFFICIAL_PORTRAIT_VIDEO_CONSTRAINT", platformTaskId: null, requiresHumanReason: null });
+    expect(core.getPortrait(queued.portraitId!).platformStatus).toBe("local");
+    expect(h.callTool).not.toHaveBeenCalled(); expect(h.runtime.upload).not.toHaveBeenCalled(); expect(h.state.creates).toBe(0);
+    expect(fs.readFileSync(queued.references[0].filePath)).toEqual(before);
+    expect(core.getJob(queued.id).parameters.officialPortraitAttempt).toBeUndefined();
+    // A deterministic local rejection must not leave a phantom live audit
+    // blocking the user from managing this local file.
+    expect(() => core.removePortrait(queued.portraitId!)).not.toThrow();
+  });
+  it("does not inspect or normalize a video whose registration receipt is already uncertain", async () => {
+    const queued = prepare("video"), h = harness();
+    core.recordJobExecutionState(queued.id, { officialPortraitAttempt: { state: "sending", materialId: 101 } });
+    await expect(h.official.submitPortraitReview(submitting(queued.id))).rejects.toMatchObject({ code: "OFFICIAL_PORTRAIT_SUBMISSION_UNKNOWN" });
+    expect(AiMediaProcessor.prototype.probe).not.toHaveBeenCalled(); expect(h.callTool).not.toHaveBeenCalled(); expect(h.runtime.upload).not.toHaveBeenCalled();
   });
   it.each(["task", "portrait", "material", "scope", "kind", "duplicate", "missing"])("rejects %s query identity corruption without approval", async scenario => {
     const job = prepare(), h = harness(); await h.official.submitPortraitReview(submitting(job.id));

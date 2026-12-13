@@ -33,6 +33,11 @@ export function setOfficialBooleanOption(body: JsonObject, name: string, request
   }
   // Sound also has fixed-on models: retain the existing requirement for an
   // exact declared model default when its audio control cannot be expressed.
-  if (spec.supported === true || requireKnownDefault) return typeof spec.default === "boolean";
+  if (spec.supported === true || requireKnownDefault && spec.supported !== false) return typeof spec.default === "boolean";
+  // Only the existing fixed-output sound contract opts into this exception.
+  // Other unsupported toggles must not be upgraded into an enabled capability
+  // just because they advertise an on default. Conflicting defaults were
+  // rejected above; null/unknown still cannot justify enabling any feature.
+  if (requireKnownDefault && typeof spec.default === "boolean") return spec.default === requested;
   return !requested;
 }

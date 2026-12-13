@@ -1,0 +1,730 @@
+{
+  "api_code": "t2v_session_task_create",
+  "api_name": "心影视频/图片生成",
+  "api_type": "exec",
+  "http_method": "POST",
+  "operation": "create",
+  "description": "创建生图/生视频任务，会在心影生成会话session中展示出记录和参数，结果以可二次编辑的「生成卡片」呈现，一般情况下优先使用这个。输入场景的文本/图片/音频/文档等，异步输出生成任务。模型与模式经 model_variant 单字段指定，支持 Seedance、Veo、可灵、Vidu、海螺、通义万相等视频模型及 Seedream 等图像模型（枚举见 model_list/request）。提示词只填 prompt（无需同传 text）；普通素材只传 material_id，cdn_url / source_info / 时长 / 封面等展示字段由服务端自动补齐；人像（公开人像/自有角色库）传 portrait_id 或 source_asset_id，勿先 material_image_add 成普通素材，否则会被 Seedance 判「真人人像」拦截。Seedance 2.5 另有样片两步出片：先 is_draft=true 出 480p 样片（7 天有效），再 is_final_from_draft=true + original_event_id=样片事件 id 转 1080p 正式片，两步均走本接口。",
+  "request_schema": {
+    "$defs": {
+      "AudioItem": {
+        "additionalProperties": true,
+        "description": "音频素材项（也可直接在 audio 列表中传素材ID整数，服务端同样自动补齐）。\n只需传 {material_id}：cdn_url / source_info 由服务端按 material_id 自动补齐\n（含 tts/裁剪产出的音频），显式传入优先。",
+        "properties": {
+          "material_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "音频素材ID（必填）"
+          },
+          "cdn_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "音频完整 CDN 播放地址，前端据此回显播放。选填：不传由服务端按 material_id 自动补齐"
+          },
+          "source_info": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "素材来源信息，须含 SourceInfo.{NormalizedFileType:\"audio\", NormalizedFormat:\"mp3/wav/aac/...\", Duration:秒}。选填：不传由服务端按 material_id 自动补齐（tts/裁剪产出的音频无需再手动构造），显式传入优先"
+          }
+        },
+        "type": "object"
+      },
+      "DocumentItem": {
+        "additionalProperties": true,
+        "description": "文档素材项（也可直接在 document 列表中传素材ID整数）。\n\nwan3.0 全能参考（reference2video）的文档参考位（DashScope media 类型 file：\ndocx/doc/xlsx/xls/pdf/txt/md，至多 1 个），与 image/video/audio 同为素材库素材，\nengine 解析成 CDN URL 下发（见 ks add_task wan3 分支）。网页链接参考（link）\n不支持，仅文档参考。",
+        "properties": {
+          "material_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "文档素材ID（必填）"
+          },
+          "cdn_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "文档完整 CDN 展示地址，前端据此回显下载/预览链接；不传无法回显"
+          },
+          "source_info": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "素材来源信息"
+          }
+        },
+        "type": "object"
+      },
+      "FrameItem": {
+        "additionalProperties": true,
+        "description": "首帧/尾帧素材项，二选一形态：普通图只传 {material_id}（展示字段服务端按 material_id 自动补齐）；asset 传 source_asset_id + thumbnail_url（无 material_id）。",
+        "properties": {
+          "material_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "普通图素材ID（普通图必填）。展示字段选填：缺省由服务端按 material_id 自动补齐"
+          },
+          "source_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "人脸资产ID（asset 类型，此时无 material_id）"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "asset 类型缩略图地址"
+          },
+          "cdn_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "图片完整 CDN 展示地址，前端据此回显。选填：不传由服务端按 material_id 自动补齐，显式传入优先；asset 类型同样用它，优先于 thumbnail_url"
+          },
+          "source_info": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "素材来源信息，含 SourceInfo.StoreUri（无直链时回退取值）。选填：不传由服务端按 material_id 自动补齐"
+          },
+          "portrait_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "人脸资产对应的 portrait_id（可选），形如 portrait-xxxx。seedance-2.0 i2v 首尾帧传合法 public 人像 portrait_id 时，服务端解析为 asset:// 参考"
+          }
+        },
+        "type": "object"
+      },
+      "GenAspect": {
+        "description": "宽高比常用值（图片/视频通用）。非强制集合，其他比例也接受。",
+        "enum": [
+          "1:1",
+          "4:3",
+          "3:4",
+          "16:9",
+          "9:16",
+          "21:9",
+          "9:21"
+        ],
+        "type": "string"
+      },
+      "GenResolution": {
+        "description": "分辨率档位。图片用 1K/2K/3K/4K；视频用 720p/1080p 等。非强制集合。",
+        "enum": [
+          "1K",
+          "1.5K",
+          "2K",
+          "3K",
+          "4K",
+          "720p",
+          "1080p",
+          "auto"
+        ],
+        "type": "string"
+      },
+      "ImageItem": {
+        "additionalProperties": true,
+        "description": "image 数组中的单个图片项，二选一形态：\n- 普通图：只传 {material_id}；展示字段（cdn_url / source_info / material_type /\n  material_name / tag_list）由服务端按 material_id 自动补齐\n- asset 人脸资产：传 source_asset_id + thumbnail_url（无 material_id）\n- 人像 portrait_id：seedance-2.0 参考图解析为 asset:// 参考；omnihuman-2.0 人物形象图\n  不支持裸 portrait_id，请直传完整人像对象（source_asset_id + thumbnail_url）",
+        "properties": {
+          "material_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "普通图素材ID（普通图必填）。展示字段无需配套构造：缺省由服务端按 material_id 自动补齐"
+          },
+          "source_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "人脸资产ID（asset 类型必填，此时无 material_id）"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "asset 类型缩略图/CDN 地址"
+          },
+          "cdn_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "图片完整 CDN 展示地址，前端据此回显缩略图。选填：不传由服务端按 material_id 自动补齐，显式传入优先；asset 类型同样用它，优先于 thumbnail_url"
+          },
+          "portrait_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "人脸资产对应的 portrait_id（可选），形如 portrait-xxxx。seedance-2.0 参考图：服务端解析为 asset:// 参考；omnihuman-2.0 人物形象图不支持裸 portrait_id（会 400），请直接传完整人像对象（含 source_asset_id + thumbnail_url），按资产通道直发（同 MiniMax-H3 全能参考）"
+          }
+        },
+        "type": "object"
+      },
+      "VideoItem": {
+        "additionalProperties": true,
+        "description": "视频素材项：普通视频只传 {material_id}（展示字段服务端自动补齐，含封面 post_cdn_url 与 video_duration）；asset 视频传 source_asset_id + cdn_url（无 material_id）。可附裁剪区间。",
+        "properties": {
+          "material_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "普通视频素材ID（普通视频必填）。展示字段选填：缺省由服务端按 material_id 自动补齐"
+          },
+          "source_asset_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "asset 视频资产ID（此时无 material_id）"
+          },
+          "thumbnail_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "asset 缩略图地址"
+          },
+          "cdn_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "视频完整 CDN 展示地址，前端据此回显。选填：不传由服务端按 material_id 自动补齐，显式传入优先；asset 视频同样用它，优先于 thumbnail_url"
+          },
+          "portrait_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "资产对应 portrait_id（可选），形如 portrait-xxxx"
+          },
+          "source_info": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "素材来源信息，含 SourceInfo.StoreUri / Duration。选填：不传由服务端按 material_id 自动补齐"
+          },
+          "second_start": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "裁剪起始秒（可选）"
+          },
+          "second_end": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "裁剪结束秒（可选）"
+          },
+          "video_duration": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "原始视频时长(秒)，用于判定是否真实裁剪（可选）。选填：不传由服务端按 material_id 自动补齐"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "description": "创建生图/生视频任务（agent 契约）。\n\n只列 agent 需要决策的字段。填写要点：\n\n- **模型与模式只由 `model_variant` 一个字段决定**（格式 `<model>:<inner_task_type>`），\n  取值先查 `model_list`（api_code `t2v_model_list`），勿硬编码、勿另传 inner_task_type。\n- **提示词只填 `prompt`**。历史上还有 text/input 两个同义字段，现已归一：\n  text 是前端过渡别名（agent 勿传，同传且内容不一致会 400），input 已移除。\n- **素材只传 `material_id`**：`cdn_url` / `source_info` / 时长 / 封面等展示字段由服务端\n  按 material_id 自动补齐，agent 无需构造（含 tts / 裁剪产出的音频）。人脸资产例外：\n  seedance-2.0 传 `source_asset_id` 或 `portrait_id`；omnihuman-2.0 数字人的人物形象图\n  传完整人像对象（source_asset_id + thumbnail_url，与 MiniMax-H3 全能参考同款资产通道直发）。\n- `reference2video` 与 `start-end2video` **互斥**：前者用 `image`、首尾帧留空；\n  后者用 `firstFrame`/`tailFrame`、`image` 留空。\n- 图片任务不填 `duration`（用 `image_generation_numbers` 控张数）；\n  视频任务不填 `image_generation_numbers`。",
+    "properties": {
+      "model_variant": {
+        "description": "模型+模式组合值，格式 `<model>:<inner_task_type>`，如 `kling-v2-5-turbo:img2video` / `doubao-seedance-2-0-260128:reference2video`。合法取值由 model_list 给出，勿硬编码。`:` 后缀枚举：txt2img(文生图)、img2layer(图层拆分，仅 Seedream 5.0 Pro)、remove_bg(去背景，仅 Adobe去背景)、img2video(图生视频)、reference2video(参考生视频)、start-end2video(首尾帧生视频)、videoextend(视频延长)、video-to-audio(视频配音)、video-edit(视频编辑)。注意：纯文生视频(无图驱动)是否可用取决于模型，部分模型(如 Vidu)必须有图/参考驱动",
+        "type": "string"
+      },
+      "project_id": {
+        "description": "项目ID。**平台运行时自动注入，agent 无需自己传**",
+        "type": "string"
+      },
+      "avp_session_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "生成会话id，**平台运行时自动注入**。传入则把本次任务落进该会话的记录流，结果以可二次编辑的「生成卡片」呈现；不传则仅执行生成、不落会话事件"
+      },
+      "prompt": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "",
+        "description": "提示词（单字段契约，文生图/图生视频通用）。**只需填这一个字段**，无需同传 text。若 prompt 由上游脚本精调产出，原封不动传、勿二次改写"
+      },
+      "image": {
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/$defs/ImageItem"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "参考图列表，有序混排。每项二选一：普通图**只传 {material_id}**（cdn_url/source_info 等展示字段服务端自动补齐）；人脸资产传 {source_asset_id} 或 {portrait_id}（无 material_id）。omnihuman-2.0 数字人的人物形象图传完整人像对象 （source_asset_id + thumbnail_url，资产通道直发，与 MiniMax-H3 全能参考同口径）。reference2video 用本字段；start-end2video 请留空"
+      },
+      "firstFrame": {
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/$defs/FrameItem"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "【img2video / start-end2video】首帧。普通图只传 [{material_id}]（展示字段服务端补齐）；**人像传 [{portrait_id}]**（仅 Seedance 2.0 国内/海外版，服务端解析为 asset:// 角色库参考；也可传 {source_asset_id}+thumbnail_url），此时不要带 material_id。数组**只取第一个元素**，多传无效。人像勿先 material_image_add 成普通素材，否则会被真人人像审核拦截。"
+      },
+      "tailFrame": {
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/$defs/FrameItem"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "【start-end2video】尾帧。普通图只传 [{material_id}]（展示字段服务端补齐）；**人像传 [{portrait_id}]**（解析规则同 firstFrame）。数组**只取第一个元素**，多传无效"
+      },
+      "video": {
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/$defs/VideoItem"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "输入视频列表（视频延长/配音/编辑用）。普通视频**只传 {material_id}**（cdn_url/封面/时长服务端补齐）；可附 second_start/second_end 裁剪区间"
+      },
+      "audio": {
+        "anyOf": [
+          {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/AudioItem"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "参考音频列表。可直接传素材ID整数 [45765]，或 [{material_id}]——**source_info 无需手动构造**，服务端按 material_id 补齐。注意 Seedance 全能参考的参考音频总时长上限 15s，超了先用 material_trim_audio 裁"
+      },
+      "document": {
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/$defs/DocumentItem"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "【仅 wan3.0 全能参考(reference2video)】参考文档列表，只传 [{material_id}]（展示字段服务端补齐），至多 1 个（docx/doc/xlsx/xls/pdf/txt/md），内容供模型参考生成视频，网页链接参考不支持。参考音频须搭配 image/video/document 之一（「文档+音频」是 wan3 官方合法组合）"
+      },
+      "aspect": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/GenAspect"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "16:9",
+        "description": "宽高比，图片/视频通用。常用 1:1、4:3、3:4、16:9、9:16、21:9、9:21；非强制枚举。图片任务会与 resolution 组合推导出像素尺寸（无需自己算像素）"
+      },
+      "resolution": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/GenResolution"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": "1080p",
+        "description": "分辨率档位（**像素尺寸的唯一入口**，不要传像素串）。图片：1K/1.5K/2K/3K/4K；视频：720p/1080p 等。具体模型支持哪些档位见 model_list"
+      },
+      "duration": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": 5,
+        "description": "【仅视频】时长（秒），取值范围随模型而定（见 model_list）。图片任务勿传"
+      },
+      "image_generation_numbers": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "【仅图片】出图张数，不传即模型默认。视频任务勿传"
+      },
+      "background_color": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "【仅图片】背景模式，**取值形态随模型而定**，合法值与默认见 model_list 里该模型 `agent_schema.params.background_color`（未声明该参数的模型勿传）：\n- GPT Image 2.5（gpt-image-2.5-sunburst / gpt-image-2.5-flare）、Seedream 5.5 国内/海外版：字符串 `transparent`=输出带透明通道的 png（要透明背景/抠图素材/贴纸/logo 时必须显式传），`opaque`=不透明（默认）；\n- Adobe 去背景（adobe_remove_bg）：RGBA 4 元组，透明 `[0,0,0,0]`（默认）/ 绿色 `[0,255,0,1]`。\n不传即按 conf 默认走"
+      },
+      "trim": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "【仅 Adobe 去背景】是否裁切全透明边缘：false=保留原图尺寸（默认）/ true=裁切掉全透明边缘。其它模型勿传"
+      },
+      "negative_prompt": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "【仅视频】负面提示词（不想出现的内容）。文生图无效"
+      },
+      "seed": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": 0,
+        "description": "随机种子，0=随机。需要可复现结果时固定一个非 0 值"
+      },
+      "generateAudio": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "【仅支持原生音频的视频模型】是否生成音频。**不传即按该模型的默认走**（默认值见 model_list 里该模型 `agent_schema.params.generateAudio` 的 `default`：Seedance 2.x / Veo3.1 / 可灵3.0 / Vidu Q3 / Pixverse V6 等默认开，`supported:false` 的模型不支持、传了会 400），只有想强制关掉时才显式传 false"
+      },
+      "is_draft": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": false,
+        "description": "【仅 Seedance 2.5 国内/海外】样片模式：传 true 出 480p/mp4 样片，按 480p 计费，产物 7 天内可用于生成 1080p 正式片。其余参数照常填（提示词/素材/时长），分辨率与格式由服务端强制为 480p/mp4。建议带 avp_session_id（平台运行时自动注入）以便落会话记录/生成卡片；转正式片用 original_task_id，**不依赖会话事件**。其它模型传 true 会 400；不要与 is_final_from_draft 同时为 true"
+      },
+      "is_final_from_draft": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": false,
+        "description": "【仅 Seedance 2.5】由样片生成 1080p 正式片：传 true 且**必须同时传** original_task_id=样片任务 id（推荐）或 original_event_id=样片所在会话事件 id（兼容旧调用，要求样片创建时带 avp_session_id）。模型/提示词/素材/时长全部沿用样片，**不要传 prompt/素材**（传了也不生效）；样片超过 7 天、未生成成功、不属于当前用户/项目都会 400。与 is_draft 互斥"
+      },
+      "original_task_id": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "样片的任务 id（create 返回的 `data.data.base_task_id` / task_detail 的 `task_id`）。转正式片**推荐用它**：不要求样片创建时落过会话事件。与 original_event_id 二选一；都不传会 400，两者都传须指向同一任务，否则 400"
+      },
+      "original_event_id": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "样片所在会话事件 id（int，AvpEvent 自增主键；**不是** avp_event_id UUID）。兼容旧转正调用（要求样片创建时带 avp_session_id），替代入口是 task_detail 返回的 `event_id`；**推荐改用 original_task_id**，它不依赖会话事件。另：vlc_enhance_video_hd 高清任务也用它作为「返回原视频位置」锚点，两种用途互不影响"
+      }
+    },
+    "required": [
+      "model_variant",
+      "project_id"
+    ],
+    "type": "object"
+  },
+  "response_schema": {
+    "example": {
+      "code": 0,
+      "status": "success",
+      "data": {
+        "id": 12345,
+        "event_type": "functionCall",
+        "avp_event_id": "uuid",
+        "data": {
+          "base_task_id": 123,
+          "sub_task_id": 456,
+          "project_id": "proj_abc",
+          "task_data": {
+            "base_task_status": "PROCESSING"
+          }
+        }
+      }
+    },
+    "hint": {
+      "base_task_id_path": "data.data.base_task_id",
+      "event_id_path": "data.id",
+      "model_variant": "model:inner_task_type，必填，如 doubao-seedance-2-0-260128:reference2video",
+      "prompt": "提示词只填 prompt 一个字段；text 是前端过渡别名，agent 勿传（同传且内容不一致会 400）",
+      "image": "[{material_id} 普通图 | {source_asset_id} 或 {portrait_id} 人脸资产]，有序混排；普通图仅传 material_id 即可，展示字段自动补齐；omnihuman-2.0 人物形象图传完整人像对象（source_asset_id+thumbnail_url，资产通道直发，同 H3 全能参考）",
+      "audio": "[material_id] 或 [{material_id}]；source_info 无需手动构造，服务端自动补齐",
+      "document": "[material_id] 或 [{material_id}]（wan3.0 全能参考：文档参考，docx/doc/xlsx/xls/pdf/txt/md，至多1个；网页链接 link 不支持）",
+      "draft_flow": "Seedance 2.5 样片：is_draft=true 出 480p/mp4 样片（7 天有效），用 task_detail 轮询到 SUCCESS 且 current_draft_valid=true；转正式片传 is_final_from_draft=true + original_task_id=task_detail 返回的 task_id（推荐，不依赖会话事件；original_event_id 仅兼容旧路径），勿再传 prompt/素材"
+    }
+  },
+  "depends_on": [],
+  "poll_query_api": "t2v_session_task_query",
+  "success_condition": null,
+  "async_mode": "wait_result",
+  "callback_enabled": false,
+  "wait_result_hint": {
+    "query_api_code": "t2v_session_task_query",
+    "completion_config": {},
+    "message": "异步结果用 blue_exec_api 调 query_api_code 反复查询，按 completion_config 判断是否完成；同批任务可一次传多个 calls。任务提交成功不代表任务已完成，平台不会主动唤醒当前宿主。宿主自带本地等待器时可直接使用，不改变上述查询方式。未提供查询 API 或完成条件时可查接口文档及 Skill。"
+  }
+}

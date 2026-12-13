@@ -1,13 +1,19 @@
+import { ProductSelect } from "../liqui/ProductSelect";
+import { ProductSwitch } from "../liqui/ProductSwitch";
 import { useEffect, useRef, useState } from "react";
 import type { GenerationCapabilities, GenerationOptions, ProjectMode } from "../../shared/contracts";
 import { generationOptions } from "../../shared/generation-options";
-import { modelProfile } from "../../shared/model-profiles";
+import { modelProfile, type GenerationModelControl } from "../../shared/model-profiles";
+import { useGenerationModels } from "../generation-model-store";
 
-export function AdvancedGenerationControls({ value, onChange, showInspiration = true }: {
-  value: GenerationOptions & { modelName?: string; mode?: ProjectMode; networkEnabled?: boolean };
-  onChange: (next: GenerationOptions & { resolution?: string; videoFormat?: "mp4" | "mov" }) => void;
+export function AdvancedGenerationControls({ value, onChange, showInspiration = true, defaultsOnly = false }: {
+  value: GenerationOptions & { modelName?: string; mode?: ProjectMode; networkEnabled?: boolean; audioEnabled?: boolean };
+  onChange: (next: GenerationOptions & { resolution?: string; videoFormat?: "mp4" | "mov"; audioEnabled?: boolean }) => void;
   showInspiration?: boolean;
+  defaultsOnly?: boolean;
 }) {
+  useGenerationModels();
+  const profile = modelProfile(value.modelName);
   const [capabilities, setCapabilities] = useState<GenerationCapabilities | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -18,6 +24,11 @@ export function AdvancedGenerationControls({ value, onChange, showInspiration = 
   const requestRef = useRef(0);
   useEffect(() => { setCapabilities(null); setError(""); setLoading(false); requestRef.current++; }, [selection]);
   const options = generationOptions(value);
+  const controlLabels: Record<GenerationModelControl, string> = { smartBalance: "智能均衡", promptOptimizer: "提示词优化", audioEnabled: "生成声音", autoPortraitAudit: "自动图片人像审核" };
+  const controlValues = { smartBalance: options.smartBalance, promptOptimizer: options.promptOptimizer, autoPortraitAudit: options.autoPortraitAudit, audioEnabled: value.audioEnabled ?? false };
+  const fixedControls = (Object.keys(controlLabels) as GenerationModelControl[]).filter(key => profile?.controlSupport?.[key] === false);
+  const defaultMismatches = fixedControls.filter(key => typeof profile?.controlDefaults?.[key] === "boolean" && controlValues[key] !== profile.controlDefaults[key]);
+  const draftDefaultConflict = options.draftMode && defaultMismatches.includes("smartBalance") && profile?.controlDefaults?.smartBalance === true;
   // Verified baseline prevents unsupported Seedance options before a manual
   // sync. Live account-specific capability flags always take precedence.
   const unavailable = { autoPortraitAudit: false, promptOptimizer: false, draftMode: false, smartBalance: false, inspiration: false };
@@ -45,6 +56,12 @@ export function AdvancedGenerationControls({ value, onChange, showInspiration = 
     ...(typeof value.networkEnabled === "boolean" ? [{ label: "联网搜索", enabled: value.networkEnabled, method: transmission.networkEnabled[value.networkEnabled ? "on" : "off"] }] : []),
     ...(mode !== "image-generation" && !options.draftMode ? [{ label: "智能均衡", enabled: options.smartBalance, method: transmission.smartBalance[options.smartBalance ? "on" : "off"] }] : []),
   ] : [];
+  const fixedDefaultNotice = !!fixedControls.length && <div className="generation-fixed-defaults" role="status" aria-label="模型固定默认选项">
+    {fixedControls.map(key => <p className="muted-text" key={key}>{controlLabels[key]}：{typeof profile?.controlDefaults?.[key] === "boolean" ? `当前通道仅支持官方默认（${profile.controlDefaults[key] ? "开启" : "关闭"}）` : "当前通道不能单独调整，默认值尚未确认"}{defaultMismatches.includes(key) ? "；当前值保留，需明确采用模型默认。" : "。"}</p>)}
+    {!!defaultMismatches.length && <button type="button" className="button ghost" disabled={draftDefaultConflict} onClick={() => onChange(Object.fromEntries(defaultMismatches.map(key => [key, profile!.controlDefaults![key]])))}>采用模型默认</button>}
+    {draftDefaultConflict && <p className="muted-text">请先明确关闭样片模式，再采用智能均衡默认；不会自动替你关闭样片。</p>}
+  </div>;
+  if (defaultsOnly) return <>{fixedDefaultNotice}</>;
   return <div className="advanced-generation-controls">
     <div className="panel-heading compact"><h3>官网高级配置</h3><button type="button" className="button ghost" disabled={loading} onClick={async () => {
       const request = ++requestRef.current, current = () => request === requestRef.current && selectionRef.current === selection;
@@ -54,6 +71,7 @@ export function AdvancedGenerationControls({ value, onChange, showInspiration = 
       finally { if (current()) setLoading(false); }
     }}>{loading ? "读取中…" : "同步官网选项"}</button></div>
     {capabilities?.source === "official-mcp" && <small className="muted-text">来自官方 MCP 模型目录；声明支持不等于提交接口已开放，提交前仍独立校验，不自动改动已选参数。{liveModel?.unavailableReason ?? (!liveModel ? " 当前目录未匹配所选模型。" : "")}</small>}
+    {fixedDefaultNotice}
     {!!transportChoices.length && <div className="official-option-transmission form-stack" aria-label="当前选项的 MCP 传递状态">
       {transportChoices.map(item => <small key={item.label} className={item.method === "unconfirmed" ? "danger-text" : "muted-text"}>
         {item.label}（{item.enabled ? "开启" : "关闭"}）：{mappingLabel(item.method)}。
@@ -61,16 +79,18 @@ export function AdvancedGenerationControls({ value, onChange, showInspiration = 
       <small className="muted-text">此处只核对字段与当前设置，不能代替完整提交校验；没有修改开关，也不表示官网不支持该功能。</small>
     </div>}
     {mode === "image-generation" && <small className="muted-text">参考图按图片模型的官方规则处理，无需提前注册视频角色库；官方内容审核仍生效。</small>}
-    {switches.filter(({ key }) => key !== "autoPortraitAudit" || mode !== "image-generation" || liveModel?.autoPortraitAudit === true).map(({ key, label, note }) => <label className="switch-row" key={key}>
+    {switches.filter(({ key }) => mode !== "image-generation"
+      || (key === "promptOptimizer" || key === "autoPortraitAudit") && (liveModel?.[key] === true || profile?.controlSupport?.[key] === false)
+      || key !== "autoPortraitAudit" && options[key]).map(({ key, label, note }) => <label className="switch-row" key={key}>
       <div><strong>{label}</strong><span>{note}{model?.[key] === false ? " 当前账号/模型暂不支持。" : ""}</span></div>
-      <input type="checkbox" checked={options[key]} disabled={(model?.[key] === false && !options[key]) || key === "smartBalance" && options.draftMode} onChange={(event) => onChange({ [key]: event.target.checked, ...(key === "draftMode" && event.target.checked ? { resolution: "480p", videoFormat: "mp4" as const, smartBalance: false } : {}) })} />
+      <ProductSwitch type="checkbox" checked={options[key]} disabled={profile?.controlSupport?.[key as GenerationModelControl] === false || (model?.[key] === false && !options[key]) || key === "smartBalance" && options.draftMode} onChange={(event) => onChange({ [key]: event.target.checked, ...(key === "draftMode" && event.target.checked ? { resolution: "480p", videoFormat: "mp4" as const, smartBalance: false } : {}) })} />
     </label>)}
     {options.autoPortraitAudit && (mode !== "image-generation" || liveModel?.autoPortraitAudit === true) && <p className="muted-text">官方实验功能，审核可能失败且增加处理时间；请勿传入真人形象 IP。角色库满 300 项时，心影会自动删除最旧素材。开启视为同意<a href="https://bluefocus.feishu.cn/docx/FB2JdsKJbo1XzoxKzI6cTetGn8e" target="_blank" rel="noreferrer">《虚拟人像素材合规承诺与授权确认书》</a>。</p>}
-    {showInspiration && <div className="form-stack"><strong>灵感镜头</strong>
+    {showInspiration && mode !== "image-generation" && <div className="form-stack"><strong>灵感镜头</strong>
       {!capabilities && <small>点击“同步官网选项”，读取当前账号支持的镜头与风格预设。</small>}
-      {model?.inspiration !== false && Object.entries(capabilities?.inspirations ?? {}).map(([category, names]) => <label key={category}>{category}<select value={options.inspiration[category] ?? ""} onChange={(event) => {
+      {model?.inspiration !== false && Object.entries(capabilities?.inspirations ?? {}).map(([category, names]) => <label key={category}>{category}<ProductSelect value={options.inspiration[category] ?? ""} onChange={(event) => {
         const next = { ...options.inspiration }; if (event.target.value) next[category] = event.target.value; else delete next[category]; onChange({ inspiration: next });
-      }}><option value="">不使用</option>{names.map((name) => <option key={name}>{name}</option>)}</select></label>)}
+      }}><option value="">不使用</option>{names.map((name) => <option key={name}>{name}</option>)}</ProductSelect></label>)}
       {Object.keys(options.inspiration).length > 0 && <><small>{Object.entries(options.inspiration).map(([category, name]) => `${category}：${name}`).join(" · ")}</small><button type="button" className="button ghost" onClick={() => onChange({ inspiration: {} })}>清空灵感镜头</button></>}
     </div>}
     {error && <p role="alert" className="danger-text">{error}</p>}

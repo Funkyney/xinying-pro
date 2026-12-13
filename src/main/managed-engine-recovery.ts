@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import Sqlite from "better-sqlite3";
-import { AI_MODEL } from "../shared/ai-contracts";
+import { validDirectorModel } from "./ai/model-catalog";
 
 export interface ManagedEngineEntry { path: string; directory: boolean; bytes?: number; sha256?: string }
 export interface ManagedEngineRecoveryResult {
@@ -124,7 +124,7 @@ export function rebindManagedEngineRollouts(dataDir: string, originalDataDir: st
         if (!["id", "rollout_path", "history_mode", "model_provider", "model"].every(column => threads?.columns.includes(column))) throw invalid();
         for (const row of database.prepare("SELECT rowid AS ordinal,id,rollout_path,history_mode,model_provider,model FROM threads ORDER BY rowid").safeIntegers(true).iterate() as Iterable<{ ordinal: bigint; id: string; rollout_path: string; history_mode: string; model_provider: string; model: string | null }>) {
           check();
-          if (!UUID.test(row.id) || row.model_provider !== "xinying_pro" || row.model !== AI_MODEL || !["legacy", "paginated"].includes(row.history_mode)) throw invalid();
+          if (!UUID.test(row.id) || row.model_provider !== "xinying_pro" || !validDirectorModel(row.model) || !["legacy", "paginated"].includes(row.history_mode)) throw invalid();
           // Empty newly-created threads need no completed history; a paginated
           // thread with records must never silently lose its history database.
           if (row.history_mode === "paginated" && !databases.some(name => name.endsWith("thread_history_1.sqlite"))) throw invalid();

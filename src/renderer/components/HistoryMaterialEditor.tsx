@@ -8,8 +8,11 @@ import type { EditableHistoryMaterial } from "../../shared/history-material-orde
 import { historyMaterialPreviewUrls, historySourceKey, historySourceLabel } from "../../shared/conversation-history";
 import { HistoryPreview } from "./ConversationHistory";
 import type { ReferenceAuthorizationState } from "./ReferenceBoard";
+import { VideoAuthorizationStatus } from "./VideoAuthorizationStatus";
+import { ReferenceTile } from "./ReferenceTile";
 
 interface EditorProps {
+  presentation?: "tiles";
   source: ConversationHistorySource;
   materials: EditableHistoryMaterial[];
   busy: boolean;
@@ -32,6 +35,18 @@ function MaterialCard({ material, index, props }: { material: EditableHistoryMat
     : reference ? [window.xinying.references.mediaUrl(reference.filePath)] : [];
   const authorization = reference ? props.authorizationStates[reference.id] : undefined;
   const move = (offset: number) => props.onOrder(arrayMove(props.materials.map((item) => item.key), index, index + offset));
+  if (props.presentation === "tiles") return <figure ref={sortable.setNodeRef} style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition, opacity: sortable.isDragging ? .55 : 1 }} className="history-edit-material reference-card" data-presentation="tiles" data-material-key={material.key}>
+    <ReferenceTile name={material.name} label={material.label}
+      media={reference && material.kind === "video" ? <video src={previewUrls[0]} muted preload="metadata" /> : material.kind === "audio" ? <div className="reference-tile-audio"><FileAudio2 size={30} /></div> : <HistoryPreview key={JSON.stringify(previewUrls)} urls={previewUrls} alt={material.name} />}
+      grip={<button type="button" className="drag-handle history-edit-grip" {...sortable.attributes} {...sortable.listeners} aria-label={`拖动 ${material.label}`} title="拖动调整参考素材顺序"><GripVertical size={16} /></button>}
+      tools={<><button type="button" className="reference-tile-replace" disabled={props.busy} aria-label={`替换 ${material.label}`} title="替换素材，保留当前位置" onClick={() => props.onReplace(material.key)}><RefreshCw size={14} /></button><button type="button" className="reference-tile-remove" disabled={props.busy} aria-label={`移除 ${material.label}`} title="仅从本次草稿移除" onClick={() => props.onOrder(props.materials.filter(item => item.key !== material.key).map(item => item.key))}><Trash2 size={14} /></button></>}
+    >
+      <div className="reference-tile-order"><button type="button" disabled={props.busy || index === 0} aria-label={`前移 ${material.label}`} onClick={() => move(-1)}><ArrowLeft size={14} /></button><button type="button" disabled={props.busy || index === props.materials.length - 1} aria-label={`后移 ${material.label}`} onClick={() => move(1)}><ArrowRight size={14} /></button></div>
+      {reference && material.kind !== "audio" && <label>素材用途<select aria-label={`${material.label} 素材用途`} value={reference.role} disabled={props.busy} onChange={event => props.onRole(reference.id, event.target.value as ReferenceRole)}><option value="other">其他参考</option><option value="character">人物</option><option value="scene">场景</option><option value="product">产品</option><option value="style">风格</option><option value="motion">动作</option><option value="first-frame">首帧</option><option value="last-frame">尾帧</option></select></label>}
+      {reference && material.kind === "audio" && <audio src={previewUrls[0]} controls preload="metadata" />}
+      {reference && (material.kind === "video" || material.kind === "image" && !props.nativeImageAudit && !props.imageGeneration) && !reference.videoAuthorization && <button type="button" className="button ghost" disabled={props.busy || authorization?.status === "authorizing" || authorization?.status === "authorized"} onClick={() => props.onAuthorize(reference)}>人物素材授权</button>}
+    </ReferenceTile>
+  </figure>;
   return <figure ref={sortable.setNodeRef} style={{ transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition, opacity: sortable.isDragging ? .55 : 1 }} className="history-edit-material" data-material-key={material.key}>
     <div className="history-edit-preview">
       {reference && material.kind === "video" ? <video src={previewUrls[0]} muted preload="metadata" /> : material.kind === "audio" ? <FileAudio2 size={30} /> : <HistoryPreview key={JSON.stringify(previewUrls)} urls={previewUrls} alt={material.name} />}
@@ -45,7 +60,8 @@ function MaterialCard({ material, index, props }: { material: EditableHistoryMat
       <button type="button" className="icon-button danger" disabled={props.busy} aria-label={`移除 ${material.label}`} title="仅从本次草稿移除，不删除官网原素材" onClick={() => props.onOrder(props.materials.filter((item) => item.key !== material.key).map((item) => item.key))}><Trash2 size={14} /></button>
     </div>
     {reference && material.kind !== "audio" && <select aria-label={`${material.label} 素材用途`} value={reference.role} disabled={props.busy} onChange={(event) => props.onRole(reference.id, event.target.value as ReferenceRole)}><option value="other">其他参考</option><option value="character">人物</option><option value="scene">场景</option><option value="product">产品</option><option value="style">风格</option><option value="motion">动作</option><option value="first-frame">首帧</option><option value="last-frame">尾帧</option></select>}
-    {reference && (material.kind === "video" || material.kind === "image" && !props.nativeImageAudit && !props.imageGeneration) && <button type="button" className="button ghost history-edit-authorize" disabled={props.busy || authorization?.status === "authorizing" || authorization?.status === "authorized"} onClick={() => props.onAuthorize(reference)}><ShieldCheck size={13} />{authorization?.status === "authorizing" ? "授权中" : authorization?.status === "authorized" ? "已授权" : "人物素材授权"}</button>}
+    {reference && material.kind === "video" && reference.videoAuthorization ? <VideoAuthorizationStatus state={reference.videoAuthorization} />
+      : reference && (material.kind === "video" || material.kind === "image" && !props.nativeImageAudit && !props.imageGeneration) && <button type="button" className="button ghost history-edit-authorize" disabled={props.busy || authorization?.status === "authorizing" || authorization?.status === "authorized"} onClick={() => props.onAuthorize(reference)}><ShieldCheck size={13} />{authorization?.status === "authorizing" ? "授权中" : authorization?.status === "authorized" ? "已授权" : "人物素材授权"}</button>}
     {reference && material.kind === "image" && (props.nativeImageAudit || props.imageGeneration) && <small className="history-edit-audit">{props.imageGeneration ? "图片参考 · 官方审核" : "提交后官网自动审核"}</small>}
   </figure>;
 }

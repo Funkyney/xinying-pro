@@ -141,4 +141,22 @@ describe("official catalog projection preserves stable local identity", () => {
     if (kind === "claimed-alias") previous.projects.push({ ...previous.projects[0], id: "stale", remoteId: "other", homeUrl: "https://blueaivideo.com/home?projectId=other" });
     expect(() => officialProjectCatalog([parsed()], previous, [local], "remote-project", "after")).toThrow();
   });
+  it("allows legacy fallback local drafts alongside catalog-bound drafts for the same remote project", () => {
+    const previous: PlatformCatalogSnapshot = {
+      workspaces: [{ id: "hashed-team-ws", name: "团队", kind: "team", description: "", available: true, isCurrent: false, sortOrder: 0, lastSeenAt: "before" }],
+      projects: [{ id: "hashed-proj", workspaceId: "hashed-team-ws", name: "老项目", shortId: "0001", remoteId: "remote-project", remoteTeamId: "team", remoteGroupId: "group", homeUrl: "https://blueaivideo.com/home?projectId=remote-project", available: true, isCurrent: false, sortOrder: 0, lastSeenAt: "before" }],
+      currentWorkspaceId: "", currentProjectId: "", customerOptions: [], creationTypeOptions: [], syncedAt: "before",
+    };
+    const locals = [
+      { id: "d1", platformProjectId: "hashed-proj", platformWorkspaceId: "hashed-team-ws", platformUrl: "https://blueaivideo.com/agentlab?projectId=remote-project&sessionId=s1" },
+      { id: "d2", platformProjectId: "remote-project", platformWorkspaceId: "legacy", platformUrl: "https://blueaivideo.com/agentlab?projectId=remote-project&sessionId=s1" },
+    ] as Project[];
+    const next = officialProjectCatalog([parsed("brand-new"), parsed("remote-project")], previous, locals, "remote-project", "2026-12-09T02:00:00Z");
+    expect(next.workspaces).toHaveLength(1);
+    expect(next.workspaces[0].id).toBe("hashed-team-ws");
+    expect(next.projects.map(p => ({ id: p.id, remoteId: p.remoteId, workspaceId: p.workspaceId }))).toEqual([
+      { id: "hashed-proj", remoteId: "remote-project", workspaceId: "hashed-team-ws" },
+      { id: "brand-new", remoteId: "brand-new", workspaceId: "hashed-team-ws" },
+    ]);
+  });
 });

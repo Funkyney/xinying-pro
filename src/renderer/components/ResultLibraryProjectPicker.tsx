@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown } from "lucide-react";
 import type { PlatformResultSource, Project } from "../../shared/contracts";
 import { generationTargetIdentity } from "../../shared/generation-receipt-target";
 import type { ResultLibraryProject } from "../../shared/result-library-scope";
@@ -7,19 +8,110 @@ import { ResultLibrarySync } from "./ResultLibrarySync";
 export function ResultLibraryProjectPicker({ projects, value, onChange }: {
   projects: ResultLibraryProject[]; value: string; onChange(id: string): void;
 }) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
   const displayWorkspace = (project: ResultLibraryProject) => project.displayWorkspaceId ?? project.workspaceId;
-  const workspaces = [...new Set(projects.map(displayWorkspace))];
-  return <label className="result-project-picker" title="仅筛选结果，不切换工作台草稿或 MCP 生成目标">
-    <span>查看官网项目</span>
-    <select aria-label="查看官网项目" value={value} disabled={!projects.length} onChange={event => onChange(event.target.value)}>
+
+  const groups = useMemo(() => {
+    const workspaces = [...new Set(projects.map(displayWorkspace))];
+    return workspaces.map(workspaceId => {
+      const items = projects.filter(project => displayWorkspace(project) === workspaceId);
+      const workspaceName = items[0]?.workspaceName ?? workspaceId;
+      return {
+        workspaceId,
+        workspaceName,
+        items: items.map(project => {
+          const hasDup = items.some(other => other.id !== project.id && other.name === project.name);
+          return {
+            project,
+            label: hasDup ? `${project.name} · ${project.remoteProjectId.slice(-8)}` : project.name,
+          };
+        }),
+      };
+    });
+  }, [projects]);
+
+  const activeItem = useMemo(() => {
+    for (const group of groups) {
+      const found = group.items.find(item => item.project.id === value);
+      if (found) return found;
+    }
+    return groups[0]?.items[0] ?? null;
+  }, [groups, value]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return <div ref={containerRef} className="result-project-picker" title="仅筛选结果，不切换工作台草稿或 MCP 生成目标">
+    <button
+      type="button"
+      className="result-project-picker-trigger"
+      aria-label="选择官网项目"
+      aria-haspopup="listbox"
+      aria-expanded={open}
+      disabled={!projects.length}
+      onClick={() => setOpen(current => !current)}
+    >
+      <span className="result-project-picker-value">{activeItem?.label ?? "暂无项目记录"}</span>
+      <ChevronDown size={14} className={open ? "result-project-picker-chevron is-open" : "result-project-picker-chevron"} aria-hidden="true" />
+    </button>
+    <select
+      aria-label="查看官网项目"
+      className="sr-only"
+      tabIndex={-1}
+      value={value}
+      disabled={!projects.length}
+      onChange={event => onChange(event.target.value)}
+    >
       {!projects.length && <option value="">暂无项目记录</option>}
-      {workspaces.map(workspaceId => <optgroup key={workspaceId} label={projects.find(project => displayWorkspace(project) === workspaceId)!.workspaceName}>
-        {projects.filter(project => displayWorkspace(project) === workspaceId).map(project => <option key={project.id} value={project.id}>
-          {project.name}{projects.some(other => other.id !== project.id && displayWorkspace(other) === workspaceId && other.name === project.name) ? ` · ${project.remoteProjectId.slice(-8)}` : ""}
-        </option>)}
+      {groups.map(group => <optgroup key={group.workspaceId} label={group.workspaceName}>
+        {group.items.map(item => <option key={item.project.id} value={item.project.id}>{item.label}</option>)}
       </optgroup>)}
     </select>
-  </label>;
+    {open && projects.length > 0 && (
+      <div className="result-project-picker-popover" role="listbox" aria-label="官网项目列表">
+        <div className="result-project-picker-list">
+          {groups.map(group => (
+            <div key={group.workspaceId} className="result-project-picker-group">
+              <div className="result-project-picker-group-title">{group.workspaceName}</div>
+              {group.items.map(item => {
+                const isActive = item.project.id === value;
+                return (
+                  <button
+                    key={item.project.id}
+                    type="button"
+                    role="option"
+                    aria-selected={isActive}
+                    className={isActive ? "result-project-picker-item is-active" : "result-project-picker-item"}
+                    onClick={() => {
+                      setOpen(false);
+                      onChange(item.project.id);
+                    }}
+                  >
+                    <span className="result-project-picker-item-label">{item.label}</span>
+                    {isActive && <Check size={14} className="result-project-picker-check" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
+  </div>;
 }
 
 /** Only use an already bound local target for explicit sync. Browsing cached

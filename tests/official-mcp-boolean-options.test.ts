@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { planOfficialJob } from "../src/main/official-mcp/plan";
 import { context, job, model, properties, reference } from "./official-mcp-fixture";
+import { officialModelAdaptationFailure } from "../src/main/official-mcp/model-adaptation-contract";
 
 // Synthetic contract variations, not claims about current server defaults.
 // An unavailable control is not evidence that an explicitly-on model default
@@ -101,6 +102,11 @@ describe("official boolean settings keep the selected intent", () => {
           expect(f.plan()).toMatchObject({ supported: false, reason: expect.stringContaining(name === "web_search" ? "联网" : "优化") });
           expect(f.task).toEqual(before);
         });
+        it(`${name}: does not extend the fixed-sound exception to an unsupported enabled toggle`, () => {
+          const f = fixture(kind); setting(f, { supported: false, default: true });
+          f.task.parameters[name === "web_search" ? "networkEnabled" : "promptOptimizer"] = true;
+          expect(f.plan()).toMatchObject({ supported: false, reason: expect.stringContaining(name === "web_search" ? "联网" : "优化") });
+        });
         it(`${name}: transmits false instead of applying model/request defaults`, () => {
           const f = fixture(kind); setting(f, { supported: true, default: true }); f.fields[name] = { type: "boolean", default: true };
           expect(f.plan()).toMatchObject({ supported: true, body: { [name]: false } });
@@ -127,6 +133,8 @@ describe("official boolean settings keep the selected intent", () => {
           const f = fixture(kind); setting(f, { supported: false, default: null });
           const result = f.plan(); expect(result.supported).toBe(true);
           if (result.supported) expect(result.body).not.toHaveProperty(name);
+          f.task.parameters[name === "web_search" ? "networkEnabled" : "promptOptimizer"] = true;
+          expect(f.plan()).toMatchObject({ supported: false, reason: expect.stringContaining(name === "web_search" ? "联网" : "优化") });
         });
       }
       it("does not turn automatic portrait review back on when the user disabled it", () => {
@@ -170,5 +178,18 @@ describe("official boolean settings keep the selected intent", () => {
     f.directory.agent_schema.params.generateAudio = { supported: false, default: audio }; delete f.fields.generateAudio;
     const result = f.plan(); expect(result.supported).toBe(true);
     if (result.supported) expect(result.body).not.toHaveProperty("generateAudio");
+  });
+  it.each([true, false])("does not substitute a fixed sound default opposite to requested %s", audio => {
+    const f = fixture(); f.task.parameters.audioEnabled = audio;
+    f.directory.agent_schema.params.generateAudio = { supported: false, default: !audio }; delete f.fields.generateAudio;
+    const before = structuredClone(f.task);
+    expect(f.plan()).toMatchObject({ supported: false, reason: expect.stringContaining("声音") });
+    expect(f.task).toEqual(before);
+  });
+  it.each([false, true])("accepts a known disabled-null web setting without relaxing unknown audit mechanisms (strict=%s)", strict => {
+    const f = fixture(); f.output.toolList = [{ type: "web_search", supported: false, default: null }];
+    expect(officialModelAdaptationFailure(f.directory, strict)).toBeNull();
+    f.output.fixture_consent_audit = { supported: false, default: null };
+    expect(officialModelAdaptationFailure(f.directory, strict)).toContain("审核");
   });
 });

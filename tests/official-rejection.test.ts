@@ -69,4 +69,20 @@ describe("bounded official rejection diagnostics", () => {
   it("treats prototype property names as unknown rather than a trusted label", () => {
     expect(officialRejection({ code: "constructor" }, "__proto__").details).toEqual({ officialFailure: { reason: "unknown" } });
   });
+  it("labels portrait registration separately and projects duration errors without exposing server text", () => {
+    const payload = { isError: true, content: [{ type: "text", text: JSON.stringify({ message: `视频时长不能超过30秒。${secret}` }) }] };
+    try { toolData(payload, "blue_exec_api", "portrait_create"); throw Error("expected rejection"); } catch (error: any) {
+      expect(error.code).toBe("OFFICIAL_MCP_REJECTED"); expect(error.message).toContain("提交官方视频／图片人像注册失败");
+      expect(error.message).toContain("2–30 秒"); expect(error.message).not.toContain(secret);
+      expect(error.details.officialFailure).toEqual({ stage: "blue_exec_api", apiCode: "portrait_create", reason: "parameters" });
+    }
+    expect(officialRejection(payload, "blue_exec_api", "t2v_session_task_create").details).toEqual({ officialFailure: { stage: "blue_exec_api", reason: "unknown" } });
+  });
+  it("never lets a portrait constraint erase a conflicting permissions rejection or invent missing endpoint values", () => {
+    const error = officialRejection({ code: "PERMISSION_DENIED", message: "视频时长必须在2-30秒之间" }, "blue_exec_api", "portrait_create");
+    expect(error.details).toMatchObject({ officialFailure: { reason: "permission", serverCode: "PERMISSION_DENIED" } });
+    expect(error.message).toContain("权限或授权范围不足");
+    const missing = officialRejection({ message: `视频素材必须提供 second_start 和 second_end。${secret}` }, "blue_exec_api", "portrait_create");
+    expect(missing.message).toContain("视频授权片段的起止时间"); expect(missing.message).not.toContain(secret);
+  });
 });

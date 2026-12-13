@@ -1,5 +1,5 @@
 const labels = {
-  "ai-engine": "AI引擎", browser: "网页连接", "task-queue": "任务队列",
+  "mobile-access": "手机访问网关", "ai-engine": "AI引擎", browser: "网页连接", "task-queue": "任务队列",
   "result-edits": "结果编辑", "local-ipc": "本机请求", "official-upload": "官方上传进程", "idle-check": "最终空闲核对",
 } as const;
 type AppDrainOwner = keyof typeof labels;

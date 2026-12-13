@@ -437,6 +437,14 @@ portrait.command("submit")
     requireConfirm(options.confirm, "提交虚拟人像审核");
     output(runtime().service.submitPortraitReview(id, options.projectId));
   });
+portrait.command("reapply")
+  .argument("<original-job-id>")
+  .requiredOption("--request-id <uuid>", "独立新申请的固定 UUID，中断或重复点击沿用")
+  .option("--confirm", "明确同意保留旧申请并重新申请，可能存在重复官方人像；不重复上传")
+  .action((id: string, options) => {
+    requireConfirm(options.confirm, "独立重新申请视频人像授权，可能存在重复官方记录");
+    output(compactJob(runtime().service.reapplyPortraitReview(id, options.requestId, true)));
+  });
 portrait.command("authorize-reference")
   .argument("<reference-id>")
   .requiredOption("--project-id <id>", "参考图所属的本地已绑定项目 ID")

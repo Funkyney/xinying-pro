@@ -38,11 +38,13 @@ const codes: Record<string, Reason> = {
  * unknown causes remain unknown, not "login expired".
  * This is diagnostic only: the original rejected-error code/retry behavior stays.
  */
-export function officialRejection(value: unknown, toolName = ""): AppError {
+export function officialRejection(value: unknown, toolName = "", apiCode?: string): AppError {
   let budget = 32_768, visited = 0;
   const recognized = new Map<Reason, string | undefined>();
   const numericCodes = new Set<string>();
   const seen = new Set<object>();
+  const portrait = toolName === "blue_exec_api" && apiCode === "portrait_create";
+  const portraitConstraints = new Set<string>();
   const recordCode = (value: unknown) => {
     // Preserve only small, canonical machine-code values, never arbitrary
     // identifiers or numeric fragments extracted from messages/URLs. This is
@@ -61,6 +63,16 @@ export function officialRejection(value: unknown, toolName = ""): AppError {
     // business envelope as a JSON text block even when isError is true.
     if (depth < 4 && part.trimStart().startsWith("{")) {
       try { visit(JSON.parse(part), depth + 1); } catch { /* unknown, never echo */ }
+    }
+    // Fixed, context-specific projections, never raw server prose. These only
+    // improve diagnosis; they are NOT proof no write happened or a retry grant.
+    if (portrait) {
+      if (/视频(?:素材)?时长[^。\n]{0,48}(?:2\s*[-–~～至到]\s*30\s*(?:秒|s)|(?:超过|大于)\s*30\s*(?:秒|s))/i.test(part)) {
+        portraitConstraints.add("官方报告视频授权时长不符合 2–30 秒要求；原片保留，未自动截取或重新提交");
+      }
+      if (/(?:视频[^。\n]{0,32}(?:必须|需要|缺少)[^。\n]{0,48}second_start[^。\n]{0,24}second_end|second_start\s*(?:and|和|与|、|,)\s*second_end[^。\n]{0,24}(?:required|必填|必须))/i.test(part)) {
+        portraitConstraints.add("官方要求视频授权片段的起止时间；未猜测区间或重复提交");
+      }
     }
     // A few anchored SDK error forms are supported for text-only deployments.
     // Do not match a loose word such as "token", "audit" or "permission".
@@ -86,9 +98,10 @@ export function officialRejection(value: unknown, toolName = ""): AppError {
   };
   visit(value, 0);
   // Conflicting envelopes are not authoritative enough to pick one explanation.
-  const reason = recognized.size === 1 ? [...recognized.keys()][0] : undefined;
-  const stage = Object.hasOwn(stages, toolName) ? stages[toolName] : undefined;
+  const constraint = portraitConstraints.size === 1 && [...recognized.keys()].every(reason => reason === "parameters") ? [...portraitConstraints][0] : undefined;
+  const reason = constraint ? "parameters" : recognized.size === 1 ? [...recognized.keys()][0] : undefined;
+  const stage = portrait ? "提交官方视频／图片人像注册" : Object.hasOwn(stages, toolName) ? stages[toolName] : undefined;
   const serverCode = (reason ? recognized.get(reason) : undefined) ?? (numericCodes.size === 1 ? [...numericCodes][0] : undefined);
-  return new AppError("OFFICIAL_MCP_REJECTED", `${stage ? `${stage}失败：` : ""}${reason ? reasons[reason] : "官方 MCP 拒绝了请求，具体原因未能安全识别；未推断登录过期、切换身份或自动重试"}${serverCode ? `（官方错误码 ${serverCode}）` : ""}`,
-    { officialFailure: { ...(stage ? { stage: toolName } : {}), reason: reason ?? "unknown", ...(serverCode ? { serverCode } : {}) } });
+  return new AppError("OFFICIAL_MCP_REJECTED", `${stage ? `${stage}失败：` : ""}${constraint ?? (reason ? reasons[reason] : "官方 MCP 拒绝了请求，具体原因未能安全识别；未推断登录过期、切换身份或自动重试")}${serverCode ? `（官方错误码 ${serverCode}）` : ""}`,
+    { officialFailure: { ...(stage ? { stage: toolName } : {}), ...(portrait ? { apiCode: "portrait_create" } : {}), reason: reason ?? "unknown", ...(serverCode ? { serverCode } : {}) } });
 }

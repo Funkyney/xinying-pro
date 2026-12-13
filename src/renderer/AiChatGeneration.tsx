@@ -5,6 +5,7 @@ import type { AiChatGenerationDelivery, AiChatGenerationResult } from "../shared
 import { userFacingError } from "./interaction";
 import { ImageDetailViewer } from "./components/ImageDetailViewer";
 import { AiImageQuickEdit } from "./AiImageQuickEdit";
+import { ProductMediaPlayer } from "./components/ProductMediaPlayer";
 
 export interface AiChatResultSelection { submissionId: string; resultId: string; name: string }
 export function AiChatGeneratedResult({ conversationId, selection, expanded = false, onPreview, onReference, referenceDisabled = false, onReedit }: {
@@ -50,7 +51,8 @@ export function AiChatGeneratedResult({ conversationId, selection, expanded = fa
         dragged.current = true;
         event.dataTransfer.clearData(); event.dataTransfer.setData(AI_CHAT_RESULT_MIME, JSON.stringify(reference)); event.dataTransfer.effectAllowed = "copy";
       }} />
-    : <video src={result.previewUrl} poster={result.posterUrl ?? undefined} aria-label={result.name} controls={expanded} preload="metadata" playsInline onError={() => setFailed(true)} />
+    : expanded ? <ProductMediaPlayer kind="video" src={result.previewUrl} poster={result.posterUrl ?? undefined} aria-label={result.name} controls preload="metadata" playsInline onError={() => setFailed(true)} />
+      : <video src={result.previewUrl} poster={result.posterUrl ?? undefined} aria-label={result.name} controls={false} preload="metadata" playsInline onError={() => setFailed(true)} />
     : <span className="ai-chat-result-placeholder"><ImageIcon size={22} />{failed ? "预览暂不可用，仍可尝试下载原件" : result ? "预览尚未就绪" : "正在读取结果…"}</span>;
   const detailSrc = result?.mediaKind === "image" ? result.originalImageUrl ?? result.previewUrl : null;
   const open = onPreview ?? (expanded && detailSrc ? () => setEnlarged(true) : undefined);

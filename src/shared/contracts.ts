@@ -307,6 +307,8 @@ export interface DirectorFileMaterialInput {
   role?: ReferenceRole;
   containsPerson?: boolean;
   authorizeAsPortrait?: boolean;
+  /** Confirmed subject type; original animation keeps its own identity and never enters the real-person library. */
+  characterType?: "original-animation" | "real-person" | "unknown";
   personCheck?: {
     verdict: "person" | "no-person" | "uncertain";
     confidence?: number;
@@ -416,7 +418,11 @@ export interface ResultReuseInput extends GenerationOptions {
   count: number;
 }
 
+/** Confirmed subject type for director materials; original animation never enters the real-person library. */
+export type ReferenceCharacterType = "original-animation" | "real-person" | "unknown";
+
 export interface ReferenceAsset {
+  videoAuthorization?: import("./video-reference-authorization").VideoReferenceAuthorization;
   /** Host-proven original-result copy. Never inferred from a filename. */
   resultEditOriginal?: { resultId: string; identity: string };
   id: string;
@@ -429,6 +435,7 @@ export interface ReferenceAsset {
   position: number;
   role: ReferenceRole;
   sha256: string;
+  characterType?: ReferenceCharacterType;
   createdAt: string;
 }
 
@@ -559,6 +566,49 @@ export interface PlatformPortraitDeleteProgress {
   current: number;
   total: number;
   message: string;
+}
+
+/** One task from the signed-in Heart account's own task list. The panel reads
+ * the same list for every surface, so results started outside Pro appear too. */
+export type AccountGenerationTaskState = "running" | "succeeded" | "failed" | "ended";
+
+export interface AccountGenerationTask {
+  id: string;
+  name: string;
+  typeName: string;
+  projectId: string;
+  projectName: string;
+  createdAt: string;
+  /** Official percentage when the task list reports one. */
+  progress: number | null;
+  canceled: boolean;
+  state: AccountGenerationTaskState;
+}
+
+export type AccountGenerationProgressPhase = "idle" | "loading" | "ready" | "login-required" | "unavailable";
+
+/** Per-project wave state inside the signed-in account's task list. Each
+ * project wave opens when that project has a running task and closes as soon
+ * as all running tasks for that project leave the running list. */
+export interface AccountGenerationProjectWave {
+  runningCount: number;
+  waveStartedAt: string | null;
+  waveCompletedAt: string | null;
+}
+
+/** Account-wide generation progress. Each wave starts when the list first has
+ * a running task and completes when every running task leaves the list. */
+export interface AccountGenerationProgress {
+  phase: AccountGenerationProgressPhase;
+  message: string;
+  updatedAt: string | null;
+  tasks: AccountGenerationTask[];
+  runningCount: number;
+  succeededCount: number;
+  failedCount: number;
+  waveStartedAt: string | null;
+  waveCompletedAt: string | null;
+  projectWaves: Record<string, AccountGenerationProjectWave>;
 }
 
 export interface PortraitMetadataInput {
@@ -710,6 +760,20 @@ export interface AppUpdateState {
 }
 
 export type CodexExtensionInstallState = "not-installed" | "installed" | "update-available" | "conflict" | "source-missing" | "disabled";
+
+export interface DshExtensionStatus {
+  state: CodexExtensionInstallState;
+  available: boolean;
+  currentVersion: string;
+  installedVersion: string | null;
+  dshHome: string;
+  skillPath: string;
+  configPath: string;
+  launcherPath: string | null;
+  mcpConfigured: boolean;
+  mcpServerName: string;
+  message: string;
+}
 
 export interface CodexExtensionStatus {
   state: CodexExtensionInstallState;
@@ -932,6 +996,8 @@ export interface XinyingApi {
     boundConversation(projectId: string, localProjectId?: string): Promise<PlatformConversation | null>;
   };
   generationCapabilities(mode?: ProjectMode): Promise<GenerationCapabilities>;
+  generationModels: import("./generation-model-catalog").GenerationModelCatalogApi;
+  homeCover: import("./home-cover").HomeCoverApi;
   inspectWebComposer(projectId: string, expectedPlatformUrl: string): Promise<WebComposerInspection>;
   dashboard(options?: { includeLibraries?: boolean }): Promise<DashboardSnapshot>;
   projects: {
@@ -1021,6 +1087,11 @@ export interface XinyingApi {
     discardEditReferences(id: string, requestId: string): Promise<void>;
     reuseState(id: string, requestId: string): Promise<{ batch: GenerationBatch | null; pending: boolean }>;
   };
+  generationProgress: {
+    start(): Promise<AccountGenerationProgress>;
+    stop(): Promise<void>;
+    onChange(listener: (progress: AccountGenerationProgress) => void): () => void;
+  };
   session: {
     status(): Promise<SessionState>;
     openLogin(): Promise<void>;
@@ -1041,6 +1112,16 @@ export interface XinyingApi {
     download(): Promise<AppUpdateState>;
     install(): Promise<AppUpdateState>;
     onStateChange(listener: (state: AppUpdateState) => void): () => void;
+  };
+  dshExtension: {
+    status(): Promise<DshExtensionStatus>;
+    install(): Promise<DshExtensionStatus>;
+    installMobile(): Promise<void>;
+  };
+  mobileAccess: {
+    status: () => Promise<{ ready: boolean; origin: string; error: string | null }>;
+    request: (apiPath: string, method?: string, bodyText?: string) => Promise<{ status: number; ok: boolean; body: string }>;
+    clientBundle: () => Promise<string>;
   };
   codexExtension: {
     status(): Promise<CodexExtensionStatus>;

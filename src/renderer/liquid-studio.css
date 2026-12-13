@@ -1,0 +1,39 @@
+/* Workbench presentation only. Retain original material/parameter controls,
+   upload/review indicators, disclosure state and submission callbacks. */
+@media (min-width: 901px) {
+  :root[data-ui="liquid"] .studio-page { color: var(--ui-ink); }
+  :root[data-ui="liquid"] .studio-page .panel {
+    border-color: var(--ui-line);
+    border-radius: 14px;
+    background: var(--ui-panel);
+    box-shadow: none;
+  }
+  :root[data-ui="liquid"] .studio-page :is(.panel-heading h2, .panel-heading h3, .reference-meta strong) { color: var(--ui-ink); }
+  :root[data-ui="liquid"] .studio-page :is(.panel-heading p, .form-grid label, .form-grid label small, .studio-field-label) { color: var(--ui-muted); }
+  :root[data-ui="liquid"] .studio-page :is(.studio-disclosure, .studio-prompt-panel) { background: transparent; border-radius: 0; }
+  :root[data-ui="liquid"] .studio-page .studio-disclosure { border: 0; border-bottom: 1px solid var(--ui-line); }
+  :root[data-ui="liquid"] .studio-page .studio-prompt-panel { border: 0; }
+  :root[data-ui="liquid"] .studio-page :is(.reference-card, .portrait-reference-card) {
+    border-color: var(--ui-line);
+    border-radius: 12px;
+    background: var(--ui-panel);
+    box-shadow: none;
+  }
+  :root[data-ui="liquid"] .studio-page .portrait-reference-card { border-color: color-mix(in srgb, var(--green) 30%, var(--ui-line)); }
+  :root[data-ui="liquid"] .studio-page :is(.reference-preview, .audio-reference-preview) { background: var(--ui-raised); }
+  :root[data-ui="liquid"] .studio-page .audio-reference-preview { color: var(--ui-accent); }
+  :root[data-ui="liquid"] .studio-page .media-role-chip { color: var(--ui-muted); background: var(--ui-raised); }
+  :root[data-ui="liquid"] .studio-page .material-limit-counter { border-color: var(--ui-line); background: var(--ui-raised); }
+  :root[data-ui="liquid"] .studio-page .material-limit-counter strong { color: var(--ui-ink); }
+  /* Exceeded limits remain errors, not neutral decoration. */
+  :root[data-ui="liquid"] .studio-page .material-limit-counter.over { border-color: var(--ui-danger); background: color-mix(in srgb, var(--ui-panel) 92%, var(--ui-danger)); }
+  :root[data-ui="liquid"] .studio-page .material-limit-counter.over strong { color: var(--ui-danger); }
+  :root[data-ui="liquid"] .studio-page .empty-drop { color: var(--ui-accent); border-color: var(--ui-line); background: var(--ui-panel); }
+  :root[data-ui="liquid"] .studio-page .model-choice.active { color: var(--ui-ink); border-color: var(--ui-accent); background: var(--ui-accent-soft); }
+  :root[data-ui="liquid"] .studio-page .model-choice em { color: var(--ui-accent); background: var(--ui-accent-soft); }
+  :root[data-ui="liquid"] .studio-page .selected-portrait-order > div { border-color: var(--ui-line); background: var(--ui-raised); }
+  :root[data-ui="liquid"] .studio-page .selected-portrait-order span { color: var(--ui-accent); }
+  :root[data-ui="liquid"] .studio-page .selected-portrait-order b { color: var(--ui-ink); }
+  :root[data-ui="liquid"] .studio-page .selected-portrait-order button { color: var(--ui-muted); background: var(--ui-panel); }
+  :root[data-ui="liquid"] .studio-page .button.primary { color: var(--ui-on-accent); background: var(--ui-primary); border-color: var(--ui-primary); }
+}

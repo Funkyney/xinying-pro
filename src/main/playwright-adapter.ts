@@ -367,6 +367,14 @@ function durationMatchesSummary(text: string, duration: number): boolean {
   return Boolean(match && Number(match[1]) === duration);
 }
 
+function aspectMatchesSummary(text: string, aspectRatio: string): boolean {
+  const parts = text.split(/[·|/\n]/).map((item) => item.trim()).filter(Boolean);
+  if (aspectRatio === "自适应") {
+    return parts.some((part) => part === "自适应" || part === "自适应比例" || /^比例[:：]?\s*自适应$/.test(part));
+  }
+  return parts.some((part) => part.includes(aspectRatio)) || text.includes(aspectRatio);
+}
+
 function parseSelectedPortraitCount(text: string): number | null {
   const match = text.match(/已选\s*(\d+)\s*(?:项|个)/);
   if (!match) return null;
@@ -2647,21 +2655,46 @@ export class PlaywrightXinyingAdapter {
 
     const aspectRatio = explicitParameterValue(job, "aspectRatio");
     const resolution = options.draftMode ? "480p" : explicitParameterValue(job, "resolution");
-    for (const value of [aspectRatio, resolution].filter((item): item is string => Boolean(item))) {
-      if ((await toggle.innerText().catch(() => "")).includes(value)) continue;
-      const popover = await openPopover();
-      if (!popover) return { reason: "page-changed", message: "心影参数面板未打开" };
-      const option = popover.getByText(value, { exact: true }).filter({ visible: true }).first();
-      if ((await option.count()) === 0) return { reason: "page-changed", message: `当前模型不支持参数：${value}` };
-      await clickDom(option);
-      await page.waitForTimeout(150);
-      if (!(await toggle.innerText().catch(() => "")).includes(value)) {
-        return { reason: "page-changed", message: `心影未确认参数：${value}` };
+    if (aspectRatio) {
+      const currentSummary = await toggle.innerText().catch(() => "");
+      if (!aspectMatchesSummary(currentSummary, aspectRatio)) {
+        const popover = await openPopover();
+        if (!popover) return { reason: "page-changed", message: "心影参数面板未打开" };
+        // When selecting "自适应" aspect ratio, avoid matching the duration header's "自适应" switch label.
+        const candidates = popover.getByText(aspectRatio, { exact: true }).filter({ visible: true });
+        let option = candidates.first();
+        if (aspectRatio === "自适应") {
+          const count = await candidates.count();
+          for (let i = 0; i < count; i += 1) {
+            const candidate = candidates.nth(i);
+            const hasAdjacentSwitch = (await candidate.locator("xpath=..").locator("[role='switch']").count()) > 0;
+            if (!hasAdjacentSwitch) { option = candidate; break; }
+          }
+        }
+        if ((await option.count()) === 0) return { reason: "page-changed", message: `当前模型不支持参数：${aspectRatio}` };
+        await clickDom(option);
+        await page.waitForTimeout(150);
+        if (!aspectMatchesSummary(await toggle.innerText().catch(() => ""), aspectRatio)) {
+          return { reason: "page-changed", message: `心影未确认参数：${aspectRatio}` };
+        }
+      }
+    }
+    if (resolution) {
+      if (!(await toggle.innerText().catch(() => "")).includes(resolution)) {
+        const popover = await openPopover();
+        if (!popover) return { reason: "page-changed", message: "心影参数面板未打开" };
+        const option = popover.getByText(resolution, { exact: true }).filter({ visible: true }).first();
+        if ((await option.count()) === 0) return { reason: "page-changed", message: `当前模型不支持参数：${resolution}` };
+        await clickDom(option);
+        await page.waitForTimeout(150);
+        if (!(await toggle.innerText().catch(() => "")).includes(resolution)) {
+          return { reason: "page-changed", message: `心影未确认参数：${resolution}` };
+        }
       }
     }
 
     const duration = Number(job.parameters.duration);
-    if (Number.isInteger(duration) && !durationMatchesSummary(await toggle.innerText().catch(() => ""), duration)) {
+    if (Number.isInteger(duration) && (duration === 0 || !durationMatchesSummary(await toggle.innerText().catch(() => ""), duration))) {
       const popover = await openPopover();
       if (!popover) return { reason: "page-changed", message: "心影参数面板未打开" };
       // The parameter popover now also contains smart balance. Only the
@@ -2671,37 +2704,50 @@ export class PlaywrightXinyingAdapter {
       // the separate smart-balance switch in this same popover.
       let adaptive = popover.getByRole("switch", { name: /^自适应(?:时长)?$/ }).first();
       if (!(await adaptive.count())) {
-        const label = popover.getByText("自适应", { exact: true }).first();
-        adaptive = label.locator("xpath=..").locator("[role='switch']").first();
+        const labels = popover.getByText("自适应", { exact: true });
+        const labelCount = await labels.count();
+        for (let i = 0; i < labelCount; i += 1) {
+          const sw = labels.nth(i).locator("xpath=..").locator("[role='switch']").first();
+          if ((await sw.count()) > 0) { adaptive = sw; break; }
+        }
       }
-      if ((await adaptive.count()) > 0 && (await adaptive.getAttribute("aria-checked")) === "true") {
+      const hasAdaptiveSwitch = (await adaptive.count()) > 0;
+      const isAdaptive = async () => hasAdaptiveSwitch && (await adaptive.getAttribute("aria-checked")) === "true";
+      const wantsAdaptive = duration === 0;
+      if (hasAdaptiveSwitch && (await isAdaptive()) !== wantsAdaptive) {
         await adaptive.evaluate(control => {
           const clickable = control.closest(".el-switch") ?? control;
           if (clickable.getAttribute("aria-disabled") !== "true") (clickable as HTMLElement).click();
         });
       }
-      const durationInput = popover.locator("input[role='spinbutton'], .duration-input input").first();
-      if ((await durationInput.count()) === 0) return { reason: "page-changed", message: "找不到心影时长输入框" };
-      const editable = async () => (await durationInput.getAttribute("aria-disabled")) !== "true"
-        && await durationInput.isEditable()
-        && (!(await adaptive.count()) || (await adaptive.getAttribute("aria-checked")) !== "true");
-      const editableDeadline = Date.now() + 3_000;
-      while (!(await editable()) && Date.now() < editableDeadline) await page.waitForTimeout(100);
-      if (!(await editable())) {
-        return { reason: "unknown", message: "心影未确认关闭自适应时长，或当前时长不可编辑；本次未点击生成，请检查原网页时长设置后恢复原任务" };
-      }
-      await durationInput.evaluate((input, nextDuration) => {
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-        setter?.call(input, String(nextDuration));
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-        input.dispatchEvent(new Event("change", { bubbles: true }));
-        input.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
-      }, duration);
-      const confirmed = async () => Number(await durationInput.inputValue()) === duration && durationMatchesSummary(await toggle.innerText(), duration);
-      const confirmationDeadline = Date.now() + 3_000;
-      while (!(await confirmed()) && Date.now() < confirmationDeadline) await page.waitForTimeout(100);
-      if (!(await confirmed())) {
-        return { reason: "unknown", message: `心影未接受时长参数：${duration} 秒；本次未点击生成，请检查原网页参数后恢复原任务` };
+      if (wantsAdaptive) {
+        const deadline = Date.now() + 3_000;
+        while (hasAdaptiveSwitch && !(await isAdaptive()) && Date.now() < deadline) await page.waitForTimeout(100);
+        if (!(await isAdaptive())) return { reason: "page-changed", message: "当前模型未确认开启自适应时长，本次未生成" };
+      } else {
+        const durationInput = popover.locator("input[role='spinbutton'], .duration-input input").first();
+        if ((await durationInput.count()) === 0) return { reason: "page-changed", message: "找不到心影时长输入框" };
+        const editable = async () => (await durationInput.getAttribute("aria-disabled")) !== "true"
+          && await durationInput.isEditable()
+          && !(await isAdaptive());
+        const editableDeadline = Date.now() + 3_000;
+        while (!(await editable()) && Date.now() < editableDeadline) await page.waitForTimeout(100);
+        if (!(await editable())) {
+          return { reason: "unknown", message: "心影未确认关闭自适应时长，或当前时长不可编辑；本次未点击生成，请检查原网页时长设置后恢复原任务" };
+        }
+        await durationInput.evaluate((input, nextDuration) => {
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+          setter?.call(input, String(nextDuration));
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+          input.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
+        }, duration);
+        const confirmed = async () => Number(await durationInput.inputValue()) === duration && durationMatchesSummary(await toggle.innerText(), duration);
+        const confirmationDeadline = Date.now() + 3_000;
+        while (!(await confirmed()) && Date.now() < confirmationDeadline) await page.waitForTimeout(100);
+        if (!(await confirmed())) {
+          return { reason: "unknown", message: `心影未接受时长参数：${duration} 秒；本次未点击生成，请检查原网页参数后恢复原任务` };
+        }
       }
     }
 

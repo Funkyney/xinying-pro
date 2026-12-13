@@ -1,0 +1,204 @@
+{
+  "generator": "offline-visible-lake-motion-v3",
+  "theme": "light",
+  "createdAt": "2026-12-13T18:42:39Z",
+  "method": "Local periodic photographed-water remap, local glints, anchored reflection ripples and travelling illumination on original PNG strands. No AI/API/network.",
+  "sourceComposite": {
+    "path": "src/renderer/assets/floating-logo-lake-flow-day.webp",
+    "sha256": "b68c2c89e15cfeb07dc9611f27f37dc04c54a3676d7703a50ec1a864c5fffdd4"
+  },
+  "sourceLogo": {
+    "path": "src/renderer/assets/dashboard-logo-reference.png",
+    "sha256": "362ddefd73d57d3da8c1467fbf2e0f0f7a8e8ff4aa44d34b6660715ebf37f055",
+    "geometryPreserved": true
+  },
+  "output": {
+    "path": "src/renderer/assets/floating-logo-lake-motion-day.mp4",
+    "sha256": "65a17ae3e9ea9edcafbed5ce73c80bc0e0d17865755cd999e1387741fccee043",
+    "bytes": 6205254,
+    "width": 1600,
+    "height": 668,
+    "fps": 24,
+    "frames": 192,
+    "durationSeconds": 8,
+    "codec": "h264",
+    "pixelFormat": "yuv420p",
+    "audioStreams": 0,
+    "fastStart": true
+  },
+  "motion": {
+    "rawEvidence": {
+      "periodEndpointVsFirst": {
+        "mae_8bit": 0.0,
+        "p99_8bit": 0.0,
+        "max_8bit": 0,
+        "changed_pixel_fraction": 0.0
+      },
+      "lastToFirst": {
+        "mae_8bit": 0.37129459830339323,
+        "p99_8bit": 4.0,
+        "max_8bit": 32,
+        "changed_pixel_fraction": 0.3618834206586826
+      },
+      "penultimateToLast": {
+        "mae_8bit": 0.3709870883233533,
+        "p99_8bit": 4.0,
+        "max_8bit": 27,
+        "changed_pixel_fraction": 0.3615755988023952
+      },
+      "firstToMiddle": {
+        "mae_8bit": 3.2103081337325348,
+        "p99_8bit": 32.0,
+        "max_8bit": 132,
+        "changed_pixel_fraction": 0.5225954341317365
+      },
+      "regionFirstToQuarter": {
+        "lake": {
+          "mae_8bit": 13.483089826839826,
+          "p99_8bit": 52.0,
+          "max_8bit": 145,
+          "changed_pixel_fraction": 0.9996279761904762
+        },
+        "logo": {
+          "mae_8bit": 10.796172638436483,
+          "p99_8bit": 57.0,
+          "max_8bit": 73,
+          "changed_pixel_fraction": 0.8430781758957655
+        },
+        "sky": {
+          "mae_8bit": 0.017431853582554516,
+          "p99_8bit": 1.0,
+          "max_8bit": 3,
+          "changed_pixel_fraction": 0.016699766355140186
+        },
+        "foreground_boat_core": {
+          "mae_8bit": 0.0,
+          "p99_8bit": 0.0,
+          "max_8bit": 0,
+          "changed_pixel_fraction": 0.0
+        }
+      },
+      "previewWidth": 640,
+      "limitations": "Pixel differences prove motion, not beauty or native rendering smoothness. Visual/native review still required."
+    },
+    "periodicTime": "All temporal harmonics are integer multiples of 2*pi*(index % 192)/192; no duplicated final frame",
+    "encodedLastToFirst": {
+      "mae_8bit": 0.953154004491018,
+      "p99_8bit": 6.0,
+      "max_8bit": 31,
+      "changed_pixel_fraction": 0.5174447979041916
+    },
+    "encodedPenultimateToLast": {
+      "mae_8bit": 0.42188279690618763,
+      "p99_8bit": 4.0,
+      "max_8bit": 28,
+      "changed_pixel_fraction": 0.26624812874251497
+    },
+    "encodedFirstToQuarter": {
+      "mae_8bit": 6.281064121756487,
+      "p99_8bit": 49.0,
+      "max_8bit": 167,
+      "changed_pixel_fraction": 0.5400486526946108
+    }
+  },
+  "invariants": [
+    "Original stills and v2 MP4s retained",
+    "No whole-frame camera/scale/translation",
+    "PNG silhouette does not rotate or morph",
+    "Sky, terrain and shoreline fixed",
+    "Soft masks protect photographed people/boats from water distortion",
+    "Static still remains reduced-motion/error fallback"
+  ],
+  "verification": {
+    "evidenceDirectory": "artifacts/visible-lake-motion-20261214/render-h3d7hg1f/day",
+    "renderSeconds": 32.06,
+    "nativePlaybackReviewed": false,
+    "macPlaybackTested": false,
+    "ffprobe": {
+      "streams": [
+        {
+          "index": 0,
+          "codec_name": "h264",
+          "codec_long_name": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+          "profile": "High",
+          "codec_type": "video",
+          "codec_tag_string": "avc1",
+          "codec_tag": "0x31637661",
+          "width": 1600,
+          "height": 668,
+          "coded_width": 1600,
+          "coded_height": 668,
+          "closed_captions": 0,
+          "film_grain": 0,
+          "has_b_frames": 2,
+          "pix_fmt": "yuv420p",
+          "level": 41,
+          "color_range": "tv",
+          "color_space": "bt709",
+          "color_transfer": "bt709",
+          "color_primaries": "bt709",
+          "chroma_location": "left",
+          "field_order": "progressive",
+          "refs": 1,
+          "is_avc": "true",
+          "nal_length_size": "4",
+          "id": "0x1",
+          "r_frame_rate": "24/1",
+          "avg_frame_rate": "24/1",
+          "time_base": "1/24000",
+          "start_pts": 0,
+          "start_time": "0.000000",
+          "duration_ts": 192000,
+          "duration": "8.000000",
+          "bit_rate": "6202864",
+          "bits_per_raw_sample": "8",
+          "nb_frames": "192",
+          "extradata_size": 50,
+          "disposition": {
+            "default": 1,
+            "dub": 0,
+            "original": 0,
+            "comment": 0,
+            "lyrics": 0,
+            "karaoke": 0,
+            "forced": 0,
+            "hearing_impaired": 0,
+            "visual_impaired": 0,
+            "clean_effects": 0,
+            "attached_pic": 0,
+            "timed_thumbnails": 0,
+            "captions": 0,
+            "descriptions": 0,
+            "metadata": 0,
+            "dependent": 0,
+            "still_image": 0
+          },
+          "tags": {
+            "language": "und",
+            "handler_name": "VideoHandler",
+            "vendor_id": "[0][0][0][0]",
+            "encoder": "Lavc59.37.100 libx264"
+          }
+        }
+      ],
+      "format": {
+        "filename": "artifacts/visible-lake-motion-20261214/render-h3d7hg1f/day/floating-logo-lake-motion-day.mp4",
+        "nb_streams": 1,
+        "nb_programs": 0,
+        "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+        "format_long_name": "QuickTime / MOV",
+        "start_time": "0.000000",
+        "duration": "8.000000",
+        "size": "6205254",
+        "bit_rate": "6205254",
+        "probe_score": 100,
+        "tags": {
+          "major_brand": "isom",
+          "minor_version": "512",
+          "compatible_brands": "isomiso2avc1mp41",
+          "encoder": "Lavf59.27.100"
+        }
+      }
+    }
+  }
+}

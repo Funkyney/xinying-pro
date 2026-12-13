@@ -14,6 +14,9 @@ import { verifiedOfficialOptionProperty } from "./verified-generation-options";
 import { officialSelectedMaterials } from "./history-materials";
 import { historySourceMatches } from "../../shared/conversation-history";
 import type { ConversationHistorySource } from "../../shared/contracts";
+import { officialModelAdaptationFailure, officialRequiredModelBodyFailure } from "./model-adaptation-contract";
+import { officialDeclaredFunction, officialEffectiveParameters } from "./model-declaration";
+import { mapOfficialDuration } from "./duration-options";
 
 export interface OfficialContext extends JsonObject {
   context_ref: string;
@@ -74,14 +77,16 @@ export function planOfficialJob(job: Job, context: OfficialContext | null, model
   if (candidates.length > 1) return decline("官方目录无法唯一确认所选视频模型与模式，未任意选择或替换模型");
   const model = candidates[0];
   if (!model?.agent_schema || !model.model_variant) return decline("官方模型目录未给出当前模型/模式的调用契约");
-  const params = model.agent_schema.params ?? {}, slots = model.agent_schema.input_slots ?? [];
+  const adaptationFailure = officialModelAdaptationFailure(model);
+  if (adaptationFailure) return decline(adaptationFailure);
+  const selected = officialSelectedMaterials(job);
+  const hasFirstFrame = ["image-to-video", "first-last-frame"].includes(String(p.mode)) && selected.some(item => item.kind === "image");
+  const params = officialEffectiveParameters(model, hasFirstFrame), slots = model.agent_schema.input_slots ?? [];
   if (!Array.isArray(slots) || !Array.isArray(model.function_list)) return decline("官方模型素材契约不完整");
-  const functions = model.function_list.filter((item: JsonObject) => typeof item.inner_task_type === "string" && model.model_variant.endsWith(`:${item.inner_task_type}`));
-  if (functions.length !== 1) return decline("官方模型未唯一说明当前模式的输入和输出契约");
-  const fn = functions[0];
+  const fn = officialDeclaredFunction(model);
+  if (!fn) return decline("官方模型未唯一说明当前模式的输入和输出契约");
   if (!fn?.inputConfig || !fn.outputConfig) return decline("官方模型未说明输入校验和输出默认值");
   const output = fn.outputConfig;
-  const selected = officialSelectedMaterials(job);
   const hasOrdinaryImage = selected.some(item => item.kind === "image" && !item.portrait && !item.cloud?.officialPortraitId);
   const auditProperty = Object.hasOwn(properties, "auto_portrait_audit") || hasOrdinaryImage
     ? verifiedOfficialOptionProperty(properties, model, "auto_portrait_audit", output.auto_portrait_audit) : undefined;
@@ -95,12 +100,22 @@ export function planOfficialJob(job: Job, context: OfficialContext | null, model
   if (historyFailure) return decline(historyFailure);
   const promptFailure = officialPromptContractFailure(job.promptSnapshot, properties.prompt, slots);
   if (promptFailure) return decline(promptFailure);
-  for (const [key, value] of Object.entries({ aspect: p.aspectRatio === "自适应" ? "adaptive" : p.aspectRatio, resolution: p.resolution, duration: p.duration })) {
+  for (const [key, value] of Object.entries({ aspect: p.aspectRatio === "自适应" ? "adaptive" : p.aspectRatio, resolution: p.resolution })) {
     const spec = params[key];
+    // A control absent from the live declaration is not applicable (for
+    // example first-frame-only aspect). Never insert a guessed default.
+    if (spec === undefined) continue;
     if (!properties[key] || !spec || spec.supported === false || !Array.isArray(spec.options)) return decline(`官方目录未说明 ${key} 的可用值`);
-    const canonical = spec.options.find((option: unknown) => String(option).toLowerCase() === String(value).toLowerCase());
+    const canonical = spec.options.find((option: unknown) => typeof option === "string" || typeof option === "number"
+      ? String(option).toLowerCase() === String(value).toLowerCase() : false);
     if (canonical === undefined) return decline(`官方接口未支持所选 ${key} 参数`);
     body[key] = canonical;
+  }
+  if (params.duration !== undefined) {
+    if (!properties.duration) return decline("官方目录未说明 duration 的可用值");
+    const duration = mapOfficialDuration(params.duration, p.duration);
+    if (!duration.supported) return decline(duration.reason);
+    body.duration = duration.canonical;
   }
   if (!setOfficialBooleanOption(body, "generateAudio", Boolean(p.audioEnabled), params.generateAudio, properties.generateAudio, true)) return decline("官方接口不能确认声音设置等效");
   if (!setOfficialNetworkOption(body, Boolean(p.networkEnabled), model, properties, network.spec)) return decline("当前官方生成接口的联网搜索有效请求映射尚未核实；已保留所选开关");
@@ -115,7 +130,8 @@ export function planOfficialJob(job: Job, context: OfficialContext | null, model
   if (Object.keys((p.inspiration as object) ?? {}).length) return decline("当前官方接口尚不能等效传递灵感镜头");
   const format = params.output_format;
   if (formatProperty && format?.supported && format.options?.includes(p.videoFormat)) body.output_format = p.videoFormat;
-  else if (p.videoFormat !== format?.default && !(p.draftMode && p.videoFormat === "mp4")) return decline("当前官方生成接口不能保证所选视频格式");
+  else if (p.videoFormat !== format?.default && !(p.draftMode && p.videoFormat === "mp4")
+    && !(format?.supported !== true && p.videoFormat === "mp4")) return decline("当前官方生成接口不能保证所选视频格式");
   if (!setOfficialBooleanOption(body, "is_draft", Boolean(p.draftMode), params.is_draft, properties.is_draft)) return decline("官方接口不能等效传递所选样片模式，未采用模型默认值替换");
   if (p.draftMode) {
     if (!properties.is_draft || !params.is_draft?.supported) return decline("官方接口未支持当前模型的样片模式");
@@ -148,7 +164,7 @@ export function planOfficialJob(job: Job, context: OfficialContext | null, model
     if (!setOfficialBooleanOption(body, "auto_portrait_audit", false, output.auto_portrait_audit, auditProperty)) return decline("官方接口不能确认已关闭的图片自动审核设置等效，未采用默认审核替换");
   }
   if (p.mode === "text-to-video" && materials.length) return decline("文生视频任务不能静默带入参考素材");
-  if (!job.promptSnapshot.trim()) return decline("官方通道需要非空提示词");
+  if (!job.promptSnapshot.trim() && slots.find((slot: JsonObject) => slot.slot === "prompt")?.required !== false) return decline("官方通道需要非空提示词");
   for (const item of materials) {
     if (item.value?.material_id && (item.kind === "video" || item.kind === "image" && !audit)
       && !personFreeMaterialIds.has(item.value.material_id)) return decline("历史图片/视频尚无可靠的无人检查记录，请替换为已授权人像或完成官方审核；未把旧任务成功当作授权");
@@ -160,5 +176,6 @@ export function planOfficialJob(job: Job, context: OfficialContext | null, model
     const uploadFailure = officialMaterialUploadFailure(reference, fn.inputConfig[`${item.slot}Validation`]);
     if (uploadFailure) return decline(uploadFailure);
   }
-  return { supported: true, body, materials };
+  const requiredFailure = officialRequiredModelBodyFailure(model, body);
+  return requiredFailure ? decline(requiredFailure) : { supported: true, body, materials };
 }

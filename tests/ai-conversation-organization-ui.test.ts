@@ -103,7 +103,8 @@ describe("director sidebar organization controls", () => {
     store.changeConversationGroup({ action: "create", name: "音乐企划" });
     store.changeConversationGroup({ action: "create", name: "广告企划" });
     await act(async () => root.render(createElement(Harness)));
-    expect(host.querySelector(".ai-history-toolbar")?.nextElementSibling?.className).toBe("ai-history-search");
+    expect(host.querySelector(".ai-conversations-top-row")?.nextElementSibling?.className).toBe("ai-history-search");
+    expect(host.querySelector(".ai-history-toolbar")?.parentElement?.className).toBe("ai-conversations-top-row");
     await act(async () => edit("[aria-label='搜索范围']", "groups"));
     await act(async () => edit("[aria-label='按名称搜索 AI 分组']", "音乐"));
     expect(host.querySelector("[aria-label='分组：音乐企划']")).not.toBeNull();

@@ -98,7 +98,15 @@ export function officialProjectCatalog(items: OfficialMcpProject[], previous: Pl
     const matches = previous.projects.filter(old => old.remoteId === item.projectId
       || generationRequestIdentity(old.homeUrl)?.projectId === item.projectId);
     const bound = locals.filter(local => generationRequestIdentity(local.platformUrl)?.projectId === item.projectId);
-    const localIds = new Set(bound.map(local => local.platformProjectId).filter(Boolean));
+    const rawLocalIds = new Set(bound.map(local => local.platformProjectId).filter(Boolean));
+    // Legacy drafts created before catalog sync defaulted to platformWorkspaceId
+    // "legacy" and platformProjectId <remote projectId>. Treat that fallback id as
+    // compatible with an established catalog binding for the same remote project.
+    const nonLegacyLocalIds = new Set(bound
+      .filter(local => !(local.platformWorkspaceId === "legacy" && local.platformProjectId === item.projectId))
+      .map(local => local.platformProjectId)
+      .filter(Boolean));
+    const localIds = nonLegacyLocalIds.size > 0 ? nonLegacyLocalIds : rawLocalIds;
     const localWorkspaceIds = new Set(bound.map(local => local.platformWorkspaceId).filter(id => id && id !== "legacy"));
     if (matches.length > 1) throw invalid("CATALOG_ALIASES", "同一官方项目对应多个旧目录条目，需要核对映射", diagnostic);
     if (localIds.size > 1 || localWorkspaceIds.size > 1) throw invalid("DRAFT_ALIASES", "同一官方项目的本地草稿存在不同目录绑定，需要核对映射", diagnostic);

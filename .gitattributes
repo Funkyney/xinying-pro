@@ -1,2 +1,18 @@
 # Preserve byte-for-byte upstream content, including its original formatting.
 bundled-skills/** -text -whitespace
+
+# Reviewed hash gates and upstream registry evidence must remain byte-exact on
+# Windows and Unix checkouts; do not rewrite their line endings implicitly.
+/package.json -text
+/package-lock.json -text
+/scripts/** -text
+/scripts/qa/** -text
+/scripts/floating-ui-baseline.mjs -text
+/scripts/ui-liquid-baseline.mjs -text
+/src/renderer/liqui/** -text
+/src/renderer/vendor/** -text
+/public/third-party/** -text
+/vendor/dsh-mobile/** -text
+/prototypes/opensource-suite-20261213/src/components/ui/** -text
+/prototypes/opensource-suite-20261213/src/lib/** -text
+/tests/fixtures/official-generation-*.json -text

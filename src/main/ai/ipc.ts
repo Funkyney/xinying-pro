@@ -21,6 +21,7 @@ import { aiProjectMediaSelectionSchema, aiProjectResultDownloadSchema } from "./
 import { seedanceEvaluationInputSchema } from "./seedance-evaluation";
 import { generationTargetDescription } from "../../shared/ai-generation-target-label";
 import { REFERENCE_FILE_EXTENSIONS } from "../../shared/reference-formats";
+import { resultDownloadName, resultMediaExtension } from "../../shared/download-naming";
 import { AiFullAccessController } from "./full-access";
 import { aiQuickGenerationSchema } from "./quick-generation";
 import { hasAiFullAccess } from "../../shared/ai-access";
@@ -84,7 +85,7 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
     if (hasAiFullAccess(ai.store.getConversation(audio.conversationId).workspace)) return true;
     const sourceLabel = audio.archive ? `历史消息附件副本（不是当前同名文件）\n消息：${audio.archive.messageId}\n附件：${audio.archive.attachmentId}\n归档时间：${audio.archive.createdAt}\n来源原路径：${audio.path}` : `当前源文件：${audio.path}`;
     const result = await dialog.showMessageBox(window, { type: "warning", title: "确认辅助音频转写（可能收费）", message: `转写「${path.basename(audio.path)}」的${audio.completeSource ? "完整第一音轨" : "所选音频区间"}？`,
-      detail: `${sourceLabel}\nSHA-256：${audio.sourceSha256}\n服务：${audio.baseUrl}\n辅助模型：${audio.model}（创作模型仍为gpt-6.1-sol）\n范围：${audio.startSeconds.toFixed(3)}–${audio.endSeconds.toFixed(3)} 秒，实际音频 ${audio.durationSeconds.toFixed(3)} 秒。\n上传：${audio.chunks} 段，总计 ${audio.uploadBytes.toLocaleString()} 字节；每段最多5分钟，约9.6MB。\n\n只上传本地提取的16kHz单声道音轨，不上传视频画面、不上传心影。使用已配置API密钥，独立产生转写服务费用；Pro无法预先核实最终金额。\n转写可能听错，没有词级时间戳；长音频的分段边界可能切开语句。停止不能撤销已发送请求或费用，回执未知不会自动重试。`,
+      detail: `${sourceLabel}\nSHA-256：${audio.sourceSha256}\n服务：${audio.baseUrl}\n辅助模型：${audio.model}（此设置仅用于辅助转写）\n范围：${audio.startSeconds.toFixed(3)}–${audio.endSeconds.toFixed(3)} 秒，实际音频 ${audio.durationSeconds.toFixed(3)} 秒。\n上传：${audio.chunks} 段，总计 ${audio.uploadBytes.toLocaleString()} 字节；每段最多5分钟，约9.6MB。\n\n只上传本地提取的16kHz单声道音轨，不上传视频画面、不上传心影。使用已配置API密钥，独立产生转写服务费用；Pro无法预先核实最终金额。\n转写可能听错，没有词级时间戳；长音频的分段边界可能切开语句。停止不能撤销已发送请求或费用，回执未知不会自动重试。`,
       buttons: ["取消", "仅批准本次音频上传与转写"], defaultId: 0, cancelId: 0, signal });
     assertTranscriptionWindow(); return !signal.aborted && result.response === 1;
   });
@@ -138,6 +139,47 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
   };
   const id = z.string().uuid();
   handle(IPC.aiStatus, () => ai.status());
+  const aiApiProtocolSchema = z.enum(["auto", "openai-completions", "openai-responses", "anthropic-messages", "google-genai"]);
+  const aiSavedModelSchema = z.object({
+    id: z.string().min(1).max(200),
+    label: z.string().max(200).optional(),
+    api: aiApiProtocolSchema.optional(),
+    providerId: z.string().max(80).optional(),
+    baseUrl: z.string().max(2048).optional(),
+    reasoning: z.boolean().optional(),
+    efforts: z.array(z.enum(["none", "minimal", "low", "medium", "high", "xhigh"])).max(10).optional(),
+    contextWindow: z.number().int().min(1).max(10_000_000).optional(),
+    maxTokens: z.number().int().min(1).max(10_000_000).optional(),
+    vision: z.boolean().optional(),
+  }).strict();
+  const aiProviderProfileInputSchema = z.object({
+    id: z.string().max(80).optional(),
+    name: z.string().min(1).max(80),
+    baseUrl: z.string().min(1).max(2048),
+    apiKey: z.string().max(8192).optional(),
+    api: aiApiProtocolSchema,
+    models: z.array(aiSavedModelSchema).max(200).optional(),
+    setActive: z.boolean().optional(),
+  }).strict();
+  const aiQuestionAnswerSchema = z.object({
+    id: z.string().min(1).max(80),
+    selected: z.array(z.string().max(200)).max(10),
+    custom: z.string().max(2000).optional(),
+  }).strict();
+
+  handle(IPC.aiPullModels, (providerId?: unknown) => ai.pullModels(providerId ? z.string().max(80).parse(providerId) : undefined));
+  handle(IPC.aiSelectModel, (model, providerId?: unknown) => ai.selectModel(z.string().min(1).max(200).parse(model), providerId ? z.string().max(80).parse(providerId) : undefined));
+  handle(IPC.aiSaveModels, (models, providerId?: unknown) => ai.saveModels(z.array(aiSavedModelSchema).max(200).parse(models), providerId ? z.string().max(80).parse(providerId) : undefined));
+  handle(IPC.aiSaveProvider, input => {
+    const parsed = aiProviderProfileInputSchema.parse(input);
+    return ai.saveProvider({ id: parsed.id, name: parsed.name, baseUrl: parsed.baseUrl, apiKey: parsed.apiKey, api: parsed.api, models: parsed.models ?? [] });
+  });
+  handle(IPC.aiRemoveProvider, providerId => ai.removeProvider(z.string().min(1).max(80).parse(providerId)));
+  handle(IPC.aiSetEngineMode, mode => ai.setEngineMode(z.enum(["harness", "codex"]).parse(mode)));
+  handle(IPC.aiSetPlanMode, (conversationId, enabled) => ai.setPlanMode(id.parse(conversationId), z.boolean().parse(enabled)));
+  handle(IPC.aiAnswerQuestion, (conversationId, requestId, answers) => ai.answerQuestion(id.parse(conversationId), z.string().min(1).max(120).parse(requestId), answers === null ? null : z.array(aiQuestionAnswerSchema).max(10).parse(answers)));
+  handle(IPC.aiEnqueueMessage, (conversationId, text) => ai.enqueueMessage(id.parse(conversationId), z.string().min(1).max(8000).parse(text)));
+  handle(IPC.aiClearQueue, conversationId => ai.clearQueue(id.parse(conversationId)));
   handle(IPC.aiTranscriptionStatus, () => ai.transcription.status());
   handle(IPC.aiTranscriptionConfigure, enabled => ai.transcription.configure(z.boolean().parse(enabled)));
   handle(IPC.aiAudioTranscribe, (value, input) => ai.transcription.request(id.parse(value), aiTranscriptionInputSchema.parse(input), undefined, assertTranscriptionWindow));
@@ -172,7 +214,7 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
       assertCurrent(); return !signal.aborted && response.response === 1;
     }, file => { assertCurrent(); return shell.trashItem(file); });
   });
-  handle(IPC.aiConfigure, (input) => ai.configure(z.object({ baseUrl: z.string().max(2048), apiKey: z.string().max(8192).optional() }).strict().parse(input)));
+  handle(IPC.aiConfigure, (input) => ai.configure(z.object({ baseUrl: z.string().max(2048), apiKey: z.string().max(8192).optional(), api: aiApiProtocolSchema.optional(), engineMode: z.enum(["harness", "codex"]).optional() }).strict().parse(input)));
   handle(IPC.aiClearKey, () => ai.clearKey());
   handle(IPC.aiTest, () => ai.test());
   handle(IPC.aiApiDiagnostics, () => ai.apiDiagnostics.status());
@@ -339,7 +381,7 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
     if (JSON.stringify(ai.store.getConversation(conversationId).workspace) !== JSON.stringify(grant)) throw new Error("选择附件期间工作区权限已变化，请重新选择");
     return ai.attachments.add(conversationId, selected.filePaths);
   });
-  handle(IPC.aiSend, (input) => ai.send(z.object({ conversationId: id, text: z.string().max(100_000), attachmentIds: z.array(id).max(50).optional(), effort: z.string().max(30).optional(), skillName: z.string().max(80).nullable().optional(), expectedGenerationModelsRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1).optional() }).strict().parse(input)));
+  handle(IPC.aiSend, (input) => ai.send(z.object({ conversationId: id, text: z.string().max(100_000), attachmentIds: z.array(id).max(50).optional(), effort: z.string().max(30).optional(), skillName: z.string().max(80).nullable().optional(), expectedGenerationModelsRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1).optional(), planMode: z.boolean().optional(), model: z.string().max(200).optional(), providerId: z.string().max(80).optional() }).strict().parse(input)));
   handle(IPC.aiQuickGenerate, input => {
     const epoch = quickWindowEpoch;
     return ai.quickGenerate(aiQuickGenerationSchema.parse(input), () => {
@@ -352,13 +394,13 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
     const conversationId = id.parse(value); z.literal(true).parse(confirm);
     if (compactionOperation) throw Error("已有上下文整理确认或操作，请先等待或停止");
     const conversation = ai.store.getConversation(conversationId), status = ai.status(), frame = window.webContents.mainFrame, connectionRevision = ai.connectionRevision();
-    if (!conversation.engineThreadId) throw Error("此对话尚无模型历史，无需整理");
+    if (!conversation.engineThreadId && !(status.engineMode === "harness" && ai.store.get(conversationId).messages.length > 0)) throw Error("此对话尚无模型历史，无需整理");
     const operation = { conversationId, controller: new AbortController() }; compactionOperation = operation;
     try {
       assertTranscriptionWindow();
       const result = await dialog.showMessageBox(window, { type: "question", title: "整理模型上下文",
         message: `整理「${conversation.title}」的模型上下文？`,
-        detail: `服务：${status.baseUrl}\n固定模型：gpt-6.1-sol，不切换模型。\n\n将把此模型对话已有的云端历史交给已配置 API 整理为摘要，会产生模型 API 用量；无法保证每次都更省。摘要可能省略细节，继续时应核对已存方案或创作备忘，完整 Skill 会重新载入。\n本机完整聊天记录、未发送草稿、附件、方案、素材顺序、参数和心影会话均保留。\n不重新读取工作区文件，不上传心影、不授权、不生成，不自动重试。停止不能撤回已经发送的请求或费用。`,
+        detail: `服务：${status.baseUrl}\n当前模型：${status.model}。\n\n将把此模型对话已有的云端历史交给已配置 API 整理为摘要，会产生模型 API 用量；无法保证每次都更省。摘要可能省略细节，继续时应核对已存方案或创作备忘，完整 Skill 会重新载入。\n本机完整聊天记录、未发送草稿、附件、方案、素材顺序、参数和心影会话均保留。\n不重新读取工作区文件，不上传心影、不授权、不生成，不自动重试。停止不能撤回已经发送的请求或费用。`,
         buttons: ["取消", "仅整理当前上下文"], defaultId: 0, cancelId: 0, signal: operation.controller.signal });
       assertTranscriptionWindow();
       if (operation.controller.signal.aborted || result.response !== 1) return;
@@ -583,7 +625,11 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
     try {
       const original = ai.chatGenerations.result(conversationId, submissionId, resultId);
       if (!original.canDownload) throw Error("官方原件尚未就绪，不会下载预览替代");
-      const selected = await dialog.showSaveDialog(window, { title: "下载生成原件", defaultPath: path.basename(original.name).replace(/[<>:\"/\\|?*\x00-\x1f]/g, "_") });
+      const fullResult = ai.chatGenerations.resultRecord?.(conversationId, submissionId, resultId) ?? null;
+      const defaultFileName = fullResult
+        ? resultDownloadName(fullResult, resultMediaExtension(fullResult))
+        : resultDownloadName({ name: original.name, mediaKind: original.mediaKind }, original.mediaKind === "image" ? ".png" : ".mp4");
+      const selected = await dialog.showSaveDialog(window, { title: "下载生成原件", defaultPath: defaultFileName });
       if (selected.canceled || !selected.filePath || window.isDestroyed() || disposed) return null;
       assertTranscriptionWindow();
       return await ai.chatGenerations.download(conversationId, submissionId, resultId, selected.filePath);
@@ -639,6 +685,10 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
     if (single && selected.filePaths.length !== 1) throw new Error("替换素材时请选择一个文件，原素材保持不变");
     if (selected.filePaths.length > 50) throw new Error("一次最多选择50项素材");
     return selected.filePaths.map(file => ai.workspace.generationSource(conversationId, file).path);
+  });
+  handle(IPC.aiVideoReferenceAuthorization, (value, files, startValue) => {
+    if (!ai.generationPlans) throw Error("生成方案服务尚未启用");
+    return ai.generationPlans.videoReferences(id.parse(value), z.array(z.string().min(1).max(2048)).max(50).parse(files), z.boolean().optional().parse(startValue) ?? false);
   });
   const listener = (event: AiEvent) => { if (!window.isDestroyed()) window.webContents.send(IPC.aiEvent, event); };
   ai.on("event", listener);

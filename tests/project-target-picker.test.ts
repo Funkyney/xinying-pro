@@ -124,6 +124,30 @@ describe("topbar exact project and conversation selection", () => {
     } finally { trigger.remove(); }
   });
 
+  it("allows native Escape to cancel a read-only directory refresh just like its close button", async () => {
+    const pending = deferred<unknown>(), sync = vi.fn().mockReturnValue(pending.promise);
+    render({ onSyncCatalog: sync }); await settle();
+    act(() => button("同步心影项目目录").click()); await settle();
+    expect(button("同步心影项目目录").disabled).toBe(true);
+    expect(button("关闭项目与对话选择").disabled).toBe(false);
+    const cancel = new Event("cancel", { cancelable: true });
+    act(() => document.querySelector("dialog")!.dispatchEvent(cancel));
+    expect(cancel.defaultPrevented).toBe(true); expect(close).toHaveBeenCalledOnce();
+    expect(sync).toHaveBeenCalledOnce(); expect(selectProject).not.toHaveBeenCalled(); expect(open).not.toHaveBeenCalled(); expect(before).not.toHaveBeenCalled();
+    await act(async () => pending.resolve(undefined));
+  });
+
+  it("returns focus to a collapsed parent menu summary rather than its hidden trigger", async () => {
+    const parent = document.createElement("details"), summary = document.createElement("summary"), trigger = document.createElement("button");
+    summary.textContent = "更多"; trigger.textContent = "选择项目"; parent.open = true; parent.append(summary, trigger); document.body.append(parent); trigger.focus();
+    try {
+      render(); await settle(); parent.open = false;
+      act(() => root.render(null));
+      expect(document.activeElement).toBe(summary);
+      expect(open).not.toHaveBeenCalled(); expect(before).not.toHaveBeenCalled();
+    } finally { parent.remove(); }
+  });
+
   it("ignores an already dispatched selection if its dialog unmounts", async () => {
     const pending = deferred<Project>(); selectProject.mockReturnValue(pending.promise);
     render(); await settle(); act(() => item("项目 a", ".project-target-projects").click()); await settle();
