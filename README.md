@@ -33,7 +33,7 @@
 
 ## 本地开发
 
-要求：Windows 10/11 或 macOS、Node.js 24 或兼容版本、可访问心影与飞书。
+要求：Windows 10/11 或 macOS、Node.js 24.15 或更新的受支持 LTS 版本、可访问心影与飞书。普通安装版用户不需要自行安装 Node.js。
 
 ```powershell
 npm install
