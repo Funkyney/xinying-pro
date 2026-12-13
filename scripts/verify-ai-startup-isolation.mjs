@@ -62,7 +62,7 @@ async function verify(mode) {
   }
   const calls = { constructors: 0, status: 0, install: 0, update: 0, registered: 0, workerStarts: 0, quitRegistrations: 0,
     bundledSkills: 0, runtimePreparation: 0, windowShows: 0, mobileRegistryInstall: 0, mobileRegistryAttach: 0,
-    mobileStart: 0, dshConstructors: 0, coverProtocol: 0, coverIpc: 0 };
+    mobileStart: 0, dshConstructors: 0, coverProtocol: 0, coverIpc: 0, videoAuthorizationEnable: 0 };
   const pending = [], errors = [], windows = [], startupOrder = [], skillManager = {};
   let manager, quitActions, activity; let rendererQuitCancels = 0;
   class FixtureExtensionManager extends CodexExtensionManager {
@@ -89,7 +89,10 @@ async function verify(mode) {
     loadFile() { startupOrder.push("renderer-load"); return Promise.resolve(); }
     loadURL() { startupOrder.push("renderer-load"); return Promise.resolve(); }
   }
-  class CoreService { recoverInterruptedJobs() {} }
+  class CoreService {
+    videoAuthorizations = { enable() { calls.videoAuthorizationEnable++; } };
+    recoverInterruptedJobs() {}
+  }
   class TypeSafe { pageRecoveryAdvisor() {} recoveryAdvisor() {} }
   class Director {
     skillManager = skillManager;
@@ -177,6 +180,7 @@ async function verify(mode) {
   assert.equal(windows.length, 1); assert.equal(calls.registered, 1); assert.equal(calls.workerStarts, 1); assert.equal(calls.constructors, 1);
   assert.equal(calls.quitRegistrations, 1);
   assert.equal(calls.windowShows, 1);
+  assert.equal(calls.videoAuthorizationEnable, 1);
   assert.deepEqual({ registryInstall: calls.mobileRegistryInstall, registryAttach: calls.mobileRegistryAttach,
     mobileStart: calls.mobileStart, dshConstructors: calls.dshConstructors, coverProtocol: calls.coverProtocol, coverIpc: calls.coverIpc },
   { registryInstall: 1, registryAttach: 1, mobileStart: 1, dshConstructors: 1, coverProtocol: 1, coverIpc: 1 });
