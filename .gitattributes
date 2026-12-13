@@ -9,6 +9,9 @@ bundled-skills/** -text -whitespace
 /scripts/qa/** -text
 /scripts/floating-ui-baseline.mjs -text
 /scripts/ui-liquid-baseline.mjs -text
+# The portable startup proof pins this source byte-for-byte; keep Git's
+# Windows checkout conversion from changing the independently reviewed bytes.
+/src/main/main.ts -text
 /src/renderer/liqui/** -text
 /src/renderer/vendor/** -text
 /public/third-party/** -text
