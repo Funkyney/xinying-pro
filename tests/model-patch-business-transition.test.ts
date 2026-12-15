@@ -6,8 +6,28 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { auditModelPatchBusinessTransition, modelPatchSourceInventory, modelPatchTransitionPath, normalizeModelPatchSourceBytes,
   reviewedModelPatchBeforeCommit, reviewedModelPatchBeforeInventorySha256, reviewedModelPatchManifestSha256,
   verifyModelPatchBusinessSnapshot } from "../scripts/qa/model-patch-business-transition.mjs";
+import { projectMaterialLibraryToReleasedSource, readMaterialLibraryBusinessSnapshot } from "../scripts/qa/material-library-transition-20261216.mjs";
 
-const repository = path.resolve(import.meta.dirname, "..");
+// This suite remains the immutable 1.0.7 stage, not a claim that subsequent
+// authorized repairs are byte-identical to that release. The new independent
+// gate validates ALL current files before reversing only its enumerated delta.
+// The unchanged old verifier then checks every reconstructed historical byte.
+const currentRepository = path.resolve(import.meta.dirname, "..");
+const currentSnapshot = readMaterialLibraryBusinessSnapshot(currentRepository);
+const released = projectMaterialLibraryToReleasedSource(currentSnapshot);
+const repository = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-model-patch-released-mirror-"));
+const historicalManifestBytes = currentSnapshot.evidenceBytes[modelPatchTransitionPath];
+const historicalManifest = JSON.parse(historicalManifestBytes.toString("utf8"));
+const historicalEvidenceNames = [...Object.keys(historicalManifest.preservedEvidence), ...Object.keys(historicalManifest.officialDeclarations)];
+const historicalFiles = { [modelPatchTransitionPath]: historicalManifestBytes,
+  ...Object.fromEntries(historicalEvidenceNames.map(name => [name, currentSnapshot.evidenceBytes[name]])), ...released.sourceBytes };
+for (const [name, bytes] of Object.entries(historicalFiles)) {
+  const file = path.join(repository, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes as Uint8Array);
+}
+afterAll(() => {
+  if (path.dirname(repository) !== os.tmpdir() || !path.basename(repository).startsWith("xinying-model-patch-released-mirror-")) throw Error("Unexpected historical mirror cleanup target");
+  fs.rmSync(repository, { recursive: true, force: true });
+});
 const manifestBytes = fs.readFileSync(path.join(repository, modelPatchTransitionPath));
 const manifest = JSON.parse(manifestBytes.toString("utf8"));
 const sha = (bytes: string | Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -130,7 +150,7 @@ describe("independent 20261215 exact authorized source patch", () => {
     expect(() => modelPatchSourceInventory({ [name]: Buffer.from("test") })).toThrow(/Invalid source inventory path/);
   });
 
-  it("audits the actual repository without writes or reads outside its explicitly scoped files", () => {
+  it("audits the exact independently reconstructed 1.0.7 mirror without writes or out-of-scope reads", () => {
     const allowed = new Set([modelPatchTransitionPath, ...evidenceNames, ...Object.keys(sourceBytes)]);
     const originalRead = fs.readFileSync;
     const read = vi.spyOn(fs, "readFileSync").mockImplementation(((file: any, options: any) => {

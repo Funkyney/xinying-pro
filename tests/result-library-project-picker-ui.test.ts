@@ -56,7 +56,9 @@ it("only synchronizes the already bound conversation on an explicit click", asyn
   const button = host.querySelector("button")!; expect(button.disabled).toBe(false);
   await act(async () => button.click());
   expect(sync).toHaveBeenCalledExactlyOnceWith("bound", "personal");
-  expect(run.mock.calls[0][1]).toContain("当前绑定对话"); expect(bind).not.toHaveBeenCalled();
+  expect(run.mock.calls[0][1]).toBeUndefined(); // Scope-specific feedback is inline, never a blanket success toast.
+  expect(host.querySelector('[role="status"]')?.textContent).toContain("暂无法确认同步范围");
+  expect(status).toHaveBeenCalledTimes(2); expect(bind).not.toHaveBeenCalled();
 });
 
 it.each(["project", "session", "disconnected", "disabled", "connecting", "mismatch", "failed"])("shows neutral cached-only feedback for %s without switching context", async kind => {

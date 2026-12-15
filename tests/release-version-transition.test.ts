@@ -1,12 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { auditReleaseVersionTransition, authorizedReleaseVersion, projectReleaseVersionPackages, reviewedDevelopmentVersion,
   reviewedPackageHashes, reviewedWsSecurityPatch, verifyHistoricalReleaseVersionTransition, verifyReleaseVersionTransition } from "../scripts/qa/release-version-transition.mjs";
 import { projectReleasePatchVersionPackages } from "../scripts/qa/release-patch-version-transition.mjs";
+import { createReviewed107PackageMirror } from "./reviewed-package-history-fixture";
 
-const repository = path.resolve(import.meta.dirname, "..");
+const history = createReviewed107PackageMirror(path.resolve(import.meta.dirname, ".."));
+const repository = history.root; // Preserve the prior release-stage assertions; current 1.0.8 has its own strict gate.
+afterAll(history.cleanup);
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 type Packages = Record<string, Buffer>;
 const readPackages = (): Packages => Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, fs.readFileSync(path.join(repository, name))]));
@@ -140,7 +143,7 @@ describe("immutable reviewed package byte proof", () => {
     expect(() => verifyReleaseVersionTransition({ ...readPackages(), hashes: reviewedPackageHashes })).toThrow(/Exactly the two/);
   });
 
-  it("audits the real files read-only without rewriting historical package or baseline evidence", () => {
+  it("audits exact historical predecessor files read-only without rewriting package or baseline evidence", () => {
     const guards = (["writeFileSync", "appendFileSync", "mkdirSync", "renameSync", "rmSync", "unlinkSync", "copyFileSync"] as const).map(name => vi.spyOn(fs, name).mockImplementation(() => { throw Error("Release audit must remain read-only"); }));
     try {
       const report = auditReleaseVersionTransition(repository);

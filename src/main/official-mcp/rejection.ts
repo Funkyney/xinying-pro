@@ -19,6 +19,7 @@ const reasons = {
   quota: "官方报告额度或余额限制；未再次提交",
   "rate-limit": "官方报告请求限流；未自动重放",
   "workspace-confirmation": "官方要求确认工作区切换；本次未绕过确认或自动重试",
+  dependency: "官方报告接口调用前置条件尚未满足；未自动执行前置操作或提交生成",
 } as const;
 type Reason = keyof typeof reasons;
 const codes: Record<string, Reason> = {
@@ -31,6 +32,7 @@ const codes: Record<string, Reason> = {
   INSUFFICIENT_QUOTA: "quota", QUOTA_EXCEEDED: "quota", INSUFFICIENT_BALANCE: "quota",
   RATE_LIMITED: "rate-limit", RATE_LIMIT_EXCEEDED: "rate-limit", TOO_MANY_REQUESTS: "rate-limit",
   WORKSPACE_SWITCH_REQUIRES_CONFIRMATION: "workspace-confirmation",
+  API_DEPENDENCY_UNMET: "dependency",
 };
 
 /** Bounded, non-persistent projection. No raw response, message, ID or URL leaves

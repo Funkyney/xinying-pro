@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-material-library-release-version-transition",
+  "reviewedOn": "2026-12-16",
+  "authorization": "After reviewing the material-library repair, the user explicitly requested local replacement, pushing and updating. This separate 1.0.8 release stage permits only the three root package-version tokens and release of the exact independently verified material repair. It does not rewrite the prior repair-only approval, historical source evidence or dependency/security policy, nor authorize paid generation or identity changes.",
+  "fromVersion": "1.0.7",
+  "releaseVersion": "1.0.8",
+  "authorizedTokens": {
+    "package.json": [["version"]],
+    "package-lock.json": [["version"], ["packages", "", "version"]]
+  },
+  "previous": {
+    "manifestPath": "scripts/qa/release-patch-version-transition-20261215.json",
+    "manifestSha256": "bc10546652a3652675687d4b500d92ba0abb5cce71f5766f315eeaefc212f5b1",
+    "verifierPath": "scripts/qa/release-patch-version-transition.mjs",
+    "verifierSha256": "f561861534a82342c2e9d34be49377613b277b368db58943dc06674f7f136e44",
+    "packages": {
+      "package.json": "00056de729fdcd2c16e42674a15718e0873b392ef3b92c8118b95b120ccab3e8",
+      "package-lock.json": "1be6b36e9e07519dbf15e23bff621ad97aa8574f08f9f122404c86788603ce3b"
+    }
+  },
+  "security": {
+    "manifestPath": "scripts/qa/security-dependency-transition-20261214.json",
+    "manifestSha256": "a9c91fd69a7e8f7751746f58a6bfd8637dd889b15b41fe55f894430c75460dd6",
+    "verifierPath": "scripts/qa/security-dependency-transition.mjs",
+    "verifierSha256": "171f6ae2c9b6376d1733efa5a7887ed3259f0768846eb7b71e4cd71b53731e8b"
+  },
+  "sourceRepair": {
+    "manifestPath": "scripts/qa/material-library-transition-20261216.json",
+    "manifestSha256": "76553f062587f410771ca57ff5980e2345f17570d88fdff53e8c0e9bea4596b4",
+    "verifierPath": "scripts/qa/material-library-transition-20261216.mjs",
+    "verifierSha256": "58a65d8608c332c532227eb76b7d704f39e30ffd69c6a442f3b1eb6167c23aad",
+    "sourceInventorySha256": "b1d18439c1441b5e62179e0faca58eac9878899864f7cf9555899e32c91f75bb",
+    "sourceFileCount": 540,
+    "historicalRepairStageReleaseApproval": false
+  },
+  "current": {
+    "packages": {
+      "package.json": "c27870fe1c8683bf50ce0d5ce5bb3553a12cce927eb997c6bf47773e9b68eb2c",
+      "package-lock.json": "b6b0f1354b7b5e8bc51015a3bcd0e60ddd4ee2175e62d6d8e09052bdb7c058a1"
+    },
+    "installationAndPublicationAuthorized": true,
+    "dependencyOrBuildPolicyChangesAuthorized": false
+  }
+}

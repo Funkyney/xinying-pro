@@ -1,13 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { auditCurrentReleasePackageTransition, authorizedPatchReleaseVersion, projectReleasePatchVersionPackages,
   releasePatchVersionTransitionPath, reviewedReleasePatchManifestSha256, verifyCurrentReviewedReleasePackageManifest,
   verifyReleasePatchVersionTransition } from "../scripts/qa/release-patch-version-transition.mjs";
 import { securityDependencyTransitionPath, verifySecurityDependencyTransition } from "../scripts/qa/security-dependency-transition.mjs";
+import { createReviewed107PackageMirror } from "./reviewed-package-history-fixture";
 
-const repository = path.resolve(import.meta.dirname, "..");
+const history = createReviewed107PackageMirror(path.resolve(import.meta.dirname, ".."));
+const repository = history.root; // Exact historical 1.0.7 bytes, independently projected from approved 1.0.8.
+afterAll(history.cleanup);
 type Packages = Record<string, Buffer>;
 const readPackages = (): Packages => Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, fs.readFileSync(path.join(repository, name))]));
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -99,7 +102,7 @@ describe("exact 1.0.7 patch version stage without reapproving old dependencies",
     } finally { read.mockRestore(); }
   });
 
-  it("audits actual inputs read-only while pinning the old verifier and manifest", () => {
+  it("audits the exact reconstructed 1.0.7 inputs read-only while pinning the unchanged verifier and manifest", () => {
     const guards = (["writeFileSync", "appendFileSync", "mkdirSync", "renameSync", "rmSync", "unlinkSync", "copyFileSync"] as const)
       .map(name => vi.spyOn(fs, name).mockImplementation(() => { throw Error("Patch audit must remain read-only"); }));
     try {

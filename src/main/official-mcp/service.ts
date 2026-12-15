@@ -31,6 +31,8 @@ import { officialMaterialDetailContractFailure, resolveOfficialUploadedMaterial 
 import { officialCreatePlanningContract } from "./documented-history";
 import { requiredVerifiedOptionReadback, verifiedOptionReadbackFailure } from "./verified-generation-options";
 import { readOfficialMaterialLibrary } from "./material-library";
+import { inspectOfficialMaterialPageProtocol } from "./material-list-protocol";
+import { readOfficialSessionMaterialMembership } from "./session-material-membership";
 import { findOfficialProjectMaterial } from "./project-material-membership";
 import { OfficialHistoryBindings } from "../../core/official-history-bindings";
 import { localOfficialHistoryEntry, parseOfficialCreationSnapshot, parseOfficialHistoryPage } from "./conversation-history";
@@ -86,6 +88,8 @@ export class OfficialMcpService {
   private readonly directoryChoices = new Map<string, { project: OfficialMcpProject; at: number }>();
   private readonly capabilityChoices = new Map<string, { apiCode: string; at: number; stamp: string }>();
   private readonly pendingResultReads = new Map<string, Promise<PlatformResult[]>>();
+  private resultLibraryFeedback: { stamp: string; platformUrl: string; platformProjectId: string; platformWorkspaceId: string;
+    value: NonNullable<OfficialMcpStatus["resultLibrarySync"]> } | undefined;
   private readonly pendingHistoryReads = new Map<string, Promise<ConversationHistoryPage>>();
   private readonly pendingModelReads = new Map<string, Promise<GenerationCapabilities>>();
   private readonly reconciler: OfficialSubmissionReconciler;
@@ -218,9 +222,19 @@ export class OfficialMcpService {
       try { current = modelInspectionStamp(this.service.getProject(this.contractInspection.model.localProjectId)); } catch { /* Deleted draft. */ }
       if (current !== this.modelInspectionSource) delete this.contractInspection.model;
     }
+    let resultLibrarySync: OfficialMcpStatus["resultLibrarySync"];
+    if (connected && !this.oauth.connecting && context?.mode === "capability" && this.resultLibraryFeedback) {
+      try {
+        const feedback = this.resultLibraryFeedback, project = this.service.getProject(feedback.value.projectId);
+        if (feedback.stamp === this.capabilityStamp(context) && project.platformUrl === feedback.platformUrl
+          && project.platformProjectId === feedback.platformProjectId && project.platformWorkspaceId === feedback.platformWorkspaceId)
+          resultLibrarySync = { ...feedback.value };
+      } catch { /* A deleted/rebound project cannot keep a stale sync notice. */ }
+    }
     return { connected, connecting: this.oauth.connecting, enabled: this.read(ENABLED_KEY, true),
       secureStorageAvailable: this.oauth.store.available(), runtimeAvailable: this.runtimeSetup ? this.runtimeSetup.phase === "ready" : await this.runtime.available(), busy: this.busy,
       ...(this.runtimeSetup ? { runtimeSetup: { ...this.runtimeSetup } } : {}),
+      ...(resultLibrarySync ? { resultLibrarySync } : {}),
       accountLabel: this.accountLabel, projectName: context?.project_name ?? "", remoteProjectId: context?.project_id ?? "", sessionId: context?.avp_session_id ?? "", lastRoute: this.lastRoute,
       ...(connected && !this.oauth.connecting && this.contextMismatch && context?.project_id === this.contextMismatch.expected.projectId
         && context?.avp_session_id === this.contextMismatch.expected.sessionId && (context?.mode ?? null) === this.contextMismatch.expected.mode
@@ -1266,6 +1280,26 @@ export class OfficialMcpService {
     while (this.docs.size > 128) this.docs.delete(this.docs.keys().next().value!);
     return data;
   }
+  /** Read-side contract recovery only. A stale declaration may be refreshed
+   * once in the SAME scope; unchanged/unsupported declarations still fail.
+   * Never replay an upload, review, CREATE or a wrong-identity response. */
+  private async withFreshReadDocument<T>(code: string, context: OfficialContext, assertCurrent: () => void,
+    read: <V>(action: () => Promise<V>) => Promise<V>, action: (document: JsonObject) => Promise<T>): Promise<T> {
+    const document = await read(() => this.apiDocs(code, context));
+    try { return await action(document); }
+    catch (error) {
+      const reason = error instanceof AppError && error.details && typeof error.details === "object" ? (error.details as JsonObject).reason : undefined;
+      const stale = error instanceof AppError && (code === "t2v_session_task_query" ? error.code === "OFFICIAL_SESSION_MATERIAL_CONTRACT"
+        : code === "material_list" && (["OFFICIAL_LIBRARY_CONTRACT_CHANGED", "RESULT_HISTORY_CONTRACT"].includes(error.code)
+          || error.code === "OFFICIAL_LIBRARY_INVALID" && ["素材接口契约已变化", "分页字段不完整"].includes(reason)));
+      if (!stale) throw error;
+      assertCurrent();
+      const fresh = await read(() => this.apiDocs(code, context, true));
+      assertCurrent();
+      if (JSON.stringify(document) === JSON.stringify(fresh)) throw error;
+      return action(fresh);
+    }
+  }
   private portraitLibraryScope(projectId: string, sharedSpaceRead = false) {
     if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影，再处理人像库");
     if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，请稍后处理人像库");
@@ -1446,10 +1480,10 @@ export class OfficialMcpService {
     };
     const read = <T>(action: () => Promise<T>) => this.backgroundRead("HISTORY", assertCurrent, action);
     const context = await read(() => this.capabilityContext(stamp));
-    const document = await read(() => this.apiDocs("material_list", context));
-    const member = await findOfficialProjectMaterial({ document, projectId: context.project_id, materialId: material.materialId,
-      mediaKind: result.mediaKind, assertCurrent,
-      query: body => read(() => this.api("material_list", body, context, assertCurrent)) });
+    const member = await this.withFreshReadDocument("material_list", context, assertCurrent, read,
+      document => findOfficialProjectMaterial({ document, projectId: context.project_id, materialId: material.materialId,
+        mediaKind: result.mediaKind, assertCurrent,
+        query: body => read(() => this.api("material_list", body, context, assertCurrent)) }));
     const detailDoc = await read(() => this.apiDocs("material_detail", context));
     const failure = officialMaterialDetailContractFailure(detailDoc, material.materialId, `${result.mediaKind}/x-official-material`);
     if (failure) throw new AppError("RESULT_HISTORY_CONTRACT", failure);
@@ -1494,12 +1528,39 @@ export class OfficialMcpService {
   private async readResultsWhenIdle(project: Project, source: PlatformResultSource, stamp: string, assertCurrent: () => void): Promise<PlatformResult[]> {
       const read = <T>(action: () => Promise<T>) => this.backgroundRead("LIBRARY", assertCurrent, action);
       const context = await read(() => this.capabilityContext(stamp));
-      const document = await read(() => this.apiDocs("material_list", context));
-      const remote = await readOfficialMaterialLibrary({ project, context, source, document,
-        previous: this.service.listResults(project.id), assertCurrent,
-        query: body => read(() => this.api("material_list", body, context, assertCurrent)) });
+      let localOnly = false;
+      let expectedSessionMaterials: number | undefined;
+      if (this.resultLibraryFeedback?.value.projectId === project.id && this.resultLibraryFeedback.value.source === source) this.resultLibraryFeedback = undefined;
+      const remote = await this.withFreshReadDocument("material_list", context, assertCurrent, read, async document => {
+        let sessionMaterials;
+        if (source === "personal" && inspectOfficialMaterialPageProtocol(document)) {
+          try { sessionMaterials = await this.withFreshReadDocument("t2v_session_task_query", context, assertCurrent, read,
+            historyDocument => readOfficialSessionMaterialMembership({ document: historyDocument, context, assertCurrent,
+              query: body => read(() => this.api("t2v_session_task_query", body, context, assertCurrent)) })); }
+          catch (error) {
+            const failure = error instanceof AppError ? (error.details as JsonObject | undefined)?.officialFailure : undefined;
+            // The gateway can explicitly require CREATE before this deprecated
+            // history query. Never perform paid work to unlock a read, and never
+            // substitute the whole project for the missing conversation filter.
+            if (!(error instanceof AppError) || error.code !== "OFFICIAL_MCP_REJECTED"
+              || failure?.stage !== "blue_exec_api" || failure?.reason !== "dependency" || failure?.serverCode !== "API_DEPENDENCY_UNMET") throw error;
+            assertCurrent(); localOnly = true; return [];
+          }
+          expectedSessionMaterials = sessionMaterials.size;
+        }
+        return readOfficialMaterialLibrary({ project, context, source, document, sessionMaterials,
+          previous: this.service.listResults(project.id), assertCurrent,
+          query: body => read(() => this.api("material_list", body, context, assertCurrent)) });
+      });
       assertCurrent();
-      return this.service.syncPlatformResults(project.id, remote, source, { authoritative: false, exactOriginalUrls: true });
+      const results = this.service.syncPlatformResults(project.id, remote, source, { authoritative: false, exactOriginalUrls: true });
+      const missing = expectedSessionMaterials === undefined ? 0 : Math.max(0, expectedSessionMaterials - remote.length);
+      this.resultLibraryFeedback = { stamp, platformUrl: project.platformUrl, platformProjectId: project.platformProjectId,
+        platformWorkspaceId: project.platformWorkspaceId, value: { projectId: project.id, source, state: localOnly ? "local-only" : missing ? "partial" : "complete",
+          message: localOnly ? "本机已确认结果已刷新；官方当前会话不允许读取远端历史，可在全员项目素材库查看，原缓存保留。"
+            : missing ? `已刷新 ${remote.length} 项可读取的对话素材；另有 ${missing} 项未在项目素材库返回，原结果和标记保留。`
+            : source === "personal" ? "当前对话生成素材已同步，其他对话的已有结果保留。" : "项目全员图片与视频已同步。" } };
+      return results;
   }
   /** Local accepted receipts remain readable when either remote history channel
    * is unavailable. This does not verify a live binding or acquire busy/network

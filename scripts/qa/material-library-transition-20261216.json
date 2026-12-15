@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "kind": "authorized-material-library-business-transition",
+  "reviewedOn": "2026-12-16",
+  "authorization": "The user explicitly authorized repairing the official material-library sync and re-edit read failure. This proof is limited to declared read protocols, exact session membership, atomic caching and concise sync feedback; it grants no paid generation, identity change, installation, push, release or publication.",
+  "authorizationCategories": {
+    "atomic-material-sync": "Preserve exact original URLs, favorites and clip markers; complete and scope-check every required read before an atomic non-authoritative cache merge.",
+    "declared-page-protocol": "Support the explicitly documented numeric-page material protocol while preserving the legacy cursor reader and complete request constraints.",
+    "exact-material-membership": "Prove project membership from the exact returned official material ID before reading an item detail for re-edit.",
+    "scoped-session-membership": "Associate personal results only with declared output material IDs from the exact current project and conversation history; never broaden personal scope to all project assets.",
+    "sync-feedback": "Classify read failures and show concise actionable sync status while preserving existing cache and generation controls."
+  },
+  "before": {
+    "commit": "57798078b8bf2eb752809ca9757d97f1d83b2d34",
+    "version": "1.0.7",
+    "sourceFileCount": 538,
+    "sourceInventorySha256": "a8467e4dbe1f83a5dd2c81ab828b78b8e8a4122b89c60ed993fa6b6055796852",
+    "fixturePath": "tests/fixtures/material-library-before-20261216.json",
+    "fixtureSha256": "0c94e1fa96906da6da17a71f849285cdf0f4dca57d084de206c9b1b1c0872790",
+    "provenance": "The complete 1.0.7 inventory is derived from the immutable previous manifest; changed original bytes come only from git show of the fixed released commit."
+  },
+  "changed": {
+    "src/main/official-mcp/material-library.ts": {
+      "beforeSha256": "90c428344b0e22ffe3bec0776c8fbcebee1b96cb87143790bcfa1557b994b0f8",
+      "afterSha256": "64d733337380a7822d8cdd838248d68ec345b2631aea98dc9f2807a89ea3aaef",
+      "category": "atomic-material-sync",
+      "reason": "Read the currently declared material pagination without weakening the existing cursor path; preserve exact originals, local marks and atomic cache updates."
+    },
+    "src/main/official-mcp/project-material-membership.ts": {
+      "beforeSha256": "d1a826aaeac4e13b5d9d3c9341b1164b3a9cb642b12346f0772ad54ae22345f8",
+      "afterSha256": "6e81dcd9b82b0c90a0516b96ade5e98c830ef930b17cc0bfe494e858fdef61a6",
+      "category": "exact-material-membership",
+      "reason": "Locate re-edit materials by exact project-scoped official identifiers across documented numeric pages without inferring membership from order, names or URLs."
+    },
+    "src/main/official-mcp/rejection.ts": {
+      "beforeSha256": "e1877da9807e72d7e194fd4a93a47ea02915d3e477f48935ab12304b2046ebef",
+      "afterSha256": "0b0c3b933cf21794d25aa371e32db64aa87da1a01b4cb170f3556cb85ba35047",
+      "category": "sync-feedback",
+      "reason": "Distinguish the official material read contract rejection from generation failure so bounded document refresh applies only to a known read-side incompatibility."
+    },
+    "src/main/official-mcp/service.ts": {
+      "beforeSha256": "a9748f4c53ce2f8feb2881eb8b0a5e2a53346306a0eb84f587665a113658ab78",
+      "afterSha256": "b422fdba52f872e226bb0e33877f8fbfed35bbb731a1dbcf2bb3e9b844694e92",
+      "category": "atomic-material-sync",
+      "reason": "Refresh an incompatible material read declaration once in the existing context and associate personal results only through exact session material identifiers before one atomic commit."
+    },
+    "src/renderer/components/ResultLibrarySync.tsx": {
+      "beforeSha256": "69b8e8d0c5f579a6b0ac189a7f1af50aa9a9e21b2b293e893af427ddbcc9292f",
+      "afterSha256": "2ed743bce127e7c577b32cc05c2a549ac1bc47ae6eb8001c005ede666e1dfb2c",
+      "category": "sync-feedback",
+      "reason": "Show concise actionable sync feedback that explicitly retains prior results without hiding an incomplete refresh or changing generation and project binding controls."
+    },
+    "src/shared/contracts.ts": {
+      "beforeSha256": "825ac9d3e02ad5b69b77ffddc27444b40f06829c87f79393c92e2aa431ecca81",
+      "afterSha256": "17c969658acb93e5f608644de90c5dd01e653459c59143450d29d335532a6856",
+      "category": "sync-feedback",
+      "reason": "Represent read-side result synchronization feedback using the existing shared boundary without altering model parameters, generation submission, identity or task state."
+    }
+  },
+  "added": {
+    "src/main/official-mcp/material-list-protocol.ts": {
+      "afterSha256": "e434522631f29a62bbf14a667fb74c12f1c51655062d0d4b8d365e168981843d",
+      "category": "declared-page-protocol",
+      "reason": "Identify only the documented root or data-wrapped numeric-page protocol, retain complete request validation and validate every consumed page field without guessed aliases."
+    },
+    "src/main/official-mcp/session-material-membership.ts": {
+      "afterSha256": "0cb285ca33bc3bfe182d21c94dc533ef2c4d05b6f9dc701b82115ca3bc06dc0f",
+      "category": "scoped-session-membership",
+      "reason": "Read exact project and session history to obtain all declared result material IDs, with bounded strictly progressing pagination and no filename, URL or positional identity guesses."
+    }
+  },
+  "removed": [],
+  "preservedEvidence": {
+    "scripts/floating-ui-baseline.mjs": "e95106984e9f6688780a956b9a7b659880175e9e1889d81a273f7cb23638fb46",
+    "scripts/qa/model-adaptation-business-transition.mjs": "c81e6591245bcefe9e7bf0116a7c2606c9e4ea600da496f50283a9439e11b15a",
+    "scripts/qa/model-adaptation-transition-20261214.json": "76415d7fbc7602a8e62550c81cfe0baf4358c7bab7897df4d507f8aa65c52a28",
+    "scripts/qa/model-patch-business-transition-20261215.json": "85c7ff83ceff466849c217f4a305fbe38e04e744880687dade85e80db1957f61",
+    "scripts/qa/model-patch-business-transition.mjs": "6a4363ecf7abb25ca1483010b06800c6211c6902afc1d029103969744c539d37",
+    "scripts/qa/opensource-ui-audit.mjs": "e58b7846c290d6d45487f6d9b1ef111a05687bb8965f2f662e9f6f28f44afa96",
+    "scripts/qa/ui-authorized-business-transition.mjs": "0438b037147286e91894aa5c1edfe5e2b2dd90a77ff5f96fe21af5acb8694af4",
+    "scripts/qa/ui-models-covers-transition-20261214.json": "79374be077960458dd12da527a46556e6c34bf5c31a8508abc562f1b5156f784",
+    "scripts/qa/ui-window-presentation-contract.mjs": "f8c05fbe4661c4f7c3fb9e9a8f864e6815ce8a66883ba3cc866011853de44a32",
+    "scripts/ui-liquid-baseline.mjs": "e80b2a426324b6dcd41a43fee2692c0eb34374d40cd816f45fb23248d2d21f50",
+    "tests/fixtures/official-generation-create-20261214.json": "be7eea2c37d3cc06522d946fa5a62f5d2f6c35d4fc97edee0b7d666025709dc3",
+    "tests/fixtures/official-generation-create-20261215.json": "896f415c366d5523145352b490a41ee904375e45832053fd17dbf2f33ff243a6",
+    "tests/fixtures/official-generation-models-20261214.json": "744e235340ed0dba10cef7c804d0c3670408fc3ec8b078ba7462d4e0a94ae74b",
+    "tests/fixtures/official-generation-models-20261215.json": "ac3d78646d3e4222cd470296fcf7c5d315b14db67dbefdb34f40babaa39e7e9c",
+    "tests/fixtures/official-generation-upload-20261214.json": "9061a7999ca4d8d70d7abd0a9c7827e07b942d0e829c34c9746377f4d098b79e"
+  },
+  "officialDeclarations": {
+    "tests/fixtures/official-material-list-20261216.json": "74bd3148d93cece08fb4e00cd17186e035ab50b06a2b7d36e244992e2decd539",
+    "tests/fixtures/official-session-material-membership-20261216.json": "4fe82f7cfc7792ec0b375e09dbd9ad352f504b7ecfafd4c127a7d929cd85255f"
+  },
+  "after": {
+    "packageVersion": "1.0.7",
+    "sourceFileCount": 540,
+    "sourceInventorySha256": "b1d18439c1441b5e62179e0faca58eac9878899864f7cf9555899e32c91f75bb",
+    "releaseApproved": false
+  },
+  "boundaries": {
+    "generationOrUploadPerformed": false,
+    "identityOrContextChanged": false,
+    "packageOrVersionChanged": false,
+    "userDataRead": false,
+    "installationOrPublicationApproved": false
+  }
+}

@@ -19,3 +19,6 @@ bundled-skills/** -text -whitespace
 /prototypes/opensource-suite-20261213/src/components/ui/** -text
 /prototypes/opensource-suite-20261213/src/lib/** -text
 /tests/fixtures/official-generation-*.json -text
+/tests/fixtures/official-material-list-20261216.json -text
+/tests/fixtures/official-session-material-membership-20261216.json -text
+/tests/fixtures/material-library-before-20261216.json -text

@@ -1,0 +1,660 @@
+{
+  "api_code": "t2v_session_task_query",
+  "api_name": "心影生成查询",
+  "api_type": "query",
+  "http_method": "GET",
+  "operation": "query",
+  "description": "查询心影生成会话下的生图/生视频任务状态与结果（按会话聚合）。可传 check_event_ids 轮询指定未完成任务，输出各任务 status 与产出。每条记录的 event_id 即该会话生成事件的自增主键；Seedance 2.5 样片记录另带 current_draft_valid（7 天内有效），转 1080p 正式片时用其 base_task_id（即 task_status_query 返回的 task_id）作为 t2v_session_task_create 的 original_task_id，并传 is_final_from_draft=true。优先用 task_status_query。",
+  "request_schema": {
+    "type": "object",
+    "properties": {
+      "project_id": {
+        "type": "string",
+        "description": "项目ID",
+        "x-param-in": "query"
+      },
+      "avp_session_id": {
+        "type": "string",
+        "description": "avp会话ID",
+        "x-param-in": "query"
+      },
+      "event_id": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "事件ID游标，返回小于该ID的记录，防重上滑",
+        "x-param-in": "query"
+      },
+      "around_event_id": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "定位模式:返回该事件ID前后各一半(共PAGE_SIZE条)的记录,定位事件一定在结果内,用于点击通知等场景跳转定位;传入时忽略event_id和after_event_id",
+        "x-param-in": "query"
+      },
+      "after_event_id": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "向下加载:返回该事件ID之后的记录(比它新的PAGE_SIZE条,按时间正序),供定位后向下滚动补拉;传入时忽略event_id",
+        "x-param-in": "query"
+      },
+      "check_event_ids": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "指定需要检查的事件ID列表，支持轮询未完成任务，支持逗号分隔，如20616,20617",
+        "x-param-in": "query"
+      },
+      "only_show_success": {
+        "type": "boolean",
+        "description": "是否只返回成功(SUCCESS)的记录;开启后翻页/定位/has_more_before/has_more_after 均按成功记录口径计算;轮询模式(check_event_ids)下同样只返回成功的",
+        "default": false,
+        "x-param-in": "query"
+      }
+    },
+    "required": [
+      "project_id",
+      "avp_session_id"
+    ]
+  },
+  "response_schema": {
+    "properties": {
+      "code": {
+        "type": "integer",
+        "description": "返回状态码（0：成功，10001：系统内部错误，10002：数据库错误，10003：请求参数错误，10004：数据不存在）",
+        "default": 0
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "success",
+          "fail"
+        ],
+        "description": "接口调用状态信息",
+        "default": "success"
+      },
+      "message": {
+        "type": "string",
+        "description": "返回副加描述信息",
+        "default": ""
+      },
+      "data": {
+        "anyOf": [
+          {
+            "properties": {
+              "project_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "项目ID"
+              },
+              "avp_session_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "AVP会话ID"
+              },
+              "grouped_records": {
+                "items": {
+                  "properties": {
+                    "event_id": {
+                      "type": "integer",
+                      "description": "该会话generation流的事件ID(自增,时间正序)。around_event_id/after_event_id/event_id三个翻页/定位参数的游标均基于此值"
+                    },
+                    "avp_event_id": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "事件关联ID(字符串形式,兼容旧前端)"
+                    },
+                    "task_create_parmas": {
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "创建任务时的请求入参快照(原样)"
+                    },
+                    "txt2img_result": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "create_time": {
+                              "anyOf": [
+                                {},
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "任务创建时间"
+                            },
+                            "prompt": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "生图提示词"
+                            },
+                            "action": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "动作类型"
+                            },
+                            "run_mode": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "运行模式"
+                            },
+                            "input_params": {
+                              "anyOf": [
+                                {
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "生成入参快照"
+                            },
+                            "result": {
+                              "anyOf": [
+                                {
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "生成结果（images 数组；有附件时另含 attachments 数组，元素包含 material_id、material_name、material_type、vlc_url）"
+                            },
+                            "err_msg": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "失败原因,成功时为空"
+                            },
+                            "model": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "模型标识"
+                            },
+                            "material_ids": {
+                              "anyOf": [
+                                {
+                                  "items": {
+                                    "type": "integer"
+                                  },
+                                  "type": "array"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "产出图片素材 ID 列表，不含附件"
+                            },
+                            "image_task_id": {
+                              "anyOf": [
+                                {},
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "图片任务ID"
+                            },
+                            "image_index": {
+                              "anyOf": [
+                                {},
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "图片索引"
+                            },
+                            "gen_task_id": {
+                              "anyOf": [
+                                {},
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "生成任务ID"
+                            },
+                            "base_task_status": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "任务状态: NEW/WAITING/PROCESSING/SUCCESS/FAIL"
+                            },
+                            "base_task_id": {
+                              "anyOf": [
+                                {
+                                  "type": "integer"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "底层任务ID(base_task.task_id)"
+                            },
+                            "is_support_second": {
+                              "anyOf": [
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "是否支持视频化(二次生成)"
+                            }
+                          },
+                          "type": "object",
+                          "description": "文生图任务结果(字段与 _normalize_txt2img 输出对齐)"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "文生图结果(该记录为图任务时有值)"
+                    },
+                    "img2video_result": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "create_time": {
+                              "anyOf": [
+                                {},
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "任务创建时间"
+                            },
+                            "prompt": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "生视频提示词"
+                            },
+                            "image": {
+                              "anyOf": [
+                                {},
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "首帧参考图"
+                            },
+                            "image_tail": {
+                              "anyOf": [
+                                {},
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "尾帧参考图"
+                            },
+                            "detail_task_type": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "细分任务类型"
+                            },
+                            "input_params": {
+                              "anyOf": [
+                                {
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "生成入参快照"
+                            },
+                            "result": {
+                              "anyOf": [
+                                {
+                                  "type": "object"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "生成结果(videos数组,元素含素材信息cdn_url/post_cdn_url/sprites_cdn_url/second_start等)"
+                            },
+                            "err_msg": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "失败原因,成功时为空"
+                            },
+                            "duration": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "视频时长(秒)"
+                            },
+                            "model": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "模型标识"
+                            },
+                            "negative_prompt": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "反向提示词"
+                            },
+                            "cfg_scale": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "CFG系数"
+                            },
+                            "material_ids": {
+                              "anyOf": [
+                                {
+                                  "items": {
+                                    "type": "integer"
+                                  },
+                                  "type": "array"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "产出素材ID列表"
+                            },
+                            "base_task_status": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "任务状态: NEW/WAITING/PROCESSING/SUCCESS/FAIL"
+                            },
+                            "base_task_id": {
+                              "anyOf": [
+                                {
+                                  "type": "integer"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "底层任务ID(base_task.task_id)"
+                            },
+                            "unique_video_id": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "视频唯一标识"
+                            },
+                            "actual_model": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "实际执行模型"
+                            },
+                            "sub_task_id": {
+                              "anyOf": [
+                                {},
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "子任务ID"
+                            }
+                          },
+                          "type": "object",
+                          "description": "图生视频任务结果(字段与 _normalize_img2video 输出对齐)"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "图生视频结果(该记录为视频任务时有值)"
+                    },
+                    "task_status": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "任务状态(与两个result内的base_task_status一致)"
+                    },
+                    "current_draft_valid": {
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "样片（目前仅 Seedance 2.5）是否仍有效（创建后 7 天内为 true，过期为 false）；仅样片任务有值，非样片任务为 null。有效的样片可用 is_final_from_draft + original_event_id=本记录 event_id 生成 1080p 正式片"
+                    },
+                    "badcase_feedback_status": {
+                      "properties": {
+                        "is_feedback": {
+                          "type": "boolean",
+                          "description": "当前用户是否已反馈",
+                          "default": false
+                        },
+                        "feedback_codes": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array",
+                          "description": "反馈问题码列表"
+                        },
+                        "feedback_texts": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array",
+                          "description": "反馈问题文案列表"
+                        }
+                      },
+                      "type": "object",
+                      "description": "坏例反馈状态"
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "event_id",
+                    "badcase_feedback_status"
+                  ],
+                  "description": "单条生成任务记录(grouped_records元素)"
+                },
+                "type": "array",
+                "description": "生成任务记录列表,按时间正序(旧→新)。每条含event_id游标,翻页/定位参数基于它"
+              },
+              "has_more": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "旧字段(兼容保留):定位(around_event_id)/默认/上滑(event_id)模式下=窗口之前是否还有更旧记录,与has_more_before同值;向下加载(after_event_id)与轮询(check_event_ids)恒false。新前端逻辑请改用has_more_before/has_more_after",
+                "default": false
+              },
+              "has_more_before": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "本次返回最早一条记录之前(同会话生成流内)是否还有更旧记录:true=可继续用event_id(取最早一条的event_id)上滑加载。轮询模式(check_event_ids)返回离散集合无窗口语义,恒false;向下加载模式通常为true(游标及更早记录即调用方已持有部分)",
+                "default": false
+              },
+              "has_more_after": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "本次返回最晚一条记录之后(同会话生成流内)是否还有更新记录:true=可继续用after_event_id(取最晚一条的event_id)向下加载。轮询模式恒false;上滑模式通常为true(所指为调用方已持有的更新记录,列表向下方向的余量请以定位/向下加载响应为准)",
+                "default": false
+              },
+              "summary_task": {
+                "type": "integer",
+                "description": "未完成任务数(该会话所有状态非终态的任务)",
+                "default": 0
+              }
+            },
+            "type": "object",
+            "description": "生成历史响应数据"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "type": "object",
+    "description": "查询生图/视频任务响应"
+  },
+  "depends_on": [
+    "t2v_session_task_create"
+  ],
+  "poll_query_api": null,
+  "success_condition": null,
+  "async_mode": "sync",
+  "annotations": null,
+  "spec_version": null,
+  "status": "deprecated"
+}
+

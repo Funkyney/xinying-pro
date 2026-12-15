@@ -1,0 +1,300 @@
+{
+  "api_code": "material_list",
+  "api_name": "素材列表",
+  "api_type": "query",
+  "http_method": "POST",
+  "operation": "query",
+  "description": "分页查询项目下的素材。必填 project_id + material_type（video / image / audio，含对应的 AI 生成素材）。可选：material_name 模糊搜索、material_sub_type 子类型（shot_video 实拍 / ai_video AI视频 / header_video 片头 / footer_video 片尾）、tag_list AI 标签、custom_tag_ids 自定义标签、filter_source_list 来源。**公共音乐库**：material_sub_type 传 commercial_music / tiktok_music（跨项目），此时才可用 bpm_min / bpm_max / duration_min / duration_max / emotion / recommend_scene 过滤，返回里附 bpm、emotion、recommend_scene；在其它子类型上传这些过滤会 400（不会静默忽略）。返回 material_id、cdn_url、封面、时长 / 宽高、标签、来源与是否 AI 生成，page_size 最多 50，has_more 标明是否还有下一页。",
+  "request_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "project_id": {
+        "description": "项目ID（素材所属 space）",
+        "minLength": 1,
+        "type": "string"
+      },
+      "material_type": {
+        "description": "素材类型：video / image / audio（含对应的 AI 生成素材）",
+        "enum": [
+          "video",
+          "image",
+          "audio"
+        ],
+        "type": "string"
+      },
+      "material_name": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "按素材名称模糊搜索"
+      },
+      "material_sub_type": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "子类型过滤，如 shot_video 实拍 / ai_video AI视频 / header_video 片头 / footer_video 片尾。传 commercial_music 或 tiktok_music 查**公共音乐库**（跨项目，此时才可用 bpm / duration / emotion / recommend_scene 过滤）"
+      },
+      "tag_list": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "按 AI 标签过滤（单个标签名）"
+      },
+      "custom_tag_ids": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "按自定义标签 ID 过滤（多个取 OR）"
+      },
+      "filter_source_list": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "按素材来源过滤（多个取 OR）：user_upload 用户上传 / ai_slice AI 切片 / link_import 链接导入 / agentlab / open_api_ref_hosted / video_frame_capture 视频截帧"
+      },
+      "bpm_min": {
+        "anyOf": [
+          {
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "仅公共音乐：最小 BPM（含）"
+      },
+      "bpm_max": {
+        "anyOf": [
+          {
+            "minimum": 0,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "仅公共音乐：最大 BPM（含）"
+      },
+      "duration_min": {
+        "anyOf": [
+          {
+            "minimum": 0,
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "仅公共音乐：最短时长秒（含）"
+      },
+      "duration_max": {
+        "anyOf": [
+          {
+            "minimum": 0,
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "仅公共音乐：最长时长秒（含）"
+      },
+      "emotion": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "仅公共音乐：情感（多个取 OR）：欢快 / 悲伤 / 悬疑 / 紧张 / 舒缓 / 激昂 / 温馨 / 神秘 / 浪漫 / 热血 / 严肃 / 搞笑"
+      },
+      "recommend_scene": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "仅公共音乐：推荐场景（多个取 OR）：short_drama / game / e_commerce_app / cosmetics / toy / food / ccc / car / other"
+      },
+      "page": {
+        "default": 1,
+        "description": "页码，从 1 开始",
+        "minimum": 1,
+        "type": "integer"
+      },
+      "page_size": {
+        "default": 20,
+        "description": "每页条数，最多 50",
+        "maximum": 50,
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "project_id",
+      "material_type"
+    ],
+    "type": "object"
+  },
+  "response_schema": {
+    "type": "object",
+    "properties": {
+      "total": {
+        "type": "integer",
+        "description": "符合条件的素材总数"
+      },
+      "page": {
+        "type": "integer"
+      },
+      "page_size": {
+        "type": "integer"
+      },
+      "has_more": {
+        "type": "boolean",
+        "description": "后面是否还有下一页"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "material_id": {
+              "type": "integer"
+            },
+            "material_name": {
+              "type": "string"
+            },
+            "material_type": {
+              "type": "string"
+            },
+            "material_sub_type": {
+              "type": "string"
+            },
+            "cdn_url": {
+              "type": "string",
+              "description": "可直接播放 / 下载的地址"
+            },
+            "post_cdn_url": {
+              "type": "string",
+              "description": "视频封面图（非视频没有）"
+            },
+            "duration": {
+              "type": "number",
+              "description": "时长秒（音视频）"
+            },
+            "width": {
+              "type": "integer"
+            },
+            "height": {
+              "type": "integer"
+            },
+            "tag_list": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "material_source": {
+              "type": "string"
+            },
+            "is_ai_generated": {
+              "type": "boolean"
+            },
+            "bpm": {
+              "type": "integer",
+              "description": "仅公共音乐"
+            },
+            "emotion": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "仅公共音乐"
+            },
+            "recommend_scene": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "仅公共音乐"
+            }
+          },
+          "required": [
+            "material_id",
+            "material_type"
+          ]
+        }
+      }
+    },
+    "required": [
+      "total",
+      "items"
+    ]
+  },
+  "depends_on": [],
+  "poll_query_api": null,
+  "success_condition": null,
+  "async_mode": "sync",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "spec_version": "capabilities-v1",
+  "status": "active"
+}

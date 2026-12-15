@@ -62,8 +62,10 @@ jobs:
           set -e
           node scripts/qa/release-security-guard.mjs --audit-file "$RUNNER_TEMP/xinying-npm-audit.json" --audit-exit-code "$AUDIT_EXIT"
       - run: npm run typecheck
-      - name: Verify the separately authorized model-fix source transition
-        run: node scripts/qa/model-patch-business-transition.mjs --verify
+      - name: Verify the material-library repair and preserved release proof chain
+        run: node scripts/qa/material-library-transition-20261216.mjs --verify
+      - name: Verify the separately authorized 1.0.8 version and release transition
+        run: node scripts/qa/release-library-version-transition-20261216.mjs --verify
       - run: npm run build:python -- --target win32-x64
       - run: npm run verify:python-bundle -- --target win32-x64
       - name: Build media runtime with public failure diagnostics
@@ -90,6 +92,8 @@ jobs:
       - run: xvfb-run -a node scripts/verify-ai-target-rebind.mjs
       - run: xvfb-run -a node scripts/verify-ai-target-rebind.mjs --agent
       - run: xvfb-run -a node scripts/verify-ai-sidebar-rename.mjs
+      - name: Verify current official material protocol through the isolated desktop UI
+        run: xvfb-run -a node scripts/verify-current-mcp-library.mjs
 
   windows:
     needs: prepare
@@ -129,6 +133,7 @@ jobs:
       - run: npm run verify:media-packaged -- release/win-unpacked
       - run: npm run verify:python-packaged -- release/win-unpacked
       - run: node scripts/verify-first-run.mjs release/win-unpacked
+      - run: node scripts/verify-packaged-material-library.mjs release/win-unpacked
       - run: npm run verify:codex-e2e
       - uses: actions/upload-artifact@v4
         with:
@@ -206,6 +211,7 @@ jobs:
           codesign --verify --deep --strict "release/mac-universal/心影Pro.app"
           node scripts/macos/verify-packaged.mjs "release/mac-universal/心影Pro.app"
           node scripts/verify-first-run.mjs "release/mac-universal/心影Pro.app"
+          node scripts/verify-packaged-material-library.mjs "release/mac-universal/心影Pro.app"
       - run: npm run verify:media-packaged -- "release/mac-universal/心影Pro.app"
       - run: npm run verify:codex-e2e
       - uses: actions/upload-artifact@v4
@@ -248,6 +254,7 @@ jobs:
           node scripts/media/verify-packaged.mjs "release/mac-universal/心影Pro.app"
           node scripts/macos/verify-packaged.mjs "release/mac-universal/心影Pro.app"
           node scripts/verify-first-run.mjs "release/mac-universal/心影Pro.app"
+          node scripts/verify-packaged-material-library.mjs "release/mac-universal/心影Pro.app"
 
   release:
     needs: [prepare, verify, windows, macos, macos-apple-silicon]

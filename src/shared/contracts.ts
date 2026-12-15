@@ -893,6 +893,9 @@ export interface OfficialMcpStatus {
   lastRoute: string;
   contractInspection?: OfficialMcpContractInspection;
   contextMismatch?: OfficialMcpContextMismatch;
+  /** Last read result for this exact local project/source, never a claim that
+   * another project's cache is complete or a remote history read succeeded. */
+  resultLibrarySync?: { projectId: string; source: PlatformResultSource; state: "complete" | "partial" | "local-only"; message: string };
 }
 
 /** Explicit, ephemeral metadata discovery. Not a platform-wide registry,
