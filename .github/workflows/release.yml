@@ -62,10 +62,10 @@ jobs:
           set -e
           node scripts/qa/release-security-guard.mjs --audit-file "$RUNNER_TEMP/xinying-npm-audit.json" --audit-exit-code "$AUDIT_EXIT"
       - run: npm run typecheck
-      - name: Verify the material-library repair and preserved release proof chain
-        run: node scripts/qa/material-library-transition-20261216.mjs --verify
-      - name: Verify the separately authorized 1.0.8 version and release transition
-        run: node scripts/qa/release-library-version-transition-20261216.mjs --verify
+      - name: Verify the project-entry repair and preserved historical source proof chain
+        run: node scripts/qa/project-entry-workspace-transition-20261216.mjs --verify
+      - name: Verify the separately authorized 1.0.9 version and release transition
+        run: node scripts/qa/release-project-entry-version-transition-20261216.mjs --verify
       - run: npm run build:python -- --target win32-x64
       - run: npm run verify:python-bundle -- --target win32-x64
       - name: Build media runtime with public failure diagnostics

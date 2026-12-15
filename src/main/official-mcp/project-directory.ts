@@ -1,7 +1,7 @@
 import { AppError } from "../../core/errors";
 import type { OfficialMcpProject, OfficialMcpProjectPage, PlatformCatalogSnapshot, Project } from "../../shared/contracts";
 import { generationRequestIdentity } from "../../shared/generation-receipt-target";
-import { establishedOfficialTeamWorkspace } from "../../shared/platform-workspace-groups";
+import { establishedOfficialWorkspace } from "../../shared/platform-workspace-groups";
 
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown, limit: number, empty = false): value is string => typeof value === "string"
@@ -87,11 +87,59 @@ export function parseOfficialProjectDirectory(result: unknown, page: number, pag
  * draft IDs, URLs, materials or selected conversations. Missing entries stay
  * cached but unavailable, not deleted or treated as a different workspace. */
 export function officialProjectCatalog(items: OfficialMcpProject[], previous: PlatformCatalogSnapshot, locals: Project[],
-  currentRemoteId: string, checkedAt: string): PlatformCatalogSnapshot {
+  currentRemoteId: string, checkedAt: string, accountScope?: string): PlatformCatalogSnapshot {
   const workspaces = previous.workspaces.map(item => ({ ...item, available: false, isCurrent: false }));
   const projects = previous.projects.map(item => ({ ...item, available: false, isCurrent: false }));
   const seen = new Set<string>();
   const workspaceOwners = new Map<string, string>();
+  const scope = /^[a-f0-9]{64}$/.test(accountScope || "") ? accountScope : undefined;
+  const assertOwner = (workspaceId: string, item: OfficialMcpProject, diagnostic: DirectoryDiagnostic, reverifyScope = false) => {
+    const workspace = workspaces.find(value => value.id === workspaceId), identity = workspace?.officialIdentity;
+    if (workspace && (workspace.kind === "team") !== Boolean(item.teamId)
+      || identity && (identity.teamId !== item.teamId || identity.groupId && identity.groupId !== item.groupId
+        || !item.teamId && identity.accountScope && identity.accountScope !== scope && !reverifyScope)
+      || previous.projects.some(project => project.workspaceId === workspaceId
+        && (project.remoteTeamId !== undefined && project.remoteTeamId !== item.teamId
+          || project.remoteGroupId && project.remoteGroupId !== item.groupId))) {
+      throw invalid("WORKSPACE_OWNER", "旧空间的官方团队、组织或授权作用域与本次目录冲突", diagnostic);
+    }
+  };
+  const identityFor = (item: OfficialMcpProject) => ({ teamId: item.teamId, groupId: item.groupId, ...(scope ? { accountScope: scope } : {}) });
+  const exactOldProject = (project: PlatformCatalogSnapshot["projects"][number], remoteId: string) => {
+    const urlId = generationRequestIdentity(project.homeUrl)?.projectId;
+    // Old website projections could omit either field. One exact official
+    // locator suffices only when the other is absent, never contradictory.
+    return (project.remoteId === remoteId || urlId === remoteId)
+      && (!project.remoteId || project.remoteId === remoteId) && (!project.homeUrl || urlId === remoteId);
+  };
+  const refreshWorkspace = (workspaceId: string, item: OfficialMcpProject, diagnostic: DirectoryDiagnostic) => {
+    if (!item.teamId && !item.groupId) throw invalid("WORKSPACE_MISSING", "官方项目缺少所属空间标识", diagnostic);
+    const owner = JSON.stringify([item.groupId, item.teamId]);
+    if (workspaceOwners.has(workspaceId) && workspaceOwners.get(workspaceId) !== owner) throw invalid("WORKSPACE_OWNER", "同一本地空间对应不同官方团队或组织", diagnostic);
+    workspaceOwners.set(workspaceId, owner);
+    assertOwner(workspaceId, item, diagnostic);
+    const workspace = workspaces.find(value => value.id === workspaceId);
+    const kind = item.teamId ? "team" as const : "personal" as const;
+    const nextWorkspace = { id: workspaceId, name: item.teamName || (kind === "personal" ? "个人空间" : item.teamId), kind,
+      description: item.groupName, available: true, isCurrent: false, sortOrder: workspace?.sortOrder ?? workspaces.length,
+      lastSeenAt: checkedAt, officialIdentity: identityFor(item) };
+    if (workspace) Object.assign(workspace, nextWorkspace); else workspaces.push(nextWorkspace);
+  };
+  // Verify old containers BEFORE allocating any new project. Otherwise a new
+  // item preceding its old exact-project anchor invents a second workspace ID.
+  // Names and ID spelling never prove an owner. Each exact locator must agree
+  // with a project actually present in this complete official read.
+  for (const [index, item] of items.entries()) {
+    const anchors = previous.projects.filter(project => exactOldProject(project, item.projectId));
+    for (const anchor of anchors) {
+      const workspace = workspaces.find(value => value.id === anchor.workspaceId);
+      if (!workspace) continue;
+      // OAuth reauthorization may rotate the connection scope. A freshly read
+      // exact project anchor can reverify that container, never its namesake.
+      assertOwner(workspace.id, item, { stage: "catalog", index }, true);
+      workspace.officialIdentity = identityFor(item);
+    }
+  }
   for (const [index, item] of items.entries()) {
     const diagnostic: DirectoryDiagnostic = { stage: "catalog", index };
     if (seen.has(item.projectId)) throw invalid("REMOTE_DUPLICATE", "官方目录存在重复项目编号", diagnostic); seen.add(item.projectId);
@@ -108,7 +156,28 @@ export function officialProjectCatalog(items: OfficialMcpProject[], previous: Pl
       .filter(Boolean));
     const localIds = nonLegacyLocalIds.size > 0 ? nonLegacyLocalIds : rawLocalIds;
     const localWorkspaceIds = new Set(bound.map(local => local.platformWorkspaceId).filter(id => id && id !== "legacy"));
-    if (matches.length > 1) throw invalid("CATALOG_ALIASES", "同一官方项目对应多个旧目录条目，需要核对映射", diagnostic);
+    if (matches.length > 1) {
+      // A website hash and a later official ID can both name the SAME project.
+      // Refresh every proven raw alias in place, never choose one to overwrite
+      // drafts, pinned AI targets, plans, receipts, authorizations or results.
+      if (!item.teamId && !scope || new Set(matches.map(project => project.id)).size !== matches.length || matches.some(project => !exactOldProject(project, item.projectId)
+        || !workspaces.some(workspace => workspace.id === project.workspaceId))) {
+        throw invalid("CATALOG_ALIASES", "同一官方项目的旧目录条目缺少一致的精确身份，需要核对映射", diagnostic);
+      }
+      for (const local of bound) {
+        if (local.platformWorkspaceId === "legacy" && local.platformProjectId === item.projectId) continue;
+        const alias = matches.find(project => project.id === local.platformProjectId);
+        if (!alias) throw invalid("DRAFT_ALIASES", "本地草稿未对应已核实的旧目录条目，需要核对映射", diagnostic);
+        if (alias.workspaceId !== local.platformWorkspaceId) throw invalid("WORKSPACE_MAPPING", "本地草稿与其旧目录条目的空间映射冲突", diagnostic);
+      }
+      for (const alias of matches) {
+        refreshWorkspace(alias.workspaceId, item, diagnostic);
+        Object.assign(projects.find(project => project.id === alias.id)!, { ...alias, name: item.projectName,
+          remoteId: item.projectId, homeUrl: `https://blueaivideo.com/home?projectId=${encodeURIComponent(item.projectId)}`,
+          remoteTeamId: item.teamId, remoteGroupId: item.groupId, available: true, isCurrent: false, lastSeenAt: checkedAt });
+      }
+      continue;
+    }
     if (localIds.size > 1 || localWorkspaceIds.size > 1) throw invalid("DRAFT_ALIASES", "同一官方项目的本地草稿存在不同目录绑定，需要核对映射", diagnostic);
     const old = matches[0] ?? previous.projects.find(value => localIds.has(value.id));
     const projectId = old?.id || [...localIds][0] || item.projectId;
@@ -124,19 +193,10 @@ export function officialProjectCatalog(items: OfficialMcpProject[], previous: Pl
       || old?.homeUrl && generationRequestIdentity(old.homeUrl)?.projectId !== item.projectId
       || projects.some(value => value.id === projectId && value.id !== old?.id)) throw invalid("PROJECT_MAPPING", "本地项目编号与官方项目映射冲突", diagnostic);
     const workspaceId = old?.workspaceId || [...localWorkspaceIds][0]
-      || establishedOfficialTeamWorkspace({ ...previous, workspaces, projects }, item.teamId, item.groupId)
-      || item.teamId || `official-private:${item.groupId}`;
-    if (!item.teamId && !item.groupId) throw invalid("WORKSPACE_MISSING", "官方项目缺少所属空间标识", diagnostic);
+      || establishedOfficialWorkspace({ ...previous, workspaces, projects }, item.teamId, item.groupId, scope)
+      || item.teamId || `official-private:${scope ? `${scope}:` : ""}${item.groupId}`;
     if (old && localWorkspaceIds.size && !localWorkspaceIds.has(old.workspaceId)) throw invalid("WORKSPACE_MAPPING", "本地草稿与旧目录的空间映射冲突", diagnostic);
-    const owner = JSON.stringify([item.groupId, item.teamId]);
-    if (workspaceOwners.has(workspaceId) && workspaceOwners.get(workspaceId) !== owner) throw invalid("WORKSPACE_OWNER", "同一本地空间对应不同官方团队或组织", diagnostic);
-    workspaceOwners.set(workspaceId, owner);
-    const workspace = workspaces.find(value => value.id === workspaceId);
-    const kind = item.teamId ? "team" as const : "personal" as const;
-    if (workspace?.available && workspace.kind !== kind) throw invalid("WORKSPACE_KIND", "目录中的个人空间与团队空间类型冲突", diagnostic);
-    const nextWorkspace = { id: workspaceId, name: item.teamName || (kind === "personal" ? "个人空间" : item.teamId), kind,
-      description: item.groupName, available: true, isCurrent: false, sortOrder: workspace?.sortOrder ?? workspaces.length, lastSeenAt: checkedAt };
-    if (workspace) Object.assign(workspace, nextWorkspace); else workspaces.push(nextWorkspace);
+    refreshWorkspace(workspaceId, item, diagnostic);
     const next = { id: projectId, workspaceId, name: item.projectName, shortId: old?.shortId || item.projectId.slice(0, 8), remoteId: item.projectId, remoteTeamId: item.teamId, remoteGroupId: item.groupId,
       homeUrl: `https://blueaivideo.com/home?projectId=${encodeURIComponent(item.projectId)}`, available: true,
       isCurrent: false, sortOrder: old?.sortOrder ?? previous.projects.length + index, lastSeenAt: checkedAt };
@@ -144,7 +204,8 @@ export function officialProjectCatalog(items: OfficialMcpProject[], previous: Pl
     if (existing) Object.assign(existing, next); else projects.push(next);
   }
   // Reflect an already-confirmed MCP binding; directory reads never select one.
-  const current = projects.find(item => item.available && item.remoteId === currentRemoteId);
+  const current = projects.find(item => item.id === previous.currentProjectId && item.available && item.remoteId === currentRemoteId)
+    ?? projects.find(item => item.available && item.remoteId === currentRemoteId);
   if (current) current.isCurrent = true;
   for (const workspace of workspaces) workspace.isCurrent = workspace.id === current?.workspaceId;
   return { ...previous, workspaces, projects, currentProjectId: current?.id ?? "", currentWorkspaceId: current?.workspaceId ?? "", syncedAt: checkedAt,

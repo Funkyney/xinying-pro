@@ -14,6 +14,8 @@ import type { AiGenerationTarget } from "../src/shared/ai-contracts";
 import type { OfficialMcpProject, OfficialMcpProjectPage, Project } from "../src/shared/contracts";
 import { workspaceAliasesCatalog } from "./fixtures/platform-workspace-aliases";
 import { platformWorkspaceGroups } from "../src/shared/platform-workspace-groups";
+import { officialProjectCatalog } from "../src/main/official-mcp/project-directory";
+import { legacyWebsiteWorkspaceCatalog, migrationDirectoryItems, otherWorkspaceAuthorizationScope, workspaceAuthorizationScope } from "./fixtures/platform-workspace-migration";
 
 describe("AI conversation project/session binding (isolated local fixtures)", () => {
   let root: string; let db: XinyingDatabase; let core: XinyingService; let store: AiStore; let targets: AiGenerationTargetService;
@@ -21,12 +23,13 @@ describe("AI conversation project/session binding (isolated local fixtures)", ()
   const next = (p: Project, session = "session-b"): AiGenerationTarget => { const url = new URL(p.platformUrl); url.searchParams.set("sessionId", session); return projectGenerationTarget({ ...p, platformUrl: url.toString() }); };
   const input = { prompt: "静止的海面", count: 1, materials: [], settings: { mode: "text-to-video" as const } };
   const officialChoice: OfficialMcpProject = { contextRef: "observed-official-choice", projectId: "official-remote-two", projectName: "官网中的新项目", teamId: "official-team", teamName: "创作团队", groupId: "official-group", groupName: "创作组织", spaceType: "TEAM" };
-  const directory = (choice = officialChoice) => {
+  const directory = (choice = officialChoice, scope?: string) => {
     const projects = vi.fn(async (_query: string, page: number): Promise<OfficialMcpProjectPage> => ({ items: [choice], total: 53, page, pageSize: 25, hasMore: page < 3 }));
     const selection = vi.fn((contextRef: string) => { if (contextRef !== choice.contextRef) throw Error("目录选择已失效"); return choice; });
     const open = vi.fn(async (p: Project, session?: string) => next(p, session));
-    targets.configure({ directory: { projects, selection }, conversations: async () => [], open });
-    return { projects, selection, open };
+    const accountScope = () => scope;
+    targets.configure({ directory: { projects, selection, accountScope }, conversations: async () => [], open });
+    return { projects, selection, open, accountScope };
   };
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-ai-target-")); const paths = createAppPaths(path.join(root, "data"));
@@ -379,6 +382,25 @@ describe("AI conversation project/session binding (isolated local fixtures)", ()
       .toEqual(catalog.workspaces.map(({ lastSeenAt: _seen, ...workspace }) => workspace));
     expect(platformWorkspaceGroups(core.getPlatformCatalog())).toHaveLength(2);
     expect(core.getProject(project.id)).toEqual(original); expect(gateway.open).not.toHaveBeenCalled(); expect(core.listJobs()).toEqual([]);
+  });
+  it.each([workspaceAuthorizationScope, otherWorkspaceAuthorizationScope])("imports a private Director choice within only its verified authorization scope %s", scope => {
+    const catalog = officialProjectCatalog(migrationDirectoryItems(), legacyWebsiteWorkspaceCatalog(), [], "", "before", workspaceAuthorizationScope);
+    core.syncPlatformCatalog(catalog);
+    const choice = { ...officialChoice, teamId: "", teamName: "", spaceType: "PRIVATE" }, gateway = directory(choice, scope);
+    const original = core.getProject(project.id);
+    const result = targets.selectOfficialProject(id, choice.contextRef, 0);
+    expect(result.target?.workspaceId).toBe(scope === workspaceAuthorizationScope ? "legacy-personal-hash" : `official-private:${scope}:official-group`);
+    expect(core.getPlatformCatalog().workspaces).toHaveLength(scope === workspaceAuthorizationScope ? 2 : 3);
+    expect(core.getProject(project.id)).toEqual(original); expect(gateway.open).not.toHaveBeenCalled(); expect(core.listJobs()).toEqual([]);
+  });
+  it("does not overwrite an original private workspace's explicit foreign authorization scope", () => {
+    const catalog = officialProjectCatalog(migrationDirectoryItems(), legacyWebsiteWorkspaceCatalog(), [], "", "before", workspaceAuthorizationScope);
+    core.syncPlatformCatalog(catalog);
+    const choice = { ...officialChoice, projectId: "old-private", teamId: "", teamName: "", spaceType: "PRIVATE" };
+    directory(choice, otherWorkspaceAuthorizationScope);
+    const before = core.getPlatformCatalog();
+    expect(() => targets.selectOfficialProject(id, choice.contextRef, 0)).toThrow("授权作用域");
+    expect(core.getPlatformCatalog()).toEqual(before); expect(core.listJobs()).toEqual([]);
   });
   it.each(["team", "group"])("rejects a conflicting official %s before changing Director workspace evidence", owner => {
     const choice = { ...officialChoice, projectId: "remote-not-catalog" }; directory(choice);

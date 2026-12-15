@@ -6,14 +6,15 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { auditModelPatchBusinessTransition, modelPatchSourceInventory, modelPatchTransitionPath, normalizeModelPatchSourceBytes,
   reviewedModelPatchBeforeCommit, reviewedModelPatchBeforeInventorySha256, reviewedModelPatchManifestSha256,
   verifyModelPatchBusinessSnapshot } from "../scripts/qa/model-patch-business-transition.mjs";
-import { projectMaterialLibraryToReleasedSource, readMaterialLibraryBusinessSnapshot } from "../scripts/qa/material-library-transition-20261216.mjs";
+import { projectMaterialLibraryToReleasedSource } from "../scripts/qa/material-library-transition-20261216.mjs";
+import { readReviewedMaterialSnapshot } from "./helpers/project-entry-historical-snapshot";
 
 // This suite remains the immutable 1.0.7 stage, not a claim that subsequent
 // authorized repairs are byte-identical to that release. The new independent
 // gate validates ALL current files before reversing only its enumerated delta.
 // The unchanged old verifier then checks every reconstructed historical byte.
 const currentRepository = path.resolve(import.meta.dirname, "..");
-const currentSnapshot = readMaterialLibraryBusinessSnapshot(currentRepository);
+const currentSnapshot = readReviewedMaterialSnapshot(currentRepository);
 const released = projectMaterialLibraryToReleasedSource(currentSnapshot);
 const repository = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-model-patch-released-mirror-"));
 const historicalManifestBytes = currentSnapshot.evidenceBytes[modelPatchTransitionPath];

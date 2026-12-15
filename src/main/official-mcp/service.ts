@@ -25,7 +25,8 @@ import { officialCreateIds, officialInputMismatches, officialReturnedIdEvidence,
 import type { OfficialReceiptInspection } from "../../shared/official-receipt-inspection";
 import { officialReceiptContextSession } from "../../shared/official-receipt";
 import { generationRequestIdentity, generationTargetIdentity } from "../../shared/generation-receipt-target";
-import { establishedOfficialTeamWorkspace, platformWorkspaceGroups } from "../../shared/platform-workspace-groups";
+import { establishedOfficialTeamWorkspace, establishedOfficialWorkspace, platformWorkspaceGroups } from "../../shared/platform-workspace-groups";
+import { platformProjectGroups } from "../../shared/platform-project-groups";
 import { inspectOfficialCapabilityContract, officialCapabilityCodes } from "./capability-inspection";
 import { officialMaterialDetailContractFailure, resolveOfficialUploadedMaterial } from "./uploaded-material";
 import { officialCreatePlanningContract } from "./documented-history";
@@ -346,16 +347,34 @@ export class OfficialMcpService {
     return generationRequestIdentity(project.platformUrl)?.projectId ?? "";
   }
 
+  /** Alias equivalence is read-side directory evidence, never a draft/receipt
+   * migration. Keep a selected draft's original catalog and workspace IDs. */
+  private matchesCatalogProject(catalog: PlatformCatalogSnapshot, projectId: string, local: Project): boolean {
+    if (local.platformProjectId === projectId) {
+      const raw = catalog.projects.find(item => item.id === projectId);
+      return !raw || raw.workspaceId === local.platformWorkspaceId;
+    }
+    const group = platformProjectGroups(catalog).find(item => item.projectIds.includes(projectId));
+    const raw = group?.entries.find(item => item.id === local.platformProjectId && item.workspaceId === local.platformWorkspaceId);
+    return Boolean(raw && raw.remoteId === this.remoteId(local));
+  }
+
+  private hasUnambiguousCatalogIdentity(catalog: PlatformCatalogSnapshot, remoteId: string): boolean {
+    const claims = catalog.projects.filter(item => item.remoteId === remoteId || generationRequestIdentity(item.homeUrl)?.projectId === remoteId);
+    return claims.length < 2 || platformProjectGroups(catalog).some(group => claims.every(item => group.projectIds.includes(item.id)));
+  }
+
   /** Local, read-only projection of the exact context already confirmed by MCP. */
   boundConversation(projectId: string, localProjectId?: string): PlatformConversation | null {
     if (!this.oauth.store.read() || this.oauth.connecting) return null;
     const context = this.read<OfficialContext | null>(CONTEXT_KEY, null);
     if (!context?.context_ref || !context.project_id || !context.avp_session_id) return null;
-    const catalog = this.service.getPlatformCatalog().projects.find(project => project.id === projectId);
+    const snapshot = this.service.getPlatformCatalog(), catalog = snapshot.projects.find(project => project.id === projectId);
+    if (catalog?.remoteId && !this.hasUnambiguousCatalogIdentity(snapshot, catalog.remoteId)) return null;
     const local = localProjectId ? this.service.getProject(localProjectId) : undefined;
-    if (local && local.platformProjectId !== projectId) return null;
+    if (local && !this.matchesCatalogProject(snapshot, projectId, local)) return null;
     if (local && this.remoteId(local) !== context.project_id) return null;
-    const localMatches = this.service.listProjects().filter(project => project.platformProjectId === projectId && this.remoteId(project) === context.project_id);
+    const localMatches = this.service.listProjects().filter(project => this.matchesCatalogProject(snapshot, projectId, project) && this.remoteId(project) === context.project_id);
     const remoteId = catalog?.remoteId || (local ? this.remoteId(local) : localMatches.length ? context.project_id : "");
     if (remoteId !== context.project_id) return null;
     return { id: context.avp_session_id, projectId, title: "官方 MCP 对话", updatedAt: "", isCurrent: false, source: "official-mcp" };
@@ -749,13 +768,14 @@ export class OfficialMcpService {
 
   private catalogTarget(projectId: string, localProjectId?: string): { remoteId: string; local?: Project } {
     if (typeof projectId !== "string" || !projectId || projectId.length > 512) throw new AppError("OFFICIAL_PROJECT_REQUIRED", "请选择已核实的心影项目");
-    const catalog = this.service.getPlatformCatalog().projects.find(item => item.id === projectId);
-    const locals = localProjectId ? [this.service.getProject(localProjectId)] : this.service.listProjects().filter(item => item.platformProjectId === projectId);
-    if (locals.some(item => item.platformProjectId !== projectId) || new Set(locals.map(item => this.remoteId(item))).size > 1) {
+    const snapshot = this.service.getPlatformCatalog(), catalog = snapshot.projects.find(item => item.id === projectId);
+    const locals = localProjectId ? [this.service.getProject(localProjectId)] : this.service.listProjects().filter(item => this.matchesCatalogProject(snapshot, projectId, item));
+    if (locals.some(item => !this.matchesCatalogProject(snapshot, projectId, item)) || new Set(locals.map(item => this.remoteId(item))).size > 1) {
       throw new AppError("OFFICIAL_LOCAL_PROJECT_AMBIGUOUS", "本地项目与所选目录不一致，未改动草稿或会话");
     }
     const remoteId = catalog?.remoteId || (catalog && generationRequestIdentity(catalog.homeUrl)?.projectId) || (locals[0] && this.remoteId(locals[0]));
     if (!remoteId || locals.some(item => this.remoteId(item) !== remoteId)) throw new AppError("OFFICIAL_PROJECT_REQUIRED", "未核实所选项目的官方编号，未打开网页或新建会话");
+    if (!this.hasUnambiguousCatalogIdentity(snapshot, remoteId)) throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "所选项目的目录别名尚未由官方完整核实，原草稿和会话保留，请先同步目录");
     if (locals.length > 1 && !localProjectId) return { remoteId };
     return { remoteId, local: locals[0] };
   }
@@ -790,7 +810,7 @@ export class OfficialMcpService {
         }
         if (parsed.hasMore) continue;
         if (items.length !== total) throw new AppError("OFFICIAL_DIRECTORY_INVALID", "官方目录分页数量不完整，未保存部分结果");
-        const catalog = officialProjectCatalog(items, previous, this.service.listProjects(), original?.project_id ?? "", new Date().toISOString());
+        const catalog = officialProjectCatalog(items, previous, this.service.listProjects(), original?.project_id ?? "", new Date().toISOString(), this.directoryAccountScope());
         assertCurrent();
         const saved = this.service.reconcileOfficialCatalog(catalog);
         for (const item of items) this.directoryChoices.set(item.contextRef, { project: item, at: Date.now() });
@@ -895,7 +915,10 @@ export class OfficialMcpService {
     const entry = catalog.projects.find(item => item.id === projectId && item.available);
     const workspace = catalog.workspaces.find(item => item.id === entry?.workspaceId && item.available);
     if (!entry || !workspace) throw new AppError("OFFICIAL_PROJECT_REQUIRED", "请先同步并选择可用项目");
-    const candidates = this.service.listProjects().filter(item => item.platformProjectId === projectId);
+    const candidates = this.service.listProjects().filter(item => this.matchesCatalogProject(catalog, projectId, item));
+    if (!localProjectId && !candidates.length && this.service.listProjects().some(item => this.remoteId(item) === entry.remoteId)) {
+      throw new AppError("OFFICIAL_LOCAL_PROJECT_AMBIGUOUS", "已有本地草稿与所选目录的空间或别名尚未核实，请同步目录并明确选择原草稿；未创建或覆盖草稿");
+    }
     const current = this.service.currentGenerationProject();
     const preferred = localProjectId ?? candidates.find(item => item.id === current?.id)?.id ?? candidates[0]?.id;
     const target = this.catalogTarget(projectId, preferred), local = target.local;
@@ -905,7 +928,7 @@ export class OfficialMcpService {
       this.assertCapabilityScope(stamp);
       if (JSON.stringify(this.service.getPlatformCatalog()) !== snapshot
         || JSON.stringify(local ? this.service.getProject(local.id) : undefined) !== localSnapshot
-        || !local && this.service.listProjects().some(item => item.platformProjectId === projectId)) throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "选择期间项目或草稿已变化，原目标保留，请重新选择");
+        || !local && this.service.listProjects().some(item => this.matchesCatalogProject(catalog, projectId, item))) throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "选择期间项目或草稿已变化，原目标保留，请重新选择");
     };
     this.busy = true;
     try {
@@ -943,7 +966,7 @@ export class OfficialMcpService {
 
   async openPlatformConversation(projectId: string, sessionId?: string, localProjectId?: string): Promise<Project> {
     const target = this.catalogTarget(projectId, localProjectId);
-    if (!target.local && this.service.listProjects().filter(item => item.platformProjectId === projectId).length > 1) {
+    if (!target.local && this.service.listProjects().filter(item => this.matchesCatalogProject(this.service.getPlatformCatalog(), projectId, item)).length > 1) {
       throw new AppError("OFFICIAL_LOCAL_PROJECT_AMBIGUOUS", "该项目有多个本地草稿，请先明确选择具体草稿");
     }
     if (sessionId !== undefined) {
@@ -1114,6 +1137,12 @@ export class OfficialMcpService {
     return { ...entry.project };
   }
 
+  /** Local authorization boundary only, not an official user ID or credential. */
+  directoryAccountScope(): string | undefined {
+    const credential = this.oauth.store.read();
+    return credential && !this.oauth.connecting ? crypto.createHash("sha256").update(credential.clientId).digest("hex") : undefined;
+  }
+
   /** Main-process-only native consent preparation. Freeze the ORIGINAL actor,
    * binding, exact directory choice and local draft/materials before the modal,
    * not after its async response. Preparing never performs remote IO. */
@@ -1180,13 +1209,15 @@ export class OfficialMcpService {
     if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道正在处理任务，不能同时更换对话");
     if (!this.oauth.store.read() || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先连接官方心影再新建会话");
     const credential = this.oauth.store.read()!.clientId, revision = this.recoveryRevision, directoryRevision = this.directoryRevision;
+    const accountScope = crypto.createHash("sha256").update(credential).digest("hex");
     const catalog = this.service.getPlatformCatalog(), catalogStamp = JSON.stringify(catalog);
     const catalogMatches = !project && choice ? catalog.projects.filter(entry => entry.remoteId === choice.projectId
       || generationRequestIdentity(entry.homeUrl)?.projectId === choice.projectId) : [];
-    if (catalogMatches.length > 1 || catalogMatches.some(entry => entry.remoteId && entry.remoteId !== choice!.projectId
+    const catalogGroup = catalogMatches.length ? platformProjectGroups(catalog).find(group => catalogMatches.every(entry => group.projectIds.includes(entry.id))) : undefined;
+    if (catalogMatches.length > 1 && !catalogGroup || catalogMatches.some(entry => entry.remoteId && entry.remoteId !== choice!.projectId
       || entry.remoteTeamId && entry.remoteTeamId !== choice!.teamId
       || entry.remoteGroupId && entry.remoteGroupId !== choice!.groupId)) throw new AppError("OFFICIAL_DIRECTORY_CHANGED", "所选项目的目录映射冲突，未新建会话");
-    const canonical = catalogMatches[0];
+    const canonical = catalogGroup ?? catalogMatches[0];
     // Validate provenance before creating anything remotely, not only after
     // the new context returns. A corrupt/foreign draft cannot create a session.
     if (project?.historySource) new OfficialHistoryBindings(this.service.database).assert(project.id, project.historySource,
@@ -1259,8 +1290,8 @@ export class OfficialMcpService {
         this.rememberContext(confirmed);
         if (commit && project) this.service.updateProject(project.id, { platformUrl: target.toString(), historySource: this.historyForTarget(project, confirmed) });
         else if (commit && choice) this.service.createProject({ name: choice.projectName, platformUrl: target.toString(),
-          platformWorkspaceId: canonical?.workspaceId || establishedOfficialTeamWorkspace(catalog, choice.teamId, choice.groupId)
-            || choice.teamId || `official-private:${choice.groupId}`, platformProjectId: canonical?.id || choice.projectId });
+          platformWorkspaceId: canonical?.workspaceId || establishedOfficialWorkspace(catalog, choice.teamId, choice.groupId, accountScope)
+            || choice.teamId || `official-private:${accountScope}:${choice.groupId}`, platformProjectId: canonical?.id || choice.projectId });
         this.write(intentKey, { state: "confirmed", projectId: remoteId, returnedSessionId: confirmed.avp_session_id });
       });
       this.docs.clear(); this.modelCache.clear(); this.contractInspection = undefined;
@@ -1309,7 +1340,7 @@ export class OfficialMcpService {
     const sameTeam = () => {
       const catalog = this.service.getPlatformCatalog();
       const selected = catalog.projects.find(item => item.id === project.platformProjectId && item.remoteId === target?.projectId && item.workspaceId === project.platformWorkspaceId);
-      const bound = catalog.projects.filter(item => item.remoteId === original.project_id);
+      const bound = platformProjectGroups(catalog).filter(item => item.remoteId === original.project_id);
       if (!selected?.remoteTeamId || bound.length !== 1 || bound[0].remoteTeamId !== selected.remoteTeamId) return false;
       const established = establishedOfficialTeamWorkspace(catalog, selected.remoteTeamId, selected.remoteGroupId || bound[0].remoteGroupId || "");
       return platformWorkspaceGroups(catalog).some(workspace => workspace.kind === "team" && workspace.id === established

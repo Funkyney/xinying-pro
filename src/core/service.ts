@@ -218,20 +218,41 @@ function remoteProjectIdFromUrl(rawUrl: string): string {
   }
 }
 
-function validateProjectSettings(input: Pick<Project, "modelName" | "mode" | "aspectRatio" | "duration" | "resolution"> & Partial<Pick<Project, "videoFormat" | "imageBackground" | "imageOutputFormat" | "platformUrl">>, hasFirstFrame?: boolean): void {
+type ProjectSettingsValidation = Pick<Project, "modelName" | "mode" | "aspectRatio" | "duration" | "resolution"> & Partial<Pick<Project,
+  "videoFormat" | "imageBackground" | "imageOutputFormat" | "platformUrl" | "audioEnabled" | "networkEnabled" | "draftMode" | "smartBalance" | "promptOptimizer" | "autoPortraitAudit" | "inspiration">>;
+function validateProjectSettings(input: ProjectSettingsValidation, hasFirstFrame?: boolean, boundary: "execution" | "draft-write" = "execution", previous?: ProjectSettingsValidation): void {
   if (input.imageBackground !== undefined && !validImageBackground(input.imageBackground)) throw new AppError("INVALID_IMAGE_BACKGROUND", "图片背景设置无效，请重新选择；未改为模型默认");
   if (input.imageOutputFormat !== undefined && !validImageOutputFormat(input.imageOutputFormat)) throw new AppError("INVALID_IMAGE_OUTPUT_FORMAT", "图片输出格式无效，请重新选择；未改为模型默认");
   if (!PROJECT_MODES.has(input.mode)) throw new AppError("INVALID_MODE", `不支持的生成模式：${input.mode}`);
+  if (typeof input.modelName !== "string" || !input.modelName.trim() || input.modelName.length > 256 || /[\u0000-\u001f\u007f]/.test(input.modelName)) throw new AppError("INVALID_MODEL", "模型名称为空、过长或含有无效字符；原模型保留");
   const profile = modelProfile(input.modelName);
-  if (typeof input.aspectRatio !== "string" || !input.aspectRatio || input.aspectRatio.length > 64
-    || !profile && !ASPECT_RATIOS.has(input.aspectRatio)) throw new AppError("INVALID_ASPECT_RATIO", `不支持的画面比例：${input.aspectRatio}`);
-  if (!dynamicModelTargetMatches(input.modelName, input.platformUrl)) throw new AppError("MODEL_CATALOG_TARGET", "此动态模型尚未在当前项目与对话核对；原草稿保留，请同步目标模型目录");
+  const matchesTarget = dynamicModelTargetMatches(input.modelName, input.platformUrl);
+  const unavailableImageDraft = boundary === "draft-write" && !profile && input.mode === "image-generation";
+  // An already stored draft can outlive its dynamic directory. Retaining its
+  // exact controls during a rename/prompt/binding save is not a new unknown
+  // model selection. A create or any control edit still uses legacy fallback
+  // validation; no historical origin is guessed or persisted here.
+  const retainedUnknownDraft = boundary === "draft-write" && !profile && previous !== undefined
+    && (["modelName", "mode", "aspectRatio", "duration", "resolution", "videoFormat", "imageBackground", "imageOutputFormat",
+      "audioEnabled", "networkEnabled", "draftMode", "smartBalance", "promptOptimizer", "autoPortraitAudit"] as const).every(key => input[key] === previous[key])
+    && JSON.stringify(input.inspiration) === JSON.stringify(previous.inspiration);
+  const deferUnknownFallback = unavailableImageDraft || retainedUnknownDraft;
+  if (typeof input.aspectRatio !== "string" || !input.aspectRatio.trim() || input.aspectRatio.length > 64 || /[\u0000-\u001f\u007f]/.test(input.aspectRatio)
+    || !profile && !deferUnknownFallback && !ASPECT_RATIOS.has(input.aspectRatio)) throw new AppError("INVALID_ASPECT_RATIO", `不支持的画面比例：${input.aspectRatio}`);
+  if (boundary === "execution" && !matchesTarget) throw new AppError("MODEL_CATALOG_TARGET", "此动态模型尚未在当前项目与对话核对；原草稿保留，请同步目标模型目录");
   const adaptiveDuration = input.duration === 0 && profile?.adaptiveDuration === true;
   const specialDuration = profile?.specialDurations?.includes(input.duration) === true;
-  if (!Number.isSafeInteger(input.duration) || !profile && !adaptiveDuration && (input.duration < 4 || input.duration > 30)) throw new AppError("INVALID_DURATION", "视频时长必须是模型明确支持的整数或自适应选项");
-  if (typeof input.resolution !== "string" || !input.resolution || input.resolution.length > 64
-    || !profile && !RESOLUTIONS.has(input.resolution)) throw new AppError("INVALID_RESOLUTION", `不支持的分辨率：${input.resolution}`);
+  if (!Number.isSafeInteger(input.duration) || input.duration < -1 || input.duration > 86_400
+    || !profile && !deferUnknownFallback && !adaptiveDuration && (input.duration < 4 || input.duration > 30)) throw new AppError("INVALID_DURATION", "视频时长必须是模型明确支持的整数或自适应选项");
+  if (typeof input.resolution !== "string" || !input.resolution.trim() || input.resolution.length > 64 || /[\u0000-\u001f\u007f]/.test(input.resolution)
+    || !profile && !deferUnknownFallback && !RESOLUTIONS.has(input.resolution)) throw new AppError("INVALID_RESOLUTION", `不支持的分辨率：${input.resolution}`);
   if (input.videoFormat && !VIDEO_FORMATS.has(input.videoFormat)) throw new AppError("INVALID_VIDEO_FORMAT", `不支持的视频格式：${input.videoFormat}`);
+  // A local save/binding is not an execution decision. In particular an active
+  // directory may shadow a built-in model with the SAME name but belong to a
+  // different project/session. Keep the draft verbatim; do not validate it with
+  // that foreign profile or silently fall back to the built-in declaration.
+  // Execution callers keep the default boundary and all strict checks below.
+  if (boundary === "draft-write" && (!matchesTarget || deferUnknownFallback)) return;
   if (input.mode === "image-generation" && profile?.outputKind !== "image") throw new AppError("MODEL_MODE_MISMATCH", "图片生成必须选择已适配的图片模型，不能使用视频模型或未知模型提交");
   if (!profile) return;
   if (input.mode === "image-generation" && input.imageBackground !== undefined && input.imageBackground !== "default" && !profile.imageBackgrounds?.includes(input.imageBackground)) throw new AppError("MODEL_IMAGE_BACKGROUND_MISMATCH", "所选图片模型不支持此背景模式，请明确选择；未关闭透明背景或改用默认值");
@@ -635,7 +656,7 @@ export class XinyingService {
 
     project.materialOrder = reconcileMaterialOrder(input.materialOrder, project.portraitIds, []);
     if (project.draftMode) { project.resolution = "480p"; project.videoFormat = "mp4"; }
-    validateProjectSettings(project);
+    validateProjectSettings(project, undefined, "draft-write");
     this.validatePlatformPortraitSelection(project.portraitIds);
     this.database.db
       .prepare(`INSERT INTO projects
@@ -718,7 +739,7 @@ export class XinyingService {
     // later website/history selection or stale renderer draft.
     if (next.platformUrl !== current.platformUrl || next.platformWorkspaceId !== current.platformWorkspaceId
       || next.platformProjectId !== current.platformProjectId || next.historySource) delete next.generationExecution;
-    validateProjectSettings(next);
+    validateProjectSettings(next, undefined, "draft-write", current);
     if (input.portraitIds !== undefined && !next.historySource) this.validatePlatformPortraitSelection(next.portraitIds);
 
     this.database.db.prepare(`UPDATE projects SET

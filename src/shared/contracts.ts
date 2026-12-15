@@ -115,6 +115,9 @@ export interface PlatformWorkspace {
   isCurrent: boolean;
   sortOrder: number;
   lastSeenAt: string;
+  /** Verified official owner, never inferred from a display name or local ID.
+   * Private spaces also require the connection authorization's opaque SHA-256 scope. */
+  officialIdentity?: { teamId: string; groupId: string; accountScope?: string };
 }
 
 export interface PlatformProject {

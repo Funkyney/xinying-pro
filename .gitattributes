@@ -22,3 +22,4 @@ bundled-skills/** -text -whitespace
 /tests/fixtures/official-material-list-20261216.json -text
 /tests/fixtures/official-session-material-membership-20261216.json -text
 /tests/fixtures/material-library-before-20261216.json -text
+/tests/fixtures/project-entry-workspace-before-20261216.json -text

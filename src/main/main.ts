@@ -165,7 +165,7 @@ function createWindow(): void {
     bind: (jobId, selectionId, guard) => officialMcp.bindSubmissionReceipt(jobId, selectionId, guard),
   });
   aiDirector.generationTargets!.configure({
-    directory: { projects: (query, page) => officialMcp.projects(query, page), selection: contextRef => officialMcp.directorySelection(contextRef) },
+    directory: { projects: (query, page) => officialMcp.projects(query, page), selection: contextRef => officialMcp.directorySelection(contextRef), accountScope: () => officialMcp.directoryAccountScope() },
     cachedConversations: project => {
       try { return officialMcp.knownConversations(project.platformProjectId, project.id); } catch { return []; }
     },

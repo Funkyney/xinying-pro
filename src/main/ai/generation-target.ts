@@ -6,7 +6,9 @@ import type { AiGenerationPlanService } from "./generation-plan";
 import type { OfficialMcpProject, OfficialMcpProjectPage, PlatformConversation, Project } from "../../shared/contracts";
 import { redactAiError } from "./security";
 import { AiStore } from "./store";
-import { establishedOfficialTeamWorkspace } from "../../shared/platform-workspace-groups";
+import { establishedOfficialWorkspace } from "../../shared/platform-workspace-groups";
+import { platformProjectGroups } from "../../shared/platform-project-groups";
+import { generationRequestIdentity } from "../../shared/generation-receipt-target";
 
 export const aiGenerationConversationSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("select"), sessionId: z.string().trim().min(1).max(512), expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1) }).strict(),
@@ -21,6 +23,8 @@ export interface AiGenerationTargetGateway {
     projects(query: string, page: number): Promise<OfficialMcpProjectPage>;
     /** Only a fresh, authenticated choice observed by the official service. */
     selection(contextRef: string): OfficialMcpProject;
+    /** Opaque local authorization scope; never a token or official user ID. */
+    accountScope?(): string | undefined;
   };
 }
 export function projectGenerationTarget(project: Pick<Project, "id" | "name" | "platformUrl" | "platformProjectId" | "platformWorkspaceId">): AiGenerationTarget {
@@ -208,24 +212,33 @@ export class AiGenerationTargetService {
     if (local && !localTarget) throw new Error("对应本地项目的官网绑定不完整，请先核对原绑定，未覆盖草稿");
     if (local) this.available(id, revision, local.id);
     const catalog = this.core.getPlatformCatalog();
-    const matches = catalog.projects.filter(project => project.remoteId === choice.projectId);
-    if (matches.length > 1) throw new Error("官方项目在本地目录中存在多个标识，请先核对目录");
-    const original = localTarget ? catalog.projects.find(item => item.id === localTarget.catalogProjectId) : matches[0];
-    if (localTarget && ((matches[0] && matches[0].id !== localTarget.catalogProjectId) || (original && (original.workspaceId !== localTarget.workspaceId || (original.remoteId && original.remoteId !== choice.projectId))))) throw new Error("本地草稿与目录的项目或空间标识冲突，未重写原绑定，请先核对目录");
+    const matches = catalog.projects.filter(project => project.remoteId === choice.projectId || generationRequestIdentity(project.homeUrl)?.projectId === choice.projectId);
+    const group = matches.length ? platformProjectGroups(catalog).find(item => matches.every(project => item.projectIds.includes(project.id))) : undefined;
+    if (matches.length > 1 && !group || matches.some(item => item.remoteId && item.remoteId !== choice.projectId
+      || item.homeUrl && generationRequestIdentity(item.homeUrl)?.projectId !== choice.projectId)) throw new Error("官方项目在本地目录中存在多个或冲突标识，请先核对目录");
+    const original = localTarget ? catalog.projects.find(item => item.id === localTarget.catalogProjectId) : group?.entries.find(item => item.id === group.id) ?? matches[0];
+    if (localTarget && ((matches[0] && matches[0].id !== localTarget.catalogProjectId && !group?.projectIds.includes(localTarget.catalogProjectId)) || (original && (original.workspaceId !== localTarget.workspaceId || (original.remoteId && original.remoteId !== choice.projectId))))) throw new Error("本地草稿与目录的项目或空间标识冲突，未重写原绑定，请先核对目录");
     if (localTarget && original?.homeUrl) {
       let home: URL; try { home = new URL(original.homeUrl); } catch { throw new Error("原目录项目网址无效，未覆盖原绑定"); }
       if (home.searchParams.get("projectId") && home.searchParams.get("projectId") !== choice.projectId) throw new Error("原目录项目网址与所选项目冲突，未覆盖原绑定");
     }
+    const accountScope = directory.accountScope?.();
     const stamp = new Date().toISOString(), workspaceId = localTarget?.workspaceId
-      || establishedOfficialTeamWorkspace(catalog, choice.teamId, choice.groupId) || choice.teamId || `official-private:${choice.groupId}`;
+      || establishedOfficialWorkspace(catalog, choice.teamId, choice.groupId, accountScope) || choice.teamId || `official-private:${accountScope ? `${accountScope}:` : ""}${choice.groupId}`;
     if (original?.remoteTeamId && original.remoteTeamId !== choice.teamId || original?.remoteGroupId && original.remoteGroupId !== choice.groupId) throw new Error("官方项目所属团队或组织与原目录冲突，未覆盖原绑定");
     const project = original ? { ...original, remoteId: choice.projectId, remoteTeamId: choice.teamId, remoteGroupId: choice.groupId, available: true, lastSeenAt: stamp } : { id: localTarget?.catalogProjectId || choice.projectId, workspaceId, name: choice.projectName, shortId: choice.projectId.slice(0, 8), remoteId: choice.projectId, remoteTeamId: choice.teamId, remoteGroupId: choice.groupId,
       homeUrl: `https://blueaivideo.com/home?projectId=${encodeURIComponent(choice.projectId)}`, available: true, isCurrent: false, sortOrder: catalog.projects.length, lastSeenAt: stamp };
     if (!original && catalog.projects.some(item => item.id === project.id)) throw new Error("官方项目编号与本地目录冲突，未覆盖原项目");
     const existingWorkspace = catalog.workspaces.find(item => item.id === project.workspaceId);
     if (original && !existingWorkspace && !localTarget) throw new Error("原目录缺少项目空间，未猜测所属空间");
+    const identity = existingWorkspace?.officialIdentity;
+    if (identity && (identity.teamId !== choice.teamId || identity.groupId && identity.groupId !== choice.groupId
+      || !choice.teamId && identity.accountScope && identity.accountScope !== accountScope)) {
+      throw new Error("原空间的官方团队、组织或授权作用域与当前选择冲突，请先同步官方目录核实；未覆盖原绑定");
+    }
     const workspace = existingWorkspace ? { ...existingWorkspace, available: true, lastSeenAt: stamp } : { id: workspaceId, name: choice.teamName || "个人空间", kind: choice.teamId ? "team" as const : "personal" as const,
-      description: choice.groupName, available: true, isCurrent: false, sortOrder: catalog.workspaces.length, lastSeenAt: stamp };
+      description: choice.groupName, available: true, isCurrent: false, sortOrder: catalog.workspaces.length, lastSeenAt: stamp,
+      officialIdentity: { teamId: choice.teamId, groupId: choice.groupId, ...(accountScope ? { accountScope } : {}) } };
     const url = new URL("https://blueaivideo.com/avpAgent"); url.searchParams.set("projectId", choice.projectId);
     return this.store.database.transaction(() => {
       this.core.syncPlatformCatalog({ ...catalog, workspaces: existingWorkspace ? catalog.workspaces.map(item => item.id === workspace.id ? workspace : item) : [...catalog.workspaces, workspace],

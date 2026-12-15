@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { auditCurrentReleasePackageTransition, verifyCurrentReviewedReleasePackageManifest } from "./release-library-version-transition-20261216.mjs";
+import { auditCurrentReleasePackageTransition, verifyCurrentReviewedReleasePackageManifest } from "./release-project-entry-version-transition-20261216.mjs";
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const reviewedElectronVersion = "43.9.2";

@@ -9,8 +9,12 @@ import { auditCurrentReleasePackageTransition, authorizedLibraryReleaseVersion, 
 import { releasePatchVersionTransitionPath, verifyReleasePatchVersionTransition } from "../scripts/qa/release-patch-version-transition.mjs";
 import { securityDependencyTransitionPath } from "../scripts/qa/security-dependency-transition.mjs";
 import { materialLibraryBeforePath, materialLibraryTransitionPath, readMaterialLibraryBusinessSnapshot } from "../scripts/qa/material-library-transition-20261216.mjs";
+import { createReviewed108ReleaseMirror } from "./helpers/project-entry-historical-snapshot";
 
-const repository = path.resolve(import.meta.dirname, "..");
+const currentRepository = path.resolve(import.meta.dirname, "..");
+const history = createReviewed108ReleaseMirror(currentRepository);
+const repository = history.root; // Approved successor projected to exact historical 1.0.8 source and packages.
+afterAll(history.cleanup);
 const read = (name: string) => fs.readFileSync(path.join(repository, name));
 const packages = () => Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, read(name)]));
 const manifestBytes = read(releaseLibraryVersionTransitionPath), manifest = JSON.parse(manifestBytes.toString("utf8"));
@@ -23,6 +27,12 @@ const synthetic = (versions: unknown[] = Array(3).fill(authorizedLibraryReleaseV
 });
 
 describe("independent 1.0.8 exact package-version release stage", () => {
+  it("does not approve the actual 1.0.9 successor as an unchanged 1.0.8 release", () => {
+    const current = Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, fs.readFileSync(path.join(currentRepository, name))]));
+    expect(() => verifyReleaseLibraryVersionTransition(current, manifestBytes, patchBytes, securityBytes)).toThrow(/exact authorized 1.0.8/);
+    expect(() => auditCurrentReleasePackageTransition(currentRepository)).toThrow(/exact authorized 1.0.8/);
+  });
+
   it("reverses only three root tokens without changing nested versions, dependency strings or formatting", () => {
     const bytes = synthetic(), before = Object.fromEntries(Object.entries(bytes).map(([name, bytes]) => [name, Buffer.from(bytes)]));
     const projected = projectLibraryReleaseVersionPackages(bytes);

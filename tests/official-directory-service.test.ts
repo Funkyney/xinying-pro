@@ -14,6 +14,7 @@ import { officialSelectedMaterials } from "../src/main/official-mcp/history-mate
 import { AppError } from "../src/core/errors";
 import type { Job } from "../src/shared/contracts";
 import type { PlatformProjectCreateInput } from "../src/shared/contracts";
+import { legacyWebsiteWorkspaceCatalog } from "./fixtures/platform-workspace-migration";
 
 const context = { context_ref: "opaque-confirmed.original-session", project_id: "remote-project", avp_session_id: "original-session", mode: "capability", project_name: "原项目" };
 const item = (id = "remote-project") => ({ context_ref: `workspace-${id}`, project_id: id, project_name: `项目 ${id}`,
@@ -56,6 +57,22 @@ describe("pure official project directory and conversation entry points", () => 
   }
   const local = () => { const p = core.createProject({ name: "原草稿", prompt: "保持原稿", platformProjectId: "remote-project", platformWorkspaceId: "team",
     platformUrl: "https://blueaivideo.com/avpAgent?projectId=remote-project&sessionId=original-session" }); return core.getProject(p.id); };
+
+  it("scopes private alias verification to the current authorization and rechecks exact projects after reauthorization", async () => {
+    const h = harness(); core.syncPlatformCatalog(legacyWebsiteWorkspaceCatalog());
+    h.state.directory = () => page(["new-private", "old-private"].map(id => ({ ...item(id), group_id: "official-group", team_id: "", team_name: "", space_type: "PRIVATE" })));
+    const first = await h.official.syncProjectCatalog();
+    expect(first.workspaces.find(workspace => workspace.id === "legacy-personal-hash")?.officialIdentity)
+      .toEqual({ teamId: "", groupId: "official-group", accountScope: crypto.createHash("sha256").update("client-one").digest("hex") });
+    expect(first.projects.find(project => project.remoteId === "new-private")?.workspaceId).toBe("legacy-personal-hash");
+    h.state.actor = "client-two";
+    const second = await h.official.syncProjectCatalog();
+    expect(second.workspaces.map(workspace => workspace.id)).toEqual(first.workspaces.map(workspace => workspace.id));
+    expect(second.workspaces.find(workspace => workspace.id === "legacy-personal-hash")?.officialIdentity?.accountScope)
+      .toBe(crypto.createHash("sha256").update("client-two").digest("hex"));
+    expect(h.callTool.mock.calls.map(([name]) => name)).toEqual(["browse_contexts", "browse_contexts"]);
+    expect(h.runtime.upload).not.toHaveBeenCalled(); expect(core.listJobs()).toEqual([]);
+  });
 
   it("selects an existing project with a verified session, preserving drafts and never requesting a new session", async () => {
     const p = local(), h = harness(); await h.official.syncProjectCatalog(); h.callTool.mockClear();

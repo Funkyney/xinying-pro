@@ -9,8 +9,14 @@ import { auditMaterialLibraryBusinessTransition, materialLibraryBeforePath, mate
   reviewedMaterialLibraryBeforeInventorySha256, reviewedMaterialLibraryBeforeSha256, reviewedMaterialLibraryManifestSha256,
   verifyMaterialLibraryBusinessSnapshot } from "../scripts/qa/material-library-transition-20261216.mjs";
 import { modelPatchSourceInventory, modelPatchTransitionPath, verifyModelPatchBusinessSnapshot } from "../scripts/qa/model-patch-business-transition.mjs";
+import { createReviewedMaterialMirror } from "./helpers/project-entry-historical-snapshot";
 
-const repository = path.resolve(import.meta.dirname, "..");
+const currentRepository = path.resolve(import.meta.dirname, "..");
+// Exact predecessor bytes, but only after the complete successor has passed
+// its independent transition. The historical verifier remains unchanged.
+const history = createReviewedMaterialMirror(currentRepository);
+const repository = history.root;
+afterAll(history.cleanup);
 const snapshot = readMaterialLibraryBusinessSnapshot(repository);
 const manifest = JSON.parse(snapshot.manifestBytes.toString("utf8"));
 const fixture = JSON.parse(snapshot.beforeBytes.toString("utf8"));
@@ -22,6 +28,10 @@ const make = () => ({ manifestBytes: snapshot.manifestBytes, beforeBytes: snapsh
 const verify = (value = make()) => verifyMaterialLibraryBusinessSnapshot(value);
 
 describe("independent declared-material read repair proof", () => {
+  it("still rejects the actual successor checkout when presented directly as the old repair", () => {
+    expect(() => auditMaterialLibraryBusinessTransition(currentRepository)).toThrow(/Complete material-library src inventory differs|Source differs from the exact authorized material-library repair/);
+  });
+
   it("pins the exact released 1.0.7 boundary and the enumerated read-only repair", () => {
     expect(sha(snapshot.manifestBytes)).toBe(reviewedMaterialLibraryManifestSha256);
     expect(sha(snapshot.beforeBytes)).toBe(reviewedMaterialLibraryBeforeSha256);

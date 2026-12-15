@@ -7,6 +7,15 @@ const { load } = require("js-yaml") as { load(source: string): any };
 const workflow = load(fs.readFileSync(".github/workflows/release.yml", "utf8"));
 
 describe("Verified dual-platform release", () => {
+  it("checks the current 1.0.9 source and release stages before publishing, preserving historical checks through their verified chain", () => {
+    const commands = workflow.jobs.verify.steps.map((step: any) => step.run).filter(Boolean);
+    expect(commands).toContain("node scripts/qa/project-entry-workspace-transition-20261216.mjs --verify");
+    expect(commands).toContain("node scripts/qa/release-project-entry-version-transition-20261216.mjs --verify");
+    expect(commands).toContain("npm test");
+    expect(workflow.jobs.release.needs).toContain("verify");
+    expect(fs.readFileSync(".gitattributes", "utf8")).toContain("/tests/fixtures/project-entry-workspace-before-20261216.json -text");
+  });
+
   it("executes clean-profile bundled skills and actual official Runtime setup on all released architectures", () => {
     expect(workflow.jobs.windows.steps.some((step: any) => step.run === "node scripts/verify-first-run.mjs release/win-unpacked")).toBe(true);
     expect(workflow.jobs.macos.steps.find((step: any) => step.name === "Execute actual packaged Intel components").run).toContain("node scripts/verify-first-run.mjs");

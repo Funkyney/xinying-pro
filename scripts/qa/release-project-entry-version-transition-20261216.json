@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-project-entry-release-version-transition",
+  "reviewedOn": "2026-12-16",
+  "authorization": "After reviewing the isolated project-entry and workspace-alias fixes, the user explicitly requested pushing and updating. This separate stage approves publication of only version 1.0.9 with the exact independently verified source repair and the three root package-version tokens. It does not authorize replacing this computer's installed application, changing dependencies or build/security policy, paid generation, remote identity changes, data migration, or rewriting any historical evidence.",
+  "fromVersion": "1.0.8",
+  "releaseVersion": "1.0.9",
+  "authorizedTokens": {
+    "package.json": [["version"]],
+    "package-lock.json": [["version"], ["packages", "", "version"]]
+  },
+  "previous": {
+    "manifestPath": "scripts/qa/release-library-version-transition-20261216.json",
+    "manifestSha256": "52e4d193c3d6854ebbbdbb5b8e676801a0b0a8846943c92fecd5651848de603c",
+    "verifierPath": "scripts/qa/release-library-version-transition-20261216.mjs",
+    "verifierSha256": "c55c58c2477ce3c112cb0a16bd8f24363b4bd8b0d5750072e395fc28a4e08efb",
+    "packages": {
+      "package.json": "c27870fe1c8683bf50ce0d5ce5bb3553a12cce927eb997c6bf47773e9b68eb2c",
+      "package-lock.json": "b6b0f1354b7b5e8bc51015a3bcd0e60ddd4ee2175e62d6d8e09052bdb7c058a1"
+    }
+  },
+  "patch": {
+    "manifestPath": "scripts/qa/release-patch-version-transition-20261215.json",
+    "manifestSha256": "bc10546652a3652675687d4b500d92ba0abb5cce71f5766f315eeaefc212f5b1",
+    "verifierPath": "scripts/qa/release-patch-version-transition.mjs",
+    "verifierSha256": "f561861534a82342c2e9d34be49377613b277b368db58943dc06674f7f136e44"
+  },
+  "security": {
+    "manifestPath": "scripts/qa/security-dependency-transition-20261214.json",
+    "manifestSha256": "a9c91fd69a7e8f7751746f58a6bfd8637dd889b15b41fe55f894430c75460dd6",
+    "verifierPath": "scripts/qa/security-dependency-transition.mjs",
+    "verifierSha256": "171f6ae2c9b6376d1733efa5a7887ed3259f0768846eb7b71e4cd71b53731e8b"
+  },
+  "sourceRepair": {
+    "manifestPath": "scripts/qa/project-entry-workspace-transition-20261216.json",
+    "manifestSha256": "8688ffe269c87bca5df394bdf543f5016f3bfc71656da8283ea2083574a44b0b",
+    "verifierPath": "scripts/qa/project-entry-workspace-transition-20261216.mjs",
+    "verifierSha256": "e34333743629170829adb02d48ca1da5cb64d80764def36be98f1c0bff75042f",
+    "sourceInventorySha256": "2c508031e5df19c5c742a2b71473b4515fddc3909bebc6432bbf80dda4b629e5",
+    "sourceFileCount": 542,
+    "historicalRepairStageReleaseApproval": false
+  },
+  "current": {
+    "packages": {
+      "package.json": "31a3f5fc5de4f13438f119407c47e8461a9d7d9e4b3bf80f0024a7fea8619f75",
+      "package-lock.json": "3abaf128b9fefda976d6ca53450a24d4cfab678914401aa0b1607821813947db"
+    },
+    "publicationAuthorized": true,
+    "localReplacementAuthorized": false,
+    "dependencyOrBuildPolicyChangesAuthorized": false
+  }
+}

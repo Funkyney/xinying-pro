@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProjectTargetPicker } from "../src/renderer/components/ProjectTargetPicker";
 import type { PlatformCatalogSnapshot, PlatformProject, Project, XinyingApi } from "../src/shared/contracts";
 import { workspaceAliasesCatalog } from "./fixtures/platform-workspace-aliases";
+import { officialProjectCatalog } from "../src/main/official-mcp/project-directory";
+import { migrationDirectoryItem, splitWorkspaceProjectAliasesCatalog, workspaceAuthorizationScope } from "./fixtures/platform-workspace-migration";
 
 const catalogProject = (id: string, workspaceId = "team-a"): PlatformProject => ({ id, workspaceId, name: `项目 ${id}`, shortId: id, remoteId: `remote-${id}`,
   homeUrl: `https://blueaivideo.com/home?projectId=remote-${id}`, available: true, isCurrent: id === "a", sortOrder: 0, lastSeenAt: "" });
@@ -44,6 +46,54 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("topbar exact project and conversation selection", () => {
+  it("deduplicates verified project aliases but browses and retries the selected draft through its unchanged original catalog ID", async () => {
+    const directory = officialProjectCatalog([migrationDirectoryItem("old-private"), migrationDirectoryItem("old-team", "official-team")],
+      splitWorkspaceProjectAliasesCatalog(), [], "old-team", "after", workspaceAuthorizationScope);
+    const selected = { ...a, platformProjectId: "official-team-project", platformWorkspaceId: "official-team",
+      platformUrl: "https://blueaivideo.com/agentlab?projectId=old-team&sessionId=kept-session" };
+    const beforeCatalog = structuredClone(directory), beforeSelected = structuredClone(selected);
+    selectProject.mockResolvedValue(selected); opened.mockRejectedValueOnce(Error("Synthetic UI handoff failed"));
+    render({ catalog: directory, projects: [selected], selectedProject: selected }); await settle();
+    expect(document.querySelectorAll(".project-target-projects .project-conversation-item")).toHaveLength(1);
+    expect(window.xinying.officialMcp.boundConversation).toHaveBeenCalledWith("official-team-project", selected.id);
+    expect(window.xinying.platformProjects.conversations).toHaveBeenCalledWith("official-team-project");
+    const row = document.querySelector<HTMLButtonElement>(".project-target-projects .project-conversation-item")!;
+    expect(row.getAttribute("aria-current")).toBe("true");
+    await act(async () => row.click());
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Synthetic UI handoff failed");
+    await act(async () => row.click());
+    expect(selectProject).toHaveBeenCalledExactlyOnceWith("legacy-team", selected.id);
+    expect(opened).toHaveBeenCalledTimes(2); expect(open).not.toHaveBeenCalled();
+    expect(directory).toEqual(beforeCatalog); expect(selected).toEqual(beforeSelected);
+  });
+
+  it("uses the same available space groups as the project page when a retained cached selection becomes unavailable", async () => {
+    const directory = workspaceAliasesCatalog(1, 1);
+    directory.workspaces.push({ ...directory.workspaces[0], id: "old-private-cache", available: false });
+    directory.currentWorkspaceId = "old-private-cache";
+    const beforeCatalog = structuredClone(directory);
+    render({ catalog: directory, selectedProject: null, projects: [] }); await settle();
+    const spaces = document.querySelector<HTMLSelectElement>('[aria-label="选择心影空间"]')!;
+    expect(spaces.options).toHaveLength(2);
+    expect(spaces.value).toBe("personal");
+    expect(selectProject).not.toHaveBeenCalled(); expect(open).not.toHaveBeenCalled();
+    act(() => change('[aria-label="选择心影空间"]', "legacy-hashed-team")); await settle();
+    expect(document.querySelectorAll(".project-target-projects .project-conversation-item")).toHaveLength(2);
+    expect(directory).toEqual(beforeCatalog);
+  });
+
+  it("keeps every alias project browsable when the display representative is unavailable", async () => {
+    const directory = workspaceAliasesCatalog(1, 1);
+    directory.workspaces[1].available = false; directory.currentWorkspaceId = "legacy-hashed-team";
+    render({ catalog: directory, selectedProject: null, projects: [] }); await settle();
+    const spaces = document.querySelector<HTMLSelectElement>('[aria-label="选择心影空间"]')!;
+    expect(spaces.value).toBe("legacy-hashed-team");
+    expect(document.querySelectorAll(".project-target-projects .project-conversation-item")).toHaveLength(2);
+    await act(async () => item("项目 mcp-0", ".project-target-projects").click());
+    expect(selectProject).toHaveBeenCalledExactlyOnceWith("mcp-0", undefined);
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("shows one merged team option and every project while dispatching the original selected project ID", async () => {
     const directory = workspaceAliasesCatalog();
     const selected = { ...a, platformWorkspaceId: "official-team", platformProjectId: "mcp-0" };

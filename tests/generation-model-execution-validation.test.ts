@@ -37,12 +37,14 @@ describe("dynamic models traverse shared, Core, Agent plan, store and quick vali
     const target = path.resolve(temporary); if (path.dirname(target) !== os.tmpdir() || !path.basename(target).startsWith("xinying-model-validation-test-")) throw Error("Unexpected cleanup target");
     fs.rmSync(target, { recursive: true, force: true });
   });
-  it("keeps manual drafts and scalar validation in the exact target scope", () => {
+  it("keeps manual draft selection separate from exact execution target admission", () => {
     const p = project(), before = structuredClone(p);
     expect(core.updateProject(p.id, { modelName: image, mode: "image-generation", resolution: "2K", aspectRatio: "1:1" })).toMatchObject({ modelName: image });
     const other = core.getProject(project(true).id);
-    expect(() => core.updateProject(other.id, { modelName: image, mode: "image-generation", resolution: "2K", aspectRatio: "1:1" })).toThrow("当前项目与对话");
-    expect(core.getProject(other.id)).toEqual(other); expect(before.prompt).toBe(core.getProject(p.id).prompt);
+    expect(core.updateProject(other.id, { modelName: image, mode: "image-generation", resolution: "2K", aspectRatio: "1:1" })).toMatchObject({ modelName: image, prompt: other.prompt, platformUrl: other.platformUrl });
+    expect(core.previewSubmission(other.id)).toMatchObject({ ready: false, warnings: expect.arrayContaining([expect.stringContaining("当前项目与对话")]) });
+    expect(() => core.submitGeneration(other.id)).toThrow(expect.objectContaining({ code: "PROJECT_NOT_READY" }));
+    expect(core.listJobs()).toEqual([]); expect(before.prompt).toBe(core.getProject(p.id).prompt);
     expect(dynamicModelTargetMatches(image, "https://evil.invalid/?projectId=catalog-project&sessionId=catalog-session")).toBe(false);
     expect(dynamicModelTargetMatches(image, `${url}&sessionId=other`)).toBe(false);
   });
