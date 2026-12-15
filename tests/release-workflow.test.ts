@@ -12,8 +12,16 @@ describe("Verified dual-platform release", () => {
     expect(commands).toContain("node scripts/qa/project-entry-workspace-transition-20261216.mjs --verify");
     expect(commands).toContain("node scripts/qa/release-project-entry-version-transition-20261216.mjs --verify");
     expect(commands).toContain("npm test");
+    expect(commands).toContain("node scripts/media/prepare-downloads.mjs");
     expect(workflow.jobs.release.needs).toContain("verify");
     expect(fs.readFileSync(".gitattributes", "utf8")).toContain("/tests/fixtures/project-entry-workspace-before-20261216.json -text");
+    expect(workflow.jobs.windows.steps.some((step: any) => step.run === "node scripts/verify-current-packaged-material-library.mjs release/win-unpacked")).toBe(true);
+    for (const name of ["macos", "macos-apple-silicon"]) {
+      expect(workflow.jobs[name].steps.some((step: any) => step.run?.includes("node scripts/verify-current-packaged-material-library.mjs"))).toBe(true);
+      expect(workflow.jobs[name].steps.some((step: any) => step.run?.includes("node scripts/verify-packaged-material-library.mjs"))).toBe(false);
+    }
+    expect(workflow.jobs.verify.steps.findIndex((step: any) => step.run === "node scripts/media/prepare-downloads.mjs"))
+      .toBeLessThan(workflow.jobs.verify.steps.findIndex((step: any) => step.name === "Build media runtime with public failure diagnostics"));
   });
 
   it("executes clean-profile bundled skills and actual official Runtime setup on all released architectures", () => {
