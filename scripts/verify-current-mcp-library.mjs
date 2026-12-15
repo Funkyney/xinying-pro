@@ -46,8 +46,26 @@ try {
       uploads: 0, creates: 0, webpageReads: 0, unexpectedRequests: 0 };
     globalThis.officialFixtureMedia = new Set(["https://media.bluemediacdn.com/library-cover.png",
       ...[800, 799, 798].map(id => `https://media.bluemediacdn.com/original-${id}.png?signature=preserve`)]);
+    // This owned fixture tests library behavior, NOT OS keyring integration.
+    // Replace only this process's store factory before host.initialize creates
+    // OAuth. Never call/read the production store or weaken safeStorage policy.
+    // Identity-gated writes cannot accept real or arbitrary copied credentials.
+    const fixtureCredential = Object.freeze({ clientId: "current-library-fixture-client", accessToken: "synthetic-no-network-token",
+      expiresAt: Date.now() + 3600000, scope: OFFICIAL_SCOPES });
+    let fixtureCredentialInMemory = null;
+    const fixtureCredentialStore = {
+      available: () => true,
+      read: () => fixtureCredentialInMemory ? { ...fixtureCredentialInMemory } : null,
+      write(value) {
+        if (value !== fixtureCredential) throw Error("Only the owned synthetic credential may enter the memory fixture");
+        fixtureCredentialInMemory = value;
+      },
+      clear() { fixtureCredentialInMemory = null; },
+    };
+    const credentialStoreModule = host.load("main/official-mcp/credential-store");
+    credentialStoreModule.officialCredentialStore = () => fixtureCredentialStore;
     OfficialOAuth.prototype.connect = async function () {
-      this.store.write({ clientId: "current-library-fixture-client", accessToken: "synthetic-no-network-token", expiresAt: Date.now() + 3600000, scope: OFFICIAL_SCOPES });
+      this.store.write(fixtureCredential);
     };
     OfficialRuntime.prototype.available = async () => false;
     OfficialRuntime.prototype.upload = async () => { state.uploads++; throw Error("Uploads forbidden in current-library fixture"); };
@@ -169,7 +187,8 @@ try {
   finally { reopened.close(); }
   const sha = file => createHash("sha256").update(fs.readFileSync(path.join(repo, file))).digest("hex");
   const report = { ok: true, temporary, screenshot, exit, actualRendererPreloadIpcServiceTransportAndSqlite: true,
-    syntheticOAuthAndHttpOnly: true, projectImageCards: 3, projectVideoCards: 26, numberedPagination: true, selectedConversationMaterials: 3,
+    syntheticOAuthAndHttpOnly: true, syntheticCredentialsInProcessMemoryOnly: true, systemKeyringIntegrationTested: false,
+    projectImageCards: 3, projectVideoCards: 26, numberedPagination: true, selectedConversationMaterials: 3,
     exactOriginalUrls: true, failedReadPreservedOldCacheAndMarks: true, multiOutputMembershipWithoutAttachments: true,
     partialFeedback: true, localOnlyNeutralFeedback: neutral, noWholeProjectFallbackForPersonal: true, sqliteReopened: true,
     paidCreates: final.creates, uploads: final.uploads, webpageLibraryReads: final.webpageReads, realNetwork: shutdown.network,

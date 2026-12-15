@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
+import vm from "node:vm";
 import { parse } from "@babel/parser";
 import { describe, expect, it } from "vitest";
 
@@ -65,6 +66,44 @@ describe("current material-library release verifier isolation and Linux executio
       .map(node => node.arguments[0]?.value).sort();
     expect(names).toEqual(["official-material-list-20261216.json", "official-session-material-membership-20261216.json"].sort());
     for (const name of names) expect(fs.existsSync(`tests/fixtures/${name}`)).toBe(true);
+  });
+
+  it("replaces only the owned host credential factory before initialization, without patching OS keyring behavior", () => {
+    const factory = all("AssignmentExpression").filter(node => member(node.left, "credentialStoreModule", "officialCredentialStore"));
+    expect(factory).toHaveLength(1);
+    expect(factory[0].right).toMatchObject({ type: "ArrowFunctionExpression", body: { type: "Identifier", name: "fixtureCredentialStore" } });
+    const module = declarations("credentialStoreModule"); expect(module).toHaveLength(1);
+    expect(module[0].init).toMatchObject({ type: "CallExpression", callee: { type: "MemberExpression", object: { name: "host" }, property: { name: "load" } },
+      arguments: [{ type: "StringLiteral", value: "main/official-mcp/credential-store" }] });
+    const initialize = all("CallExpression").find(node => member(node.callee, "host", "initialize"));
+    expect(initialize).toBeDefined(); expect(factory[0].end).toBeLessThan(initialize!.start);
+    expect(all("Identifier").some(node => node.name === "safeStorage")).toBe(false);
+    expect(all("StringLiteral").some(node => node.value === "official_mcp_oauth_v1")).toBe(false);
+    const writes = all("CallExpression").filter(node => node.callee.type === "MemberExpression" && key(node.callee.property) === "write"
+      && node.callee.object?.type === "MemberExpression" && node.callee.object.object?.type === "ThisExpression" && key(node.callee.object.property) === "store");
+    expect(writes).toHaveLength(1); expect(writes[0].arguments).toMatchObject([{ type: "Identifier", name: "fixtureCredential" }]);
+  });
+
+  it("the actual memory-store implementation accepts only its one synthetic identity and cannot read or persist other credentials", () => {
+    const credential = declarations("fixtureCredential"), memory = declarations("fixtureCredentialInMemory"), store = declarations("fixtureCredentialStore");
+    expect(credential).toHaveLength(1); expect(memory).toHaveLength(1); expect(store).toHaveLength(1);
+    const slice = (node: Node) => source.slice(node.start, node.end);
+    // Evaluate only the literal fixture identity and memory-store expressions,
+    // not Electron, the host, imports, files, network, or the verifier itself.
+    const sandbox: any = { OFFICIAL_SCOPES: "synthetic-test-scope" };
+    vm.runInNewContext(`const fixtureCredential = ${slice(credential[0].init)};
+      let fixtureCredentialInMemory = ${slice(memory[0].init)};
+      const fixtureCredentialStore = ${slice(store[0].init)};
+      globalThis.testOnly = { credential: fixtureCredential, store: fixtureCredentialStore };`, sandbox, { timeout: 1000 });
+    const actual = sandbox.testOnly;
+    expect(actual.credential.clientId).toBe("current-library-fixture-client"); expect(actual.credential.accessToken).toBe("synthetic-no-network-token");
+    expect(actual.store.available()).toBe(true); expect(actual.store.read()).toBeNull();
+    expect(() => actual.store.write({ clientId: "not-the-fixture", accessToken: "must-never-be-stored" })).toThrow(/owned synthetic credential/);
+    expect(() => actual.store.write({ ...actual.credential })).toThrow(/owned synthetic credential/);
+    actual.store.write(actual.credential); const read = actual.store.read();
+    expect(read).not.toBe(actual.credential); expect(read.clientId).toBe(actual.credential.clientId);
+    read.accessToken = "mutated-copy"; expect(actual.store.read().accessToken).toBe("synthetic-no-network-token");
+    actual.store.clear(); expect(actual.store.read()).toBeNull();
   });
 
   it("waits for real channel snapshots with a synchronous boolean predicate, never an async DOM wait callback", () => {
