@@ -2,6 +2,7 @@ import type { Job } from "../../shared/contracts";
 import type { OfficialContext, OfficialPlan } from "./plan";
 import type { JsonObject } from "./transport";
 import { validImageBackground } from "../../shared/image-background";
+import { validImageOutputFormat } from "../../shared/image-output-format";
 import { modelProfile } from "../../shared/model-profiles";
 import { officialToolOption, setOfficialBooleanOption } from "./boolean-options";
 import { officialPromptContractFailure, officialPromptHistoryContractFailure } from "./prompt-contract";
@@ -36,6 +37,15 @@ export function planOfficialImageJob(job: Job, context: OfficialContext, models:
   const promptFailure = officialPromptContractFailure(job.promptSnapshot, properties.prompt, slots);
   if (promptFailure) return decline(promptFailure);
   const body: JsonObject = { ...officialRequestTarget(context, properties), model_variant: model.model_variant, prompt: job.promptSnapshot };
+  if (p.imageOutputFormat !== undefined && !validImageOutputFormat(p.imageOutputFormat)) return decline("图片输出格式无效，未替换为模型默认格式");
+  const outputFormat = params.output_format;
+  if (p.imageOutputFormat !== undefined && p.imageOutputFormat !== "default") {
+    if (!properties.output_format || outputFormat?.supported !== true || !Array.isArray(outputFormat.options)
+      || !outputFormat.options.includes(p.imageOutputFormat)) return decline("官方图片模型或生成接口不能传递所选图片格式，未改用默认值");
+    body.output_format = p.imageOutputFormat;
+  }
+  if (p.imageBackground === "transparent" && (p.imageOutputFormat === "gif"
+    || (p.imageOutputFormat === undefined || p.imageOutputFormat === "default") && outputFormat?.default === "gif")) return decline("透明背景仅支持 PNG，不能使用 GIF；请明确修改背景或图片格式");
   if (p.imageBackground !== undefined && !validImageBackground(p.imageBackground)) return decline("图片背景设置无效，未替换为模型默认值");
   if (p.imageBackground !== undefined && p.imageBackground !== "default") {
     const spec = params.background_color;

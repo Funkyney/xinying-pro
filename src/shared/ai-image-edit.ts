@@ -1,4 +1,4 @@
-import type { ResultReuseInput } from "./contracts";
+import type { ImageOutputFormat, ResultReuseInput } from "./contracts";
 
 export interface AiImageEditInput {
   requestId: string;
@@ -6,6 +6,7 @@ export interface AiImageEditInput {
   modelName: string;
   aspectRatio: string;
   resolution: string;
+  imageOutputFormat?: ImageOutputFormat;
 }
 /** Host-written journal, saved before enqueue so IPC loss cannot orphan or
  * duplicate a paid batch. Not an AI-submission/executor authorization. */

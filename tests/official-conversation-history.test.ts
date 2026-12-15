@@ -26,7 +26,9 @@ describe("pure official history reader", () => {
     if (kind === "image") {
       record.txt2img_result = { ...record.img2video_result, result: { images: [{ cdn_url: "https://media.example/result.png" }] } };
       delete record.img2video_result;
-      Object.assign(record.task_create_parmas, { model_name: "Seedream 5.0 Pro", model_variant: "seedream5:txt2img", aspect: "1:1", resolution: "2K" });
+      // The synthetic image record must not retain the source video's MOV
+      // container: an unknown explicit image output format is not a default.
+      Object.assign(record.task_create_parmas, { model_name: "Seedream 5.0 Pro", model_variant: "seedream5:txt2img", aspect: "1:1", resolution: "2K", output_format: null });
     }
     const entry = read([record]).entries[0];
     expect(entry.editUnavailableReason).toBe("");

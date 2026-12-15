@@ -8,6 +8,7 @@ import { DEFAULT_XINYING_MODEL, modelAspectRatios, modelDurationLabel, modelDura
 import { generationModelDisabled, generationModelSuffix, useGenerationModelProfiles } from "../generation-model-store";
 import { AdvancedGenerationControls } from "./AdvancedGenerationControls";
 import { ImageBackgroundControl } from "./ImageBackgroundControl";
+import { ImageOutputFormatControl } from "./ImageOutputFormatControl";
 import { useImageCapabilities } from "../hooks/use-image-capabilities";
 import { imageConstraints, imageGenerationIssues, imageNetworkAvailable } from "../../shared/image-generation-constraints";
 import { ImageModelLimits } from "./ImageModelLimits";
@@ -73,6 +74,7 @@ export function StudioParameters({ value, project, onChange, onModelChange, mode
         <label>{inspector ? "画质" : "分辨率"}<ProductSelect disabled={profile?.parameterSupport?.resolution === false || !image && Boolean(resolved.draftMode)} value={currentResolution} onChange={event => update("resolution", event.target.value)}>{!image && <option value="auto">跟随心影当前值（推荐）</option>}{resolutions && (image || currentResolution !== "auto") && !resolutions.includes(currentResolution) && <option value={currentResolution} disabled>{currentResolution}（原参数保留，需核对）</option>}{(resolutions ?? []).map(resolution => <option key={resolution} value={resolution}>{resolutionLabel(resolution)}</option>)}</ProductSelect></label>
         {!inspector && formatControl}
         {image && <ImageBackgroundControl modelName={modelName} value={resolved.imageBackground} capabilities={capabilities} onChange={next => update("imageBackground", next)} />}
+        {image && <ImageOutputFormatControl modelName={modelName} value={resolved.imageOutputFormat} onChange={next => update("imageOutputFormat", next)} />}
         {!image && resolved.draftMode && <p className="studio-draft-note">样片模式使用 480P MP4；可在高级选项中关闭。</p>}
       </div>
       {image && !hideImageLimits && <ImageModelLimits modelName={modelName} capabilities={capabilities} />}

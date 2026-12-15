@@ -18,7 +18,7 @@ async function input(label: string, value: string) {
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; localStorage.clear();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  api = { editChatGenerationResult: vi.fn(async () => ({ initial: { modelName: "Seedream 5.5", aspectRatio: "1:1", resolution: "2K" } })),
+  api = { editChatGenerationResult: vi.fn(async () => ({ result: { mediaKind: "image", name: "original.png", outputUrl: "https://example.invalid/original.png", previewUrl: null }, initial: { modelName: "Seedream 5.5", aspectRatio: "1:1", resolution: "2K" } })),
     quickEditChatImageState: vi.fn(async () => ({ pending: false, submitted: false })), quickEditChatImage: vi.fn(async () => ({ pending: false, submitted: true, deliveryId: "new" })) };
   (window as any).xinying = { ai: api, generationCapabilities: vi.fn(async () => ({ models: [{ name: "Seedream 5.5", autoPortraitAudit: false }, { name: "Nanobanana 2.1 稳定版", autoPortraitAudit: false }] })) };
 });
@@ -74,4 +74,13 @@ it("does not invent a new request or unlock if the original state cannot be veri
   await act(async () => button("生成修改版").click()); api.quickEditChatImageState.mockRejectedValueOnce(Error("still disconnected"));
   await act(async () => button("核对原提交（不重提）").click()); expect(field("图片修改要求").disabled).toBe(true); expect(api.quickEditChatImage).toHaveBeenCalledOnce();
   expect(host.textContent).toContain("still disconnected");
+});
+it("explains a GIF source before import/submission, without flattening it or disabling full task re-edit", async () => {
+  api.editChatGenerationResult.mockResolvedValue({ result: { mediaKind: "image", name: "original.gif", outputUrl: "https://example.invalid/original.gif?signature=keep", previewUrl: null },
+    initial: { modelName: "Seedream 5.5", aspectRatio: "1:1", resolution: "2K" } });
+  await mount();
+  expect(host.textContent).toContain("GIF 可查看和下载"); expect(host.textContent).toContain("重新编辑"); expect(host.textContent).toContain("不会自动提取首帧");
+  expect(field("图片修改要求").disabled).toBe(true); expect(button("生成修改版").disabled).toBe(true);
+  expect(api.quickEditChatImage).not.toHaveBeenCalled();
+  expect(host.textContent).not.toContain("请为所选模型明确选择");
 });

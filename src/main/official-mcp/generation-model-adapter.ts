@@ -53,6 +53,7 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
     const params = model.agent_schema.params, slots = model.agent_schema.input_slots;
     const documentSlot = slots.find((slot: JsonObject) => slot.slot === "document");
     const limitations: string[] = [];
+    if (model.model_variant === "happywan-prime:reference2video") limitations.push("视频编辑或延长需在提示词明确操作，并选择自适应比例与官方时长值 -1；未生成实测编辑或延长效果");
     if (documentSlot?.required || documentSlot?.min_count > 0) return decline("该型号要求文档参考，当前素材上传流程尚未接入文档，未冒充图片上传");
     if (documentSlot) limitations.push("文档参考尚未接入；当前仅使用已适配的图片、视频、音频槽位");
     if (slots.some((slot: JsonObject) => !["prompt", "image", "video", "audio", "firstFrame", "tailFrame", "document"].includes(slot.slot))) {
@@ -63,6 +64,14 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
       limitations.push("当前型号尚未核实角色库人像编号的授权范围；人物素材仍须通过现有官方审核，否则停止，未改作普通无人素材");
     }
     if (new Set(slots.map((slot: JsonObject) => slot.slot)).size !== slots.length) return decline("素材槽位重复，未推断素材上限");
+    if (slots.some((slot: JsonObject) => ["image", "firstFrame", "tailFrame"].includes(slot.slot)
+      && fn.inputConfig[slot.slot + "Validation"]?.formats?.includes("gif"))) {
+      limitations.push("本地图片参考目前支持 PNG/JPG/JPEG/WebP，GIF 参考尚未开放");
+    }
+    const tail = slots.find((slot: JsonObject) => slot.slot === "tailFrame");
+    if (tail && !tail.required && !tail.requires && fn.inputConfig.tailFrameValidation?.is_required_first_frame !== true) {
+      limitations.push("当前首尾帧编辑器按首帧或首尾帧提交，尚未提供仅尾帧入口");
+    }
     const counts = { image: 0, video: 0, audio: 0 };
     let localReferenceIssue: string | undefined;
     for (const slot of slots) {
@@ -100,12 +109,15 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
     const fixed = duration?.fixed.map(item => item.seconds) ?? [];
     const special = duration?.special.map(item => item.value) ?? [];
     if (!image && params.duration !== undefined && !fixed.length && !special.length && !duration?.adaptive) return decline("模型未声明可用时长");
-    const formatChoice = params.output_format?.supported === true
+    const imageFormats = image && params.output_format?.supported === true ? strings(params.output_format.options) : undefined;
+    if (image && params.output_format?.supported === true && (!imageFormats || imageFormats.some(format => !["png", "gif"].includes(format))
+      || !imageFormats.includes(params.output_format.default) || !properties.output_format)) return decline("图片输出格式或请求入口尚未完整映射");
+    const formatChoice = !image && params.output_format?.supported === true
       && Boolean(verifiedOfficialOptionProperty(properties, model, "output_format", params.output_format));
     const formats = formatChoice ? strings(params.output_format.options)
       : [params.output_format?.default === "mov" ? "mov" : "mp4"];
-    if (params.output_format?.supported === true && !formatChoice) limitations.push("当前通道只能使用模型默认输出格式，不能指定 MOV 等其他容器");
-    if (!formats || formats.some(format => !["mp4", "mov"].includes(format))) return decline("模型输出格式尚未映射");
+    if (!image && params.output_format?.supported === true && !formatChoice) limitations.push("当前通道只能使用模型默认输出格式，不能指定 MOV 等其他容器");
+    if (!image && (!formats || formats.some(format => !["mp4", "mov"].includes(format)))) return decline("模型输出格式尚未映射");
     const videoRule = fn.inputConfig.videoValidation, audioRule = fn.inputConfig.audioValidation;
     const videoSeconds = videoRule?.limitTotalDuration ?? videoRule?.maxDuration ?? 0;
     const audioSeconds = audioRule?.maxTotalDuration ?? audioRule?.maxDuration ?? 0;
@@ -117,8 +129,9 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
       ...(!image && params.duration !== undefined ? { durations: [...new Set(fixed)].sort((a, b) => a - b),
         ...(special.length ? { specialDurations: special } : {}), adaptiveDuration: Boolean(duration?.adaptive) } : {}),
       audioSupported: !image && params.generateAudio?.supported === true,
-      networkSearchSupported: false, videoFormats: formats as Array<"mp4" | "mov">,
-      materialLimits: { maxTotal: counts.image + counts.video + counts.audio, ...counts,
+      networkSearchSupported: false, videoFormats: image ? ["mp4"] : formats as Array<"mp4" | "mov">,
+      ...(imageFormats ? { imageOutputFormats: imageFormats, defaultImageOutputFormat: params.output_format.default } : {}),
+      materialLimits: { maxTotal: Math.min(50, counts.image + counts.video + counts.audio), ...counts,
         maxVideoDurationSeconds: counts.video ? videoSeconds : 0, maxAudioDurationSeconds: counts.audio ? audioSeconds : 0 },
       officialModelVariant: model.model_variant, officialTaskType: fn.inner_task_type, catalogCategory: officialDeclaredCategory(model),
       promptRequired: slots.find((slot: JsonObject) => slot.slot === "prompt")?.required === true,
@@ -128,6 +141,7 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
         && Boolean(verifiedOfficialOptionProperty(properties, model, "auto_portrait_audit", fn.outputConfig.auto_portrait_audit)),
       ...(frameRatios ? { imageAspectRatios: frameRatios } : {}), ...(localReferenceIssue ? { localReferenceIssue } : {}),
     };
+    if (counts.image + counts.video + counts.audio > 50) limitations.push("当前每条任务合计最多 50 项参考素材，各类型仍遵守官方上限");
     if (image) {
       try {
         const limits = officialImageConstraints(model);
@@ -162,7 +176,8 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
       const task = { id: "catalog-projection", kind: "generation", promptSnapshot: "只读参数契约校验", references,
         parameters: { modelName: name, mode, platformUrl: "https://blueaivideo.com/avpAgent?projectId=catalog-project&sessionId=catalog-session",
           aspectRatio: effective.aspect?.options?.[0] ?? "16:9", resolution: sizes[0] ?? "720p",
-          duration: fixed[0] ?? special[0] ?? (duration?.adaptive ? 0 : 5), videoFormat: formats[0],
+          duration: fixed[0] ?? special[0] ?? (duration?.adaptive ? 0 : 5), videoFormat: image ? "mp4" : formats![0],
+          ...(imageFormats ? { imageOutputFormat: "default" } : {}),
           audioEnabled: !image && params.generateAudio?.default === true, networkEnabled: false,
           autoPortraitAudit: profile.autoPortraitAuditSupported === true, draftMode: false,
           promptOptimizer: fn.outputConfig.prompt_optimizer?.default === true,
@@ -198,7 +213,9 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
         ...(effective.aspect ? { aspectRatio: effective.aspect.options } : {}),
         ...(params.resolution ? { resolution: sizes } : {}),
         ...(!image && effective.duration !== undefined ? { duration: [...effectiveDurations!.fixed.map(item => item.seconds), ...effectiveDurations!.special.map(item => item.value), ...(effectiveDurations!.adaptive ? [0] : [])] } : {}),
-        ...(!image && formatChoice ? { videoFormat: formats } : {}),
+        ...(!image && formatChoice ? { videoFormat: formats! } : {}),
+        ...(imageFormats ? { imageOutputFormat: imageFormats } : {}),
+        ...(image && profile.imageBackgrounds?.length ? { imageBackground: profile.imageBackgrounds } : {}),
       };
       for (const [field, values] of Object.entries(scalars)) for (const value of values) {
         const problem = probeAllReferences(mode, { [field]: value }); if (problem) return decline(problem);

@@ -16,7 +16,7 @@ describe("project draft conflict protection", () => {
     const before = structuredClone(base);
     const settings = projectGenerationSettings(resolveProjectDraft(base, { duration: 12, autoPortraitAudit: undefined }));
     expect(settings).toEqual({ modelName: base.modelName, mode: "reference-to-video", aspectRatio: "16:9", duration: 12,
-      resolution: "480p", audioEnabled: false, videoFormat: "mp4", networkEnabled: false, imageBackground: "default",
+      resolution: "480p", audioEnabled: false, videoFormat: "mp4", networkEnabled: false, imageBackground: "default", imageOutputFormat: "default",
       autoPortraitAudit: false, promptOptimizer: true, draftMode: false, smartBalance: false, inspiration: {} });
     expect(base).toEqual(before);
     for (const key of ["id", "name", "description", "prompt", "platformUrl", "platformProjectId", "platformWorkspaceId", "portraitIds", "materialOrder", "historySource", "status", "createdAt", "updatedAt"]) expect(settings).not.toHaveProperty(key);

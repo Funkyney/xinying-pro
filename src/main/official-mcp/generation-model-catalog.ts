@@ -12,7 +12,7 @@ interface Dependencies {
 }
 const configurationKey = "official_generation_models_config_v1", cachePrefix = "official_generation_models_cache_v1:";
 const ttl = 10 * 60_000;
-const adapterRevision = 2;
+const adapterRevision = 3;
 const boundedCache = (value: unknown): boolean => {
   const pending: Array<[unknown, number]> = [[value, 0]];
   let nodes = 0, characters = 0;

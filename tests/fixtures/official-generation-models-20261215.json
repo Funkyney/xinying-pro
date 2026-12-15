@@ -1,0 +1,971 @@
+{
+  "source": "Official model_list (read-only), 2026-12-15; target models only; no generation performed",
+  "models": [
+    {
+      "model_name": "GPT Image 2.6 Flare",
+      "code": "gpt-image-2.6-flare",
+      "model_variant": "gpt-image-2.6-flare:txt2img",
+      "generation_flow_task_type": "txt2img",
+      "url": "https://blueai-video-test-global.bluemediacdn.com/vlc-toc/ceed5093165e4243bd14ccb96b8284a3/1eaccf32-bec4-472c-8338-3b111c8e603e",
+      "model_tags": [
+        "文生图",
+        "参考生图",
+        "图像编辑"
+      ],
+      "function_list": [
+        {
+          "inner_task_type": "txt2img",
+          "inputConfig": {
+            "inputMaterialType": [
+              "image",
+              "text"
+            ],
+            "videoValidation": null,
+            "imageValidation": {
+              "is_required": false,
+              "maxCount": 16,
+              "formats": [
+                "jpeg",
+                "jpg",
+                "png",
+                "webp"
+              ],
+              "minAspectRatio": null,
+              "maxAspectRatio": null,
+              "ShortSiderange": [
+                -1,
+                3840
+              ],
+              "LongSiderange": [
+                -1,
+                3840
+              ],
+              "maxSize": 15,
+              "minSize": null
+            },
+            "audioValidation": null,
+            "firstFrameValidation": null,
+            "tailFrameValidation": null,
+            "textValidation": {
+              "is_required": true,
+              "maxCount": 32000
+            }
+          },
+          "outputConfig": {
+            "aspectRatioList": {
+              "default": "auto",
+              "list": [
+                "auto",
+                "1:1",
+                "16:9",
+                "9:16",
+                "3:2",
+                "2:3",
+                "4:3",
+                "3:4",
+                "5:4",
+                "4:5",
+                "21:9",
+                "9:21"
+              ]
+            },
+            "resolutionList": {
+              "default": "2K",
+              "list": [
+                "2K",
+                "4K"
+              ]
+            },
+            "durationList": null,
+            "generateAudio": {
+              "default": false,
+              "supported": false
+            },
+            "toolList": [
+              {
+                "default": false,
+                "supported": false,
+                "type": "web_search"
+              }
+            ],
+            "output_format": {
+              "default": "png",
+              "supported": true,
+              "list": [
+                "png",
+                "gif"
+              ]
+            },
+            "background_color": {
+              "default": "opaque",
+              "list": [
+                {
+                  "name": "含透明通道",
+                  "value": "transparent"
+                },
+                {
+                  "name": "不含透明通道",
+                  "value": "opaque"
+                }
+              ],
+              "supported": true
+            },
+            "image_generation_numbers": {
+              "supported": true,
+              "default": 1,
+              "NumbersList": [
+                1,
+                2,
+                3,
+                4
+              ]
+            },
+            "promptInspiration_dict": {
+              "default": null,
+              "supported": true
+            },
+            "prompt_optimizer": {
+              "default": null,
+              "supported": false
+            },
+            "text_placeholder": "支持文生图、参考生图和图像编辑。选择「含透明通道」时输出格式仅支持 PNG，不支持 GIF。"
+          }
+        }
+      ],
+      "agent_schema": {
+        "input_slots": [
+          {
+            "slot": "prompt",
+            "type": "text",
+            "required": true,
+            "max_length": 32000
+          },
+          {
+            "slot": "image",
+            "type": "material",
+            "material_type": "image",
+            "required": false,
+            "max_count": 16
+          }
+        ],
+        "params": {
+          "aspect": {
+            "type": "enum",
+            "options": [
+              "auto",
+              "1:1",
+              "16:9",
+              "9:16",
+              "3:2",
+              "2:3",
+              "4:3",
+              "3:4",
+              "5:4",
+              "4:5",
+              "21:9",
+              "9:21"
+            ],
+            "default": "auto"
+          },
+          "resolution": {
+            "type": "enum",
+            "options": [
+              "2K",
+              "4K"
+            ],
+            "default": "2K"
+          },
+          "generateAudio": {
+            "type": "bool",
+            "supported": false
+          },
+          "output_format": {
+            "type": "enum",
+            "supported": true,
+            "options": [
+              "png",
+              "gif"
+            ],
+            "default": "png"
+          },
+          "background_color": {
+            "type": "enum",
+            "supported": true,
+            "options": [
+              "transparent",
+              "opaque"
+            ],
+            "default": "opaque"
+          },
+          "image_generation_numbers": {
+            "type": "enum",
+            "supported": true,
+            "options": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "default": 1
+          },
+          "prompt_optimizer": {
+            "type": "bool",
+            "supported": false
+          }
+        }
+      }
+    },
+    {
+      "model_name": "GPT Image 2.6 Sunburst",
+      "code": "gpt-image-2.6-sunburst",
+      "model_variant": "gpt-image-2.6-sunburst:txt2img",
+      "generation_flow_task_type": "txt2img",
+      "url": "https://blueai-video-test-global.bluemediacdn.com/vlc-toc/ceed5093165e4243bd14ccb96b8284a3/1eaccf32-bec4-472c-8338-3b111c8e603e",
+      "model_tags": [
+        "文生图",
+        "参考生图",
+        "图像编辑"
+      ],
+      "function_list": [
+        {
+          "inner_task_type": "txt2img",
+          "inputConfig": {
+            "inputMaterialType": [
+              "image",
+              "text"
+            ],
+            "videoValidation": null,
+            "imageValidation": {
+              "is_required": false,
+              "maxCount": 16,
+              "formats": [
+                "jpeg",
+                "jpg",
+                "png",
+                "webp"
+              ],
+              "minAspectRatio": null,
+              "maxAspectRatio": null,
+              "ShortSiderange": [
+                -1,
+                3840
+              ],
+              "LongSiderange": [
+                -1,
+                3840
+              ],
+              "maxSize": 15,
+              "minSize": null
+            },
+            "audioValidation": null,
+            "firstFrameValidation": null,
+            "tailFrameValidation": null,
+            "textValidation": {
+              "is_required": true,
+              "maxCount": 32000
+            }
+          },
+          "outputConfig": {
+            "aspectRatioList": {
+              "default": "auto",
+              "list": [
+                "auto",
+                "1:1",
+                "16:9",
+                "9:16",
+                "3:2",
+                "2:3",
+                "4:3",
+                "3:4",
+                "5:4",
+                "4:5",
+                "21:9",
+                "9:21"
+              ]
+            },
+            "resolutionList": {
+              "default": "2K",
+              "list": [
+                "2K",
+                "4K"
+              ]
+            },
+            "durationList": null,
+            "generateAudio": {
+              "default": false,
+              "supported": false
+            },
+            "toolList": [
+              {
+                "default": false,
+                "supported": false,
+                "type": "web_search"
+              }
+            ],
+            "output_format": {
+              "default": "png",
+              "supported": true,
+              "list": [
+                "png",
+                "gif"
+              ]
+            },
+            "background_color": {
+              "default": "opaque",
+              "list": [
+                {
+                  "name": "含透明通道",
+                  "value": "transparent"
+                },
+                {
+                  "name": "不含透明通道",
+                  "value": "opaque"
+                }
+              ],
+              "supported": true
+            },
+            "image_generation_numbers": {
+              "supported": true,
+              "default": 1,
+              "NumbersList": [
+                1,
+                2,
+                3,
+                4
+              ]
+            },
+            "promptInspiration_dict": {
+              "default": null,
+              "supported": true
+            },
+            "prompt_optimizer": {
+              "default": null,
+              "supported": false
+            },
+            "text_placeholder": "支持文生图、参考生图和图像编辑。选择「含透明通道」时输出格式仅支持 PNG，不支持 GIF。"
+          }
+        }
+      ],
+      "agent_schema": {
+        "input_slots": [
+          {
+            "slot": "prompt",
+            "type": "text",
+            "required": true,
+            "max_length": 32000
+          },
+          {
+            "slot": "image",
+            "type": "material",
+            "material_type": "image",
+            "required": false,
+            "max_count": 16
+          }
+        ],
+        "params": {
+          "aspect": {
+            "type": "enum",
+            "options": [
+              "auto",
+              "1:1",
+              "16:9",
+              "9:16",
+              "3:2",
+              "2:3",
+              "4:3",
+              "3:4",
+              "5:4",
+              "4:5",
+              "21:9",
+              "9:21"
+            ],
+            "default": "auto"
+          },
+          "resolution": {
+            "type": "enum",
+            "options": [
+              "2K",
+              "4K"
+            ],
+            "default": "2K"
+          },
+          "generateAudio": {
+            "type": "bool",
+            "supported": false
+          },
+          "output_format": {
+            "type": "enum",
+            "supported": true,
+            "options": [
+              "png",
+              "gif"
+            ],
+            "default": "png"
+          },
+          "background_color": {
+            "type": "enum",
+            "supported": true,
+            "options": [
+              "transparent",
+              "opaque"
+            ],
+            "default": "opaque"
+          },
+          "image_generation_numbers": {
+            "type": "enum",
+            "supported": true,
+            "options": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "default": 1
+          },
+          "prompt_optimizer": {
+            "type": "bool",
+            "supported": false
+          }
+        }
+      }
+    },
+    {
+      "model_name": "HappyWan 首尾帧",
+      "code": "happywan-prime",
+      "model_variant": "happywan-prime:img2video",
+      "generation_flow_task_type": "img2video",
+      "url": "https://blueai-video-global.bluemediacdn.com/vlc-toc/60ca093a48ef4dfe980f1772a43a202c/e253dd44-e9f1-46d9-865b-73310d5ff413",
+      "model_tags": [
+        "文生视频",
+        "首尾帧",
+        "音画同出",
+        "仅尾帧生成"
+      ],
+      "function_list": [
+        {
+          "inner_task_type": "img2video",
+          "inputConfig": {
+            "inputMaterialType": [
+              "text",
+              "firstFrame",
+              "tailFrame"
+            ],
+            "imageValidation": null,
+            "videoValidation": null,
+            "audioValidation": null,
+            "firstFrameValidation": {
+              "is_required": false,
+              "maxCount": 1,
+              "formats": [
+                "jpeg",
+                "jpg",
+                "png",
+                "webp",
+                "gif"
+              ],
+              "minAspectRatio": 0.125,
+              "maxAspectRatio": 8,
+              "ShortSiderange": [
+                240,
+                8000
+              ],
+              "LongSiderange": [
+                240,
+                8000
+              ],
+              "maxSize": 30,
+              "minSize": 0
+            },
+            "tailFrameValidation": {
+              "is_required": false,
+              "maxCount": 1,
+              "formats": [
+                "jpeg",
+                "jpg",
+                "png",
+                "webp",
+                "gif"
+              ],
+              "minAspectRatio": 0.125,
+              "maxAspectRatio": 8,
+              "ShortSiderange": [
+                240,
+                8000
+              ],
+              "LongSiderange": [
+                240,
+                8000
+              ],
+              "maxSize": 30,
+              "minSize": 0
+            },
+            "textValidation": {
+              "is_required": false,
+              "maxCount": 25000
+            }
+          },
+          "outputConfig": {
+            "aspectRatioList": {
+              "default": "16:9",
+              "list": [
+                "adaptive",
+                "16:9",
+                "9:16",
+                "4:3",
+                "3:4",
+                "1:1",
+                "21:9"
+              ]
+            },
+            "resolutionList": {
+              "default": "1080p",
+              "list": [
+                "480p",
+                "720p",
+                "1080p"
+              ]
+            },
+            "durationList": {
+              "default": -1,
+              "list": [
+                -1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15,
+                16,
+                17,
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                28,
+                29,
+                30,
+                31,
+                32,
+                33,
+                34,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40,
+                41,
+                42,
+                43,
+                44,
+                45
+              ]
+            },
+            "generateAudio": {
+              "default": true,
+              "supported": true
+            },
+            "text_placeholder": null
+          }
+        }
+      ],
+      "agent_schema": {
+        "input_slots": [
+          {
+            "slot": "prompt",
+            "type": "text",
+            "required": false,
+            "max_length": 25000
+          },
+          {
+            "slot": "firstFrame",
+            "type": "material",
+            "material_type": "image",
+            "required": false,
+            "max_count": 1
+          },
+          {
+            "slot": "tailFrame",
+            "type": "material",
+            "material_type": "image",
+            "required": false,
+            "max_count": 1
+          }
+        ],
+        "params": {
+          "aspect": {
+            "type": "enum",
+            "options": [
+              "adaptive",
+              "16:9",
+              "9:16",
+              "4:3",
+              "3:4",
+              "1:1",
+              "21:9"
+            ],
+            "default": "16:9"
+          },
+          "resolution": {
+            "type": "enum",
+            "options": [
+              "480p",
+              "720p",
+              "1080p"
+            ],
+            "default": "1080p"
+          },
+          "duration": {
+            "type": "enum",
+            "options": [
+              -1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              28,
+              29,
+              30,
+              31,
+              32,
+              33,
+              34,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40,
+              41,
+              42,
+              43,
+              44,
+              45
+            ],
+            "default": -1
+          },
+          "generateAudio": {
+            "type": "bool",
+            "supported": true,
+            "default": true
+          }
+        }
+      }
+    },
+    {
+      "model_name": "HappyWan 全能参考",
+      "code": "happywan-prime",
+      "model_variant": "happywan-prime:reference2video",
+      "generation_flow_task_type": "img2video",
+      "url": "https://blueai-video-global.bluemediacdn.com/vlc-toc/60ca093a48ef4dfe980f1772a43a202c/e253dd44-e9f1-46d9-865b-73310d5ff413",
+      "model_tags": [
+        "参考生视频",
+        "支持音画同出"
+      ],
+      "function_list": [
+        {
+          "inner_task_type": "reference2video",
+          "inputConfig": {
+            "inputMaterialType": [
+              "text",
+              "image",
+              "video",
+              "audio"
+            ],
+            "imageValidation": {
+              "is_required": false,
+              "maxCount": 50,
+              "formats": [
+                "jpeg",
+                "jpg",
+                "png",
+                "webp",
+                "gif"
+              ],
+              "minAspectRatio": 0.125,
+              "maxAspectRatio": 8,
+              "ShortSiderange": [
+                240,
+                8000
+              ],
+              "LongSiderange": [
+                240,
+                8000
+              ],
+              "maxSize": 30,
+              "minSize": 0
+            },
+            "videoValidation": {
+              "is_required": false,
+              "maxCount": 10,
+              "formats": [
+                "mp4",
+                "mov"
+              ],
+              "minDuration": 2,
+              "maxDuration": 45,
+              "limitTotalDuration": 45,
+              "minAspectRatio": 0.125,
+              "maxAspectRatio": 8,
+              "ShortSiderange": [
+                240,
+                4096
+              ],
+              "LongSiderange": [
+                240,
+                4096
+              ],
+              "maxSize": 200,
+              "minSize": 0
+            },
+            "audioValidation": {
+              "is_required": false,
+              "maxCount": 10,
+              "formats": [
+                "wav",
+                "mp3"
+              ],
+              "minDuration": 2,
+              "maxDuration": 45,
+              "maxTotalDuration": 45,
+              "maxSize": 15,
+              "minSize": 0
+            },
+            "firstFrameValidation": null,
+            "tailFrameValidation": null,
+            "textValidation": {
+              "is_required": false,
+              "maxCount": 25000
+            }
+          },
+          "outputConfig": {
+            "aspectRatioList": {
+              "default": "16:9",
+              "list": [
+                "adaptive",
+                "16:9",
+                "9:16",
+                "4:3",
+                "3:4",
+                "1:1",
+                "21:9"
+              ]
+            },
+            "resolutionList": {
+              "default": "1080p",
+              "list": [
+                "480p",
+                "720p",
+                "1080p"
+              ]
+            },
+            "durationList": {
+              "default": -1,
+              "list": [
+                -1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9,
+                10,
+                11,
+                12,
+                13,
+                14,
+                15,
+                16,
+                17,
+                18,
+                19,
+                20,
+                21,
+                22,
+                23,
+                24,
+                25,
+                26,
+                27,
+                28,
+                29,
+                30,
+                31,
+                32,
+                33,
+                34,
+                35,
+                36,
+                37,
+                38,
+                39,
+                40,
+                41,
+                42,
+                43,
+                44,
+                45
+              ]
+            },
+            "generateAudio": {
+              "default": true,
+              "supported": true
+            },
+            "text_placeholder": "支持图片、视频和音频混合参考，视频和音频各自的总时长不超过 45 秒。进行视频延长任务时，需在提示词中明确写明【向前/向后延长、延续、续写】；进行视频编辑任务时，需在提示词中明确写明【编辑视频、增加/加上、删除/去掉、修改/替换/改成】。进行以上两类任务时，请将宽高比和时长均选为【自定义】。"
+          }
+        }
+      ],
+      "agent_schema": {
+        "input_slots": [
+          {
+            "slot": "prompt",
+            "type": "text",
+            "required": false,
+            "max_length": 25000,
+            "tips": "支持图片、视频和音频混合参考，视频和音频各自的总时长不超过 45 秒。视频延长或编辑时，请将比例和时长都设为“自定义”（比例 adaptive、时长 -1），并在提示词中说明编辑内容或延长方向。"
+          },
+          {
+            "slot": "image",
+            "type": "material",
+            "material_type": "image",
+            "required": false,
+            "max_count": 50
+          },
+          {
+            "slot": "video",
+            "type": "material",
+            "material_type": "video",
+            "required": false,
+            "max_count": 10,
+            "tips": "参考视频支持 MP4 和 MOV。"
+          },
+          {
+            "slot": "audio",
+            "type": "material",
+            "material_type": "audio",
+            "required": false,
+            "max_count": 10
+          }
+        ],
+        "params": {
+          "aspect": {
+            "type": "enum",
+            "options": [
+              "adaptive",
+              "16:9",
+              "9:16",
+              "4:3",
+              "3:4",
+              "1:1",
+              "21:9"
+            ],
+            "default": "16:9"
+          },
+          "resolution": {
+            "type": "enum",
+            "options": [
+              "480p",
+              "720p",
+              "1080p"
+            ],
+            "default": "1080p"
+          },
+          "duration": {
+            "type": "enum",
+            "options": [
+              -1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10,
+              11,
+              12,
+              13,
+              14,
+              15,
+              16,
+              17,
+              18,
+              19,
+              20,
+              21,
+              22,
+              23,
+              24,
+              25,
+              26,
+              27,
+              28,
+              29,
+              30,
+              31,
+              32,
+              33,
+              34,
+              35,
+              36,
+              37,
+              38,
+              39,
+              40,
+              41,
+              42,
+              43,
+              44,
+              45
+            ],
+            "default": -1
+          },
+          "generateAudio": {
+            "type": "bool",
+            "supported": true,
+            "default": true
+          }
+        }
+      }
+    }
+  ]
+}

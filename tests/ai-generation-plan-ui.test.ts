@@ -335,7 +335,7 @@ describe("editable generation plan and workbench handoff", () => {
     await render(plan); await act(async () => button("保存方案").click());
     const saved = vi.mocked(api.saveGenerationPlan!).mock.calls[0][1];
     expect(saved.settings).toEqual({ modelName: "Seedance 2.5 全能参考(海外版)", mode: "reference-to-video", aspectRatio: "9:16", duration: 12,
-      resolution: "480p", audioEnabled: false, videoFormat: "mp4", networkEnabled: false, imageBackground: "default", autoPortraitAudit: false,
+      resolution: "480p", audioEnabled: false, videoFormat: "mp4", networkEnabled: false, imageBackground: "default", imageOutputFormat: "default", autoPortraitAudit: false,
       promptOptimizer: true, draftMode: true, smartBalance: false, inspiration: {} });
     expect(saved.prompt).toBe(plan.manifest.prompt); expect(saved.materials).toEqual(plan.manifest.materials); expect(saved.count).toBe(plan.manifest.count);
     expect(api.applyGenerationPlan).not.toHaveBeenCalled();

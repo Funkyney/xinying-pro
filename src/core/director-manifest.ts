@@ -63,6 +63,7 @@ export const directorManifestSchema = z.object({
     videoFormat: z.enum(["mp4", "mov"]).optional(),
     networkEnabled: z.boolean().optional(),
     imageBackground: z.enum(["default", "opaque", "transparent"]).optional(),
+    imageOutputFormat: z.enum(["default", "png", "gif"]).optional(),
     autoPortraitAudit: z.boolean().optional(),
     promptOptimizer: z.boolean().optional(),
     draftMode: z.boolean().optional(),

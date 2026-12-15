@@ -60,7 +60,7 @@ export class ResultHistoryEdits {
       const { bindingId: _binding, materialOrder: _order, reuseTarget: _target, ...source } = entry.source;
       const bound = new OfficialHistoryBindings(this.core.database).register(draft.id, actor,
         { ...source, needsTargetSelection: true }, personFreeIds);
-      return this.core.updateProject(draft.id, { ...entry.settings, inspiration: {}, imageBackground: entry.settings.imageBackground ?? "default", historySource: bound });
+      return this.core.updateProject(draft.id, { ...entry.settings, inspiration: {}, imageBackground: entry.settings.imageBackground ?? "default", imageOutputFormat: entry.settings.imageOutputFormat ?? "default", historySource: bound });
     });
     choice.copiedId = project.id;
     return project;

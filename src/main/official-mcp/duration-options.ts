@@ -14,7 +14,10 @@ export interface OfficialDurationOptions {
   failure?: string;
 }
 
-const defaults: OfficialDurationBounds = { min: 1, max: 30 };
+// The current official HappyWan declarations expose exact numeric choices up
+// to 45 seconds. This bound does not make any intermediate value available:
+// every selection must still occur in that model's untouched options array.
+const defaults: OfficialDurationBounds = { min: 1, max: 45 };
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 /** Pure read-only projection. Fixed numeric strings retain their exact wire

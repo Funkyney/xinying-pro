@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { auditSecurityDependencyTransition, verifyReviewedReleasePackageManifest } from "./security-dependency-transition.mjs";
+import { auditCurrentReleasePackageTransition, verifyCurrentReviewedReleasePackageManifest } from "./release-patch-version-transition.mjs";
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const reviewedElectronVersion = "43.9.2";
@@ -235,8 +235,8 @@ async function checkBuildContext(context) {
   const paths = { ...cachePaths(root, config), appOutput: context.appOutDir, buildOutput: context.outDir };
   for (const [label, candidate] of Object.entries(paths)) assertSafeBuildPath(candidate, label);
   const packageBytes = fs.readFileSync(path.join(root, "package.json"));
-  const source = verifyReviewedReleasePackageManifest(packageBytes); // SINGLE independently reviewed after-hash authority.
-  const transition = auditSecurityDependencyTransition(root);
+  const source = verifyCurrentReviewedReleasePackageManifest(packageBytes); // Exact current patch approval chained to the unchanged security stage.
+  const transition = auditCurrentReleasePackageTransition(root);
   verifyReleaseConfiguration(source.build, config, { platform: context.electronPlatformName, arch: context.arch, targets: context.targets, appOutDir: context.appOutDir });
   assert.equal(info.framework?.version, reviewedElectronVersion, "Builder must use the reviewed Electron runtime");
   const manager = info.tempDirManager;
@@ -334,8 +334,8 @@ export function verifyActualElectronVersion(value) {
 async function main(args) {
   assert.deepEqual(args.filter((_, index) => index % 2 === 0), ["--audit-file", "--audit-exit-code"], "Usage: --audit-file <npm-audit.json> --audit-exit-code <status>");
   assert.equal(args.length, 4);
-  const source = verifyReviewedReleasePackageManifest(fs.readFileSync(path.join(repository, "package.json")));
-  auditSecurityDependencyTransition(repository);
+  const source = verifyCurrentReviewedReleasePackageManifest(fs.readFileSync(path.join(repository, "package.json")));
+  auditCurrentReleasePackageTransition(repository);
   for (const [label, candidate] of Object.entries(cachePaths(repository, source.build))) assertSafeBuildPath(candidate, label);
   const lock = ordinaryJson(path.join(repository, "package-lock.json"));
   const report = verifyReleaseAudit(ordinaryJson(path.resolve(args[1])), source.package, lock, Number(args[3]));

@@ -6,6 +6,7 @@ import { officialReceiptContextSession } from "../../shared/official-receipt";
 import { validateOfficialRequest, validateOfficialResponse } from "./request-contract";
 import { officialSelectedMaterials } from "./history-materials";
 import { validImageBackground } from "../../shared/image-background";
+import { validImageOutputFormat } from "../../shared/image-output-format";
 import type { OfficialContext } from "./plan";
 import type { JsonObject } from "./transport";
 
@@ -125,6 +126,7 @@ export function parseOfficialCreationSnapshot(p: JsonObject, mediaKind: "image" 
     const settings: Partial<ProjectInput> = { prompt, modelName, mode, aspectRatio: p.aspect === "adaptive" ? "自适应" : text(p.aspect), resolution: text(p.resolution),
       ...(typeof p.duration === "number" ? { duration: p.duration } : p.duration === "adaptive" ? { duration: 0 } : {}), ...(typeof p.generateAudio === "boolean" ? { audioEnabled: p.generateAudio } : {}),
       ...(["mov", "mp4"].includes(p.output_format) ? { videoFormat: p.output_format } : {}),
+      ...(mediaKind === "image" ? { imageOutputFormat: p.output_format == null ? "default" as const : validImageOutputFormat(p.output_format) ? p.output_format : undefined } : {}),
       ...(exactTools(p.tools) ? { networkEnabled: p.tools.length === 1 } : {}),
       ...Object.fromEntries([["autoPortraitAudit", "auto_portrait_audit"], ["promptOptimizer", "prompt_optimizer"], ["draftMode", "is_draft"], ["smartBalance", "enhance_video_hd"]]
         .filter(([, key]) => typeof p[key] === "boolean").map(([key, official]) => [key, p[official]])),
@@ -134,6 +136,7 @@ export function parseOfficialCreationSnapshot(p: JsonObject, mediaKind: "image" 
       ...(p.background_color === null ? { imageBackground: "default" as const }
         : validImageBackground(p.background_color) ? { imageBackground: p.background_color } : {}) };
     const unsupportedOptions = p.tools != null && !exactTools(p.tools)
+      || mediaKind === "image" && p.output_format != null && !validImageOutputFormat(p.output_format)
       || [p.promptInspiration_dict, p.inspiration].some(value => object(value) && Object.keys(value).length)
       || p.background_color != null && !validImageBackground(p.background_color)
       || p.image_generation_numbers !== undefined && p.image_generation_numbers !== 1
@@ -181,7 +184,7 @@ export function localOfficialHistoryEntry(job: Job, context: OfficialContext, ac
   });
   for (const slot of ["image", "video", "audio", "firstFrame", "tailFrame"]) if ((body[slot]?.length ?? 0) !== (positions[slot] ?? 0)) issue = "原提交还包含无法映射的素材，未丢弃旧素材";
   const labels = assignMediaLabels(materials.map(item => item.kind)); materials.forEach((item, index) => { item.label = labels[index]; });
-  const fields = ["mode", "modelName", "aspectRatio", "duration", "resolution", "audioEnabled", "videoFormat", "networkEnabled", "autoPortraitAudit", "promptOptimizer", "draftMode", "smartBalance", "inspiration", "imageBackground"];
+  const fields = ["mode", "modelName", "aspectRatio", "duration", "resolution", "audioEnabled", "videoFormat", "networkEnabled", "autoPortraitAudit", "promptOptimizer", "draftMode", "smartBalance", "inspiration", "imageBackground", "imageOutputFormat"];
   const settings: Partial<ProjectInput> = { ...Object.fromEntries(fields.filter(key => p[key] !== undefined).map(key => [key, p[key]])), prompt: job.promptSnapshot };
   return { entry: { eventId: receipt.eventId ? String(receipt.eventId) : "", officialTaskId: receipt.taskId, prompt: job.promptSnapshot, mediaKind: p.mode === "image-generation" ? "image" : "video",
     status: status(job.status), createdAt: job.createdAt, previewUrl: p.mode === "image-generation" ? https(job.outputUrl) : null, outputUrl: https(job.outputUrl), settings,

@@ -4,7 +4,7 @@ import { directorManifestSchema, parseDirectorManifest } from "../../core/direct
 import type { XinyingService } from "../../core/service";
 import type { AiGenerationContext, AiGenerationMaterialPreview, AiGenerationMaterialPreviewInput, AiGenerationPlan, AiGenerationPlanApplication, AiGenerationTarget } from "../../shared/ai-contracts";
 import type { Project } from "../../shared/contracts";
-import { generationOptions } from "../../shared/generation-options";
+import { generationOptions, resolveGenerationOptionsForOutput } from "../../shared/generation-options";
 import { modelAspectRatios, modelProfile, seedance25Edition, generationModelProfiles } from "../../shared/model-profiles";
 import { projectDraft } from "../../shared/project-draft";
 import { assignMediaLabels } from "../../shared/media";
@@ -65,7 +65,7 @@ export function generationContextForModel(value: AiGenerationContext, choiceMode
         mode === "text-to-video" ? "forbidden" : mode === "image-generation" ? "optional-images-only" : "required"])),
       aspectRatios: [...(modelAspectRatios(profile, profile.modes.includes(selectedMode) ? selectedMode : profile.modes[0], hasFirstFrame) ?? [])], resolutions: [...profile.resolutions],
       ...(profile.outputKind === "image"
-        ? { imageBackgrounds: ["default", ...(profile.imageBackgrounds ?? [])] }
+        ? { imageBackgrounds: ["default", ...(profile.imageBackgrounds ?? [])], imageOutputFormats: ["default", ...(profile.imageOutputFormats ?? [])] }
         : { duration: { ...(profile.durations ? { options: [...profile.durations] } : { min: profile.minDuration, max: profile.maxDuration, step: 1 }),
             ...(profile.specialDurations ? { specialValues: [...profile.specialDurations], specialValuesNote: "官方明确时长值，按原值传递；不能把0换算为-1" } : {}),
             ...(profile.durations !== undefined || profile.specialDurations !== undefined ? { adaptiveSupported: profile.adaptiveDuration === true } : {}) },
@@ -200,7 +200,8 @@ export class AiGenerationPlanService {
       "target.name只是本地草稿名，不是官网项目名；官网目标以remoteProjectId和sessionId为准，不能按名称推测、更换或新建项目会话。",
       "保留完整提示词和materials数组顺序；Seedance视频中的参考图片启用官网自动人像审核，含人物视频保留独立授权。",
       "图片生成使用mode=image-generation及已适配图片模型；图片模型直接接受图片参考并执行自身内容审核，不需提前注册Seedance视频角色库，也不要求视频autoPortraitAudit字段。只用图片参考，明确选择图片分辨率。count为独立任务数，单条按模型默认出图，支持张数参数时固定一张；视频时长/声音/格式不传图片任务。官方实际拒绝时停止，不换通道或绕过审核。",
-      "图片背景使用settings.imageBackground：default保留模型默认、transparent要求真实透明通道、opaque要求不透明。仅Seedream 5.5国内/海外及GPT Image 2.5 Flare/Sunburst当前支持显式背景；提交会重查官方契约，不能仅在提示词里要求透明或静默改回默认。",
+      "从视频切换到图片时，不复制旧视频的draftMode和smartBalance；省略这两个字段会由Pro自动隔离继承值，保存回执中为false。图片显式传true会被明确拒绝，不能降低图片分辨率或要求用户每次手工补字段来掩盖问题。",
+      "图片背景使用settings.imageBackground：default保留模型默认、transparent要求真实透明通道、opaque要求不透明。以当前模型菜单声明为准；提交会重查官方契约，不能仅在提示词里要求透明或静默改回默认。图片输出格式使用独立settings.imageOutputFormat（default/png/gif），不得写入视频videoFormat。GPT Image 2.6 Flare/Sunburst支持PNG和GIF，透明背景仅支持PNG；不支持或组合冲突时停止，不自动换格式。",
       ...(!target.sessionId ? ["尚未选择已有心影会话；填入工作台前必须先选择，不会自动新建。"] : []),
     ] };
   }
@@ -263,9 +264,11 @@ export class AiGenerationPlanService {
         ...(referenceMediaKindForPath(source.path) === "video" && material.containsPerson !== false ? { authorizeAsPortrait: true } : {}) };
     });
     const base = projectDraft(project); const { name: _name, description: _description, platformUrl: _url, platformWorkspaceId: _space, platformProjectId: _remote, portraitIds: _portraits, materialOrder: _order, historySource: _history, prompt: _prompt, ...settings } = base;
+    const outputOptions = resolveGenerationOptionsForOutput(project, input.settings);
+    if (!outputOptions.supported) throw new AppError("IMAGE_VIDEO_OPTION_UNSUPPORTED", outputOptions.reason, { field: outputOptions.field });
     const manifest = parseDirectorManifest({ version: 1, projectId: project.id, prompt: input.prompt, count: input.count, replaceMaterials: true,
       execution: { conversationScope: "pro-local", webCompatibility: "new-owned-session" },
-      settings: { ...settings, ...generationOptions(project), ...input.settings },
+      settings: { ...settings, ...generationOptions(project), ...input.settings, ...outputOptions.options },
       materials });
     const validation = this.core.validateDirectorRun(manifest);
     for (const source of sources) {

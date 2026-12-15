@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { verifySecurityDependencyTransition, reviewedSecurityBeforePackageHashes } from "./security-dependency-transition.mjs";
+import { authorizedPatchReleaseVersion, verifyReleasePatchVersionTransition } from "./release-patch-version-transition.mjs";
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const reviewedDevelopmentVersion = "1.0.6-local.6";
@@ -115,6 +116,12 @@ export function verifyHistoricalReleaseVersionTransition(packageBytes) {
  * to the older version/ws-only release (which still had toolchain advisories).
  * The old projection above remains explicitly historical, not release approval. */
 export function verifyReleaseVersionTransition(packageBytes) {
+  if (JSON.parse(Buffer.from(packageBytes["package.json"]).toString("utf8")).version === authorizedPatchReleaseVersion) {
+    const patch = verifyReleasePatchVersionTransition(packageBytes);
+    return { ...patch, fromVersion: reviewedDevelopmentVersion, patchFromVersion: patch.fromVersion, historicalOnly: false, formalReleaseApproved: true, historicalPackageHashes: reviewedPackageHashes,
+      historicalPackageChainPreserved: true, historicalPackageProjectionPreserved: false,
+      securityDependencyChanges: [...new Set(["ws", ...patch.securityDependencyChanges])].sort(), previousWsSecurityAdvisory: reviewedWsSecurityPatch.advisory };
+  }
   const projection = projectReleaseVersionPackages(packageBytes);
   if (projection.version === reviewedDevelopmentVersion) return verifyHistoricalReleaseVersionTransition(packageBytes);
   const security = verifySecurityDependencyTransition(packageBytes);

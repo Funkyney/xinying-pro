@@ -1,5 +1,6 @@
 import type { PlatformResult, ResultReuseInput } from "./contracts";
 import { validImageBackground } from "./image-background";
+import { validImageOutputFormat } from "./image-output-format";
 import { officialReceiptContextSession } from "./official-receipt";
 import { generationOptions } from "./generation-options";
 
@@ -26,7 +27,7 @@ export function resultReuseInput(result: PlatformResult): ResultReuseInput {
     duration: Number.isInteger(p.duration) ? Number(p.duration) : 5,
     audioEnabled: typeof p.audioEnabled === "boolean" ? p.audioEnabled : true,
     videoFormat: p.videoFormat === "mov" ? "mov" : "mp4", networkEnabled: p.networkEnabled as boolean,
-    ...generationOptions(p), count: 1,
+    ...generationOptions(p), ...(result.mediaKind === "image" ? { draftMode: false, smartBalance: false } : {}), count: 1,
   };
 }
 
@@ -67,6 +68,7 @@ export function resultReuseIssue(result: PlatformResult): string | null {
   if (["autoPortraitAudit", "networkEnabled", "promptOptimizer", "draftMode", "smartBalance"].some(key => typeof p[key] !== "boolean")
     || !p.inspiration || typeof p.inspiration !== "object" || Array.isArray(p.inspiration)) return `原${title}审核或高级设置缺失，未采用其他草稿的设置。`;
   if (p.imageBackground !== undefined && !validImageBackground(p.imageBackground)) return "原图片背景设置无法确认，未采用当前工作台或默认值替代。";
+  if (p.imageOutputFormat !== undefined && !validImageOutputFormat(p.imageOutputFormat)) return "原图片输出格式无法确认，未采用当前工作台或默认值替代。";
   if (!image && (typeof p.audioEnabled !== "boolean" || !Number.isFinite(p.duration) || !["mp4", "mov"].includes(String(p.videoFormat)))) return "原视频声音、时长或格式快照缺失，未采用当前工作台参数替代。";
   return null;
 }

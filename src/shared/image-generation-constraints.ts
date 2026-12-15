@@ -1,4 +1,4 @@
-import type { GenerationCapabilities, ImageGenerationConstraints, ImageBackground } from "./contracts";
+import type { GenerationCapabilities, ImageGenerationConstraints, ImageBackground, ImageOutputFormat } from "./contracts";
 import { modelProfile, XINYING_IMAGE_PROFILES } from "./model-profiles";
 
 /** Offline hints only. The live catalog and submission preflight take precedence. */
@@ -36,7 +36,7 @@ export function imageNetworkAvailable(modelName: string, capabilities?: Generati
 }
 
 export function imageGenerationIssues(value: {
-  modelName: string; aspectRatio: string; resolution: string; imageBackground?: ImageBackground;
+  modelName: string; aspectRatio: string; resolution: string; imageBackground?: ImageBackground; imageOutputFormat?: ImageOutputFormat;
   networkEnabled?: boolean; promptOptimizer?: boolean; draftMode?: boolean; smartBalance?: boolean;
 }, referenceCount?: number, capabilities?: GenerationCapabilities | null, localReferenceCount = referenceCount): string[] {
   const limits = imageConstraints(value.modelName, capabilities), issues: string[] = [];
@@ -48,6 +48,8 @@ export function imageGenerationIssues(value: {
   if (profile?.parameterSupport?.aspect !== false && !limits.aspectRatios.includes(value.aspectRatio)) issues.push(`当前模型不支持 ${value.aspectRatio} 比例，请重新选择`);
   if (profile?.parameterSupport?.resolution !== false && !limits.resolutions.includes(value.resolution)) issues.push(`当前模型不支持 ${value.resolution} 分辨率，请重新选择`);
   if (value.imageBackground && value.imageBackground !== "default" && !limits.backgrounds.includes(value.imageBackground)) issues.push("当前模型不支持所选背景模式，请重新选择");
+  if (value.imageOutputFormat && value.imageOutputFormat !== "default" && !profile?.imageOutputFormats?.includes(value.imageOutputFormat)) issues.push("当前模型不支持所选图片格式，请重新选择；原格式保留");
+  if (value.imageBackground === "transparent" && value.imageOutputFormat === "gif") issues.push("透明背景仅支持 PNG，不能使用 GIF；请修改背景或图片格式");
   if (referenceCount !== undefined) {
     if (referenceCount > limits.maxReferences) issues.push(`最多 ${limits.maxReferences} 张参考图，已选 ${referenceCount} 张；请移除超出部分`);
     const localIssue = live?.localReferenceIssue ?? modelProfile(value.modelName)?.localReferenceIssue;

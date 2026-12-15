@@ -1,5 +1,5 @@
 import type { AiAttachment, AiGenerationPlan, AiGenerationSubmission } from "./ai-contracts";
-import type { DirectorManifest, ImageBackground, ProjectMode, VideoFormat } from "./contracts";
+import type { DirectorManifest, ImageBackground, ImageOutputFormat, ProjectMode, VideoFormat } from "./contracts";
 import { DEFAULT_XINYING_MODEL, modelAspectRatios, modelDurationSupported, modelProfile, XINYING_IMAGE_PROFILES, type XinyingModelProfile } from "./model-profiles";
 import { nativeImageAuditEnabled } from "./generation-options";
 
@@ -11,6 +11,7 @@ export const AI_COMPOSER_MODES = [
 interface ImageOptions {
   mode: "text-image" | "reference-image"; modelName: string; aspectRatio: string; resolution: string;
   count: number; networkEnabled: boolean; imageBackground: ImageBackground;
+  imageOutputFormat?: ImageOutputFormat;
 }
 interface VideoOptions {
   mode: "video"; modelName: string; aspectRatio: string; resolution: string; count: number;
@@ -69,7 +70,11 @@ export function quickOptionsIssue(value: AiQuickGenerationOptions, attachments?:
     if (!Number.isInteger(value.duration) || !modelDurationSupported(profile, value.duration)) return "视频时长不在模型明确支持的选项中";
     if (!profile.videoFormats.includes(value.videoFormat)) return "所选视频格式不受支持";
     if (value.draftMode && (value.resolution !== "480p" || value.videoFormat !== "mp4")) return "样片模式须明确使用 480P、MP4";
-  } else if (value.imageBackground !== "default" && !profile.imageBackgrounds?.includes(value.imageBackground)) return "所选模型不支持此图片背景模式";
+  } else {
+    if (value.imageBackground !== "default" && !profile.imageBackgrounds?.includes(value.imageBackground)) return "所选模型不支持此图片背景模式";
+    if (value.imageOutputFormat !== undefined && value.imageOutputFormat !== "default" && !profile.imageOutputFormats?.includes(value.imageOutputFormat)) return "所选模型不支持此图片输出格式";
+    if (value.imageBackground === "transparent" && value.imageOutputFormat === "gif") return "透明背景仅支持 PNG，不能使用 GIF";
+  }
   return null;
 }
 
@@ -99,5 +104,5 @@ export function quickPlanInput(text: string, options: AiQuickGenerationOptions, 
       aspectRatio: options.aspectRatio, resolution: options.resolution, networkEnabled: options.networkEnabled,
       autoPortraitAudit: nativeImageAuditEnabled({ modelName: options.modelName }), promptOptimizer: false, smartBalance: false, inspiration: {},
       ...(options.mode === "video" ? { duration: options.duration, audioEnabled: options.audioEnabled, videoFormat: options.videoFormat, draftMode: options.draftMode }
-        : { imageBackground: options.imageBackground, draftMode: false }) } };
+        : { imageBackground: options.imageBackground, imageOutputFormat: options.imageOutputFormat ?? "default", draftMode: false }) } };
 }

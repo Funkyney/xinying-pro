@@ -8,10 +8,13 @@ import { userFacingError } from "./interaction";
 import { imageConstraints, imageGenerationIssues } from "../shared/image-generation-constraints";
 import { ImageModelLimits } from "./components/ImageModelLimits";
 import { quickOptionsIssue } from "../shared/ai-quick-generation";
+import { validImageOutputFormat } from "../shared/image-output-format";
+import { ImageOutputFormatControl } from "./components/ImageOutputFormatControl";
+import { imageResultReferenceIssue } from "../shared/image-result-reference";
 
 interface Draft extends AiImageEditInput { attempted: boolean }
 const empty = (): Draft => ({ requestId: crypto.randomUUID(), prompt: "", modelName: "", aspectRatio: "1:1", resolution: "2K", attempted: false });
-const quickEditOptionsIssue = (value: AiImageEditInput) => quickOptionsIssue({ mode: "reference-image", modelName: value.modelName, aspectRatio: value.aspectRatio, resolution: value.resolution, count: 1, networkEnabled: false, imageBackground: "default" });
+const quickEditOptionsIssue = (value: AiImageEditInput) => quickOptionsIssue({ mode: "reference-image", modelName: value.modelName, aspectRatio: value.aspectRatio, resolution: value.resolution, count: 1, networkEnabled: false, imageBackground: "default", imageOutputFormat: value.imageOutputFormat });
 export function AiImageQuickEdit({ conversationId, submissionId, resultId }: { conversationId: string; submissionId: string; resultId: string }) {
   const { images } = useGenerationModelProfiles();
   const directory = useGenerationModels();
@@ -19,6 +22,7 @@ export function AiImageQuickEdit({ conversationId, submissionId, resultId }: { c
   const [draft, setDraft] = useState<Draft>(empty), [ready, setReady] = useState(false), [busy, setBusy] = useState(false);
   const [error, setError] = useState(""), [note, setNote] = useState(""), [state, setState] = useState<AiImageEditState | null>(null);
   const [capabilities, setCapabilities] = useState<GenerationCapabilities | null>(null), [capabilityError, setCapabilityError] = useState("");
+  const [referenceIssue, setReferenceIssue] = useState<string | null>(null);
   const epoch = useRef(0), working = useRef(false), current = useRef(draft);
   const save = (next: Draft) => {
     // A request must be durable before invoking the host. Storage failure is
@@ -27,17 +31,20 @@ export function AiImageQuickEdit({ conversationId, submissionId, resultId }: { c
   };
   useEffect(() => {
     const identity = ++epoch.current;
-    setReady(false); setError(""); setState(null);
+    setReady(false); setError(""); setState(null); setReferenceIssue(null);
     void (async () => {
       try {
         const source = await window.xinying.ai.editChatGenerationResult(conversationId, submissionId, resultId);
         if (identity !== epoch.current) return;
+        setReferenceIssue(imageResultReferenceIssue(source.result));
         const stored = localStorage.getItem(key);
-        let value: Draft = { ...empty(), modelName: source.initial.modelName, aspectRatio: source.initial.aspectRatio, resolution: source.initial.resolution };
+        let value: Draft = { ...empty(), modelName: source.initial.modelName, aspectRatio: source.initial.aspectRatio, resolution: source.initial.resolution,
+          ...(source.initial.imageOutputFormat !== undefined ? { imageOutputFormat: source.initial.imageOutputFormat } : {}) };
         if (stored) {
           const candidate = JSON.parse(stored) as Draft;
           if (!candidate || !/^[0-9a-f-]{36}$/i.test(candidate.requestId) || typeof candidate.prompt !== "string"
-            || typeof candidate.attempted !== "boolean" || ![candidate.modelName, candidate.aspectRatio, candidate.resolution].every(item => typeof item === "string" && item.length > 0)) throw Error("改图草稿无法读取，未重置请求或提交，请保留当前记录");
+            || typeof candidate.attempted !== "boolean" || candidate.imageOutputFormat !== undefined && !validImageOutputFormat(candidate.imageOutputFormat)
+            || ![candidate.modelName, candidate.aspectRatio, candidate.resolution].every(item => typeof item === "string" && item.length > 0)) throw Error("改图草稿无法读取，未重置请求或提交，请保留当前记录");
           value = candidate;
         }
         save(value);
@@ -63,6 +70,7 @@ export function AiImageQuickEdit({ conversationId, submissionId, resultId }: { c
       let observed: AiImageEditState;
       if (action === "check") observed = await window.xinying.ai.quickEditChatImageState(conversationId, submissionId, resultId, current.current.requestId);
       else {
+        if (referenceIssue) throw Error(referenceIssue);
         const problems = imageGenerationIssues(current.current, 1, capabilities);
         if (problems.length) throw Error(problems.join("；"));
         const quickIssue = quickEditOptionsIssue(current.current); if (quickIssue) throw Error(quickIssue);
@@ -83,16 +91,17 @@ export function AiImageQuickEdit({ conversationId, submissionId, resultId }: { c
     } catch (cause) { if (identity === epoch.current) setError(userFacingError(cause)); }
     finally { working.current = false; if (identity === epoch.current) setBusy(false); }
   };
-  const locked = !ready || busy || draft.attempted || Boolean(state?.pending || state?.submitted);
+  const locked = !ready || busy || draft.attempted || Boolean(state?.pending || state?.submitted) || Boolean(referenceIssue);
   const profile = modelProfile(draft.modelName);
   const catalog = capabilities?.models.find(item => item.name === draft.modelName);
   const availabilityIssue = catalog?.unavailableReason ?? catalog?.localReferenceIssue ?? profile?.localReferenceIssue ?? (capabilities && !catalog ? "当前官方目录未提供此模型" : undefined);
   const constraints = imageConstraints(draft.modelName, capabilities);
   const issues = imageGenerationIssues(draft, 1, capabilities);
   const quickIssue = ready ? quickEditOptionsIssue(draft) : null;
-  const valid = !availabilityIssue && issues.length === 0 && !quickIssue;
+  const valid = !referenceIssue && !availabilityIssue && issues.length === 0 && !quickIssue;
   return <section className="ai-image-quick-edit" aria-label="直接修改当前图片">
     <header><strong>改这张图</strong><small>自动引用当前原图</small></header>
+    {referenceIssue && <p className="ai-caption" role="status">{referenceIssue}</p>}
     <label className="ai-image-edit-prompt"><span className="sr-only">修改要求</span><textarea aria-label="图片修改要求" rows={3} maxLength={100_000}
       placeholder="例如：衣服改为黑色西装，人物、姿势和背景保持不变。" value={draft.prompt} disabled={locked} onChange={event => change({ prompt: event.target.value })} /></label>
     <div className="ai-image-edit-options"><select aria-label="改图模型" value={draft.modelName} disabled={locked} onChange={event => change({ modelName: event.target.value })}>
@@ -104,14 +113,14 @@ export function AiImageQuickEdit({ conversationId, submissionId, resultId }: { c
     </select><select aria-label="改图分辨率" value={draft.resolution} disabled={locked || profile?.parameterSupport?.resolution === false} onChange={event => change({ resolution: event.target.value })}>
       {!constraints?.resolutions.includes(draft.resolution) && <option value={draft.resolution} disabled>{draft.resolution}（需重选）</option>}
       {constraints?.resolutions.map(value => <option key={value}>{value}</option>)}
-    </select></div>
+    </select><ImageOutputFormatControl modelName={draft.modelName} value={draft.imageOutputFormat} label="改图输出格式" disabled={locked} onChange={imageOutputFormat => change({ imageOutputFormat })} /></div>
     <ImageModelLimits modelName={draft.modelName} count={1} capabilities={capabilities} />
     <small className="ai-caption">只参考这张原图 · 生成 1 个图片任务 · 联网与优化关闭</small>
     <small className="ai-caption">按图片模型的官方规则处理参考图，不需要先注册视频角色库；官方内容审核仍生效。</small>
     {availabilityIssue && <p className="ai-caption" role="status">{availabilityIssue}，请选择其他模型；未自动替换。</p>}
     {capabilityError && <small className="ai-caption">模型目录暂未核实；生成前仍须通过官方检查。{capabilityError}</small>}
     {quickIssue && <small className="ai-caption" role="status">{quickIssue}</small>}
-    {!valid && ready && <small role="status">请为所选模型明确选择支持的比例和分辨率。</small>}
+    {!valid && ready && !referenceIssue && <small role="status">请为所选模型明确选择支持的比例和分辨率或图片格式。</small>}
     <div className="ai-image-edit-actions">{state?.submitted
       ? <button type="button" disabled={busy} onClick={() => { try { save({ ...current.current, requestId: crypto.randomUUID(), attempted: false }); setState(null); setNote("这是新的一次改图，再次生成可能扣费；参考图仍为上方这张原图。"); } catch (cause) { setError(userFacingError(cause)); } }}><RotateCcw size={14} />开始新的改图</button>
       : draft.attempted || state?.pending

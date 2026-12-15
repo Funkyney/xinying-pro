@@ -10,6 +10,7 @@ import { generationModelDisabled, generationModelSuffix, useGenerationModelProfi
 import { clearImageEditDraft, loadImageEditDraft, saveImageEditDraft, type ImageEditDraft } from "../image-result-edit-draft";
 import { userFacingError } from "../interaction";
 import { ImageBackgroundControl } from "./ImageBackgroundControl";
+import { ImageOutputFormatControl } from "./ImageOutputFormatControl";
 import { registerQuitDraft } from "../quit-drafts";
 import { assignMediaLabels, mediaKindFromMime } from "../../shared/media";
 import { AdvancedGenerationControls } from "./AdvancedGenerationControls";
@@ -232,7 +233,7 @@ export function ImageResultEditor({ result, initial, onClose, onSubmitted, onImp
         <label>比例<select aria-label="比例" disabled={profile?.parameterSupport?.aspect === false} value={value.aspectRatio} onChange={event => change({ aspectRatio: event.target.value })}>{!aspectRatios.includes(value.aspectRatio) && <option value={value.aspectRatio} disabled>{value.aspectRatio}（原参数保留，需核对）</option>}{aspectRatios.map(item => <option key={item}>{item}</option>)}</select></label>
         <label>分辨率<select aria-label="分辨率" disabled={profile?.parameterSupport?.resolution === false} value={value.resolution} onChange={event => change({ resolution: event.target.value })}>{!resolutions.includes(value.resolution) && <option value={value.resolution} disabled>{value.resolution}（原参数保留，需核对）</option>}{resolutions.map(item => <option key={item}>{item}</option>)}</select></label>
         <label>独立任务数<input aria-label="独立任务数" type="number" min="1" max="20" value={value.count} onChange={event => change({ count: Number(event.target.value) })} /></label>
-        {image ? <ImageBackgroundControl modelName={value.modelName} value={value.imageBackground} capabilities={capabilities} onChange={imageBackground => change({ imageBackground })} /> : <>
+        {image ? <><ImageBackgroundControl modelName={value.modelName} value={value.imageBackground} capabilities={capabilities} onChange={imageBackground => change({ imageBackground })} /><ImageOutputFormatControl modelName={value.modelName} value={value.imageOutputFormat} onChange={imageOutputFormat => change({ imageOutputFormat })} /></> : <>
           <label>时长（秒）<GenerationDurationControl profile={profile} value={value.duration} onChange={duration => change({ duration })} /></label>
           <label>视频格式<select aria-label="视频格式" disabled={profile?.parameterSupport?.videoFormat === false && value.videoFormat === "mp4"} value={value.videoFormat} onChange={event => change({ videoFormat: event.target.value as ResultReuseInput["videoFormat"] })}>{profile?.parameterSupport?.videoFormat === false ? <>{value.videoFormat !== "mp4" && <option value={value.videoFormat} disabled>{value.videoFormat.toUpperCase()}（原参数保留，需核对）</option>}<option value="mp4">模型默认输出</option></> : [...new Set([...(profile?.videoFormats ?? []), value.videoFormat])].map(format => <option key={format}>{format}</option>)}</select></label>
           <label className="result-audio-toggle"><input type="checkbox" disabled={profile?.controlSupport?.audioEnabled === false} checked={value.audioEnabled} onChange={event => change({ audioEnabled: event.target.checked })} />生成声音</label>

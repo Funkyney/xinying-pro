@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { auditSecurityDependencyTransition, verifySecurityDependencyNodes, verifySecurityDependencyPackageHashes, reviewedSecurityBeforePackageHashes,
   reviewedSecurityOverrideAdditions, reviewedSecurityTransitionManifestSha256, securityDependencyTransitionPath, verifySecurityDependencySnapshot,
   verifySecurityDependencyTransition, verifyReviewedReleasePackageManifest } from "../scripts/qa/security-dependency-transition.mjs";
+import { projectReleasePatchVersionPackages } from "../scripts/qa/release-patch-version-transition.mjs";
 
 const sha = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const reason = "Exact synthetic security-maintenance node reviewed for the strict inventory unit test.";
@@ -73,7 +74,9 @@ describe("small exact security dependency-node inventory proof", () => {
 });
 
 const repository = path.resolve(import.meta.dirname, "..");
-const currentBytes = () => Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, fs.readFileSync(path.join(repository, name))]));
+// These are tests of the unchanged historical 1.0.6 security stage. Reverse
+// only the independently reviewed three 1.0.7 tokens, never update its hashes.
+const currentBytes = () => projectReleasePatchVersionPackages(Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, fs.readFileSync(path.join(repository, name))]))).packageBytes;
 const manifestBytes = () => fs.readFileSync(path.join(repository, securityDependencyTransitionPath));
 const bytesSha = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
 
@@ -162,7 +165,9 @@ describe("pinned third-stage security dependency release approval", () => {
     const read = vi.spyOn(fs, "readFileSync"), guards = (["writeFileSync", "appendFileSync", "mkdirSync", "renameSync", "rmSync", "unlinkSync", "copyFileSync"] as const)
       .map(name => vi.spyOn(fs, name).mockImplementation(() => { throw Error("Security audit must remain read-only"); }));
     try {
-      expect(auditSecurityDependencyTransition(repository)).toMatchObject({ readOnly: true, historicalPackageProjectionPreserved: false });
+      // The old stage must still reject current 1.0.7 bytes on its own. Only
+      // the explicit new stage may approve their exact inverse projection.
+      expect(() => auditSecurityDependencyTransition(repository)).toThrow(/exact reviewed security transition/);
       expect(read.mock.calls.map(call => path.relative(repository, String(call[0])).split(path.sep).join("/")).sort())
         .toEqual(["package-lock.json", "package.json", securityDependencyTransitionPath].sort());
       for (const guard of guards) expect(guard).not.toHaveBeenCalled();

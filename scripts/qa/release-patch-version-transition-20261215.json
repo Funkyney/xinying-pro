@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-release-patch-version-transition",
+  "authorization": "The user authorized the reviewed model fixes to be installed, pushed and updated as release 1.0.7. This stage permits only the three root version tokens; it does not authorize dependency, build policy, metadata, historical baseline or security exception changes.",
+  "fromVersion": "1.0.6",
+  "releaseVersion": "1.0.7",
+  "authorizedTokens": {
+    "package.json": [["version"]],
+    "package-lock.json": [["version"], ["packages", "", "version"]]
+  },
+  "previous": {
+    "manifestPath": "scripts/qa/security-dependency-transition-20261214.json",
+    "manifestSha256": "a9c91fd69a7e8f7751746f58a6bfd8637dd889b15b41fe55f894430c75460dd6",
+    "verifierPath": "scripts/qa/security-dependency-transition.mjs",
+    "verifierSha256": "171f6ae2c9b6376d1733efa5a7887ed3259f0768846eb7b71e4cd71b53731e8b",
+    "packages": {
+      "package.json": "a821d3683656f30a13020e0ff21c7fa6426f1e27df1002dabdc9ca4322c3bf93",
+      "package-lock.json": "7af964d3f4ddfe42595e73d3fc5590369badf0e2a3ef011f1777eafd9cc77063"
+    }
+  },
+  "current": {
+    "packages": {
+      "package.json": "00056de729fdcd2c16e42674a15718e0873b392ef3b92c8118b95b120ccab3e8",
+      "package-lock.json": "1be6b36e9e07519dbf15e23bff621ad97aa8574f08f9f122404c86788603ce3b"
+    }
+  }
+}

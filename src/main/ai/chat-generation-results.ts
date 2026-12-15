@@ -173,7 +173,8 @@ export class AiChatGenerationResults {
     const before = this.quickEditState(conversationId, submissionId, resultId, input.requestId);
     const previous = this.store.imageEditMessage(input.requestId);
     const same = previous && previous.imageEdit!.input.prompt === input.prompt.trim() && previous.imageEdit!.input.modelName === input.modelName
-      && previous.imageEdit!.input.aspectRatio === input.aspectRatio && previous.imageEdit!.input.resolution === input.resolution;
+      && previous.imageEdit!.input.aspectRatio === input.aspectRatio && previous.imageEdit!.input.resolution === input.resolution
+      && (previous.imageEdit!.input.imageOutputFormat ?? "default") === (input.imageOutputFormat ?? "default");
     if (previous && !same) throw Error("此请求已确认其他修改要求；请核对原任务，再明确开始新的改图");
     if (before.submitted) return before;
     if (before.pending) throw Error("这张图正在处理，请等待原操作完成，不要重复提交");
@@ -191,7 +192,7 @@ export class AiChatGenerationResults {
       if (imported.length !== 1) throw Error("此改图草稿含有其他参考素材，未静默选图或提交");
       const approved: ResultReuseInput = { ...source.initial, requestId: input.requestId, prompt: input.prompt.trim(),
         modelName: input.modelName, mode: "image-generation", aspectRatio: input.aspectRatio, resolution: input.resolution,
-        referenceIds: [imported[0].id], count: 1, imageBackground: "default", networkEnabled: false,
+        referenceIds: [imported[0].id], count: 1, imageBackground: "default", imageOutputFormat: input.imageOutputFormat ?? "default", networkEnabled: false,
         promptOptimizer: false, smartBalance: false, draftMode: false, inspiration: {} };
       // This shortcut explicitly approves exactly the displayed original as its
       // only reference; it never borrows the source task's reference numbering.

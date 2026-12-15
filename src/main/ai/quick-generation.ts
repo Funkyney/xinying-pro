@@ -15,8 +15,10 @@ export const aiQuickGenerationSchema = z.object({
   conversationId: z.string().uuid(), requestId: z.string().uuid(), text: z.string().min(1).max(100_000),
   attachmentIds: z.array(z.string().uuid()).max(50), expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2),
   options: z.union([
-    z.object({ ...common, mode: z.enum(["text-image", "reference-image"]), imageBackground: z.enum(["default", "opaque", "transparent"]) }).strict(),
-    z.object({ ...common, mode: z.literal("video"), duration: z.union([z.literal(0), z.number().int().min(4).max(30)]), audioEnabled: z.boolean(), draftMode: z.boolean(), videoFormat: z.enum(["mp4", "mov"]) }).strict(),
+    z.object({ ...common, mode: z.enum(["text-image", "reference-image"]), imageBackground: z.enum(["default", "opaque", "transparent"]), imageOutputFormat: z.enum(["default", "png", "gif"]).optional() }).strict(),
+    // Shape validation only. quickPlanInput still checks the exact selected
+    // model profile; -1 is never an alias of the existing adaptive 0 choice.
+    z.object({ ...common, mode: z.literal("video"), duration: z.union([z.literal(-1), z.literal(0), z.number().int().min(2).max(45)]), audioEnabled: z.boolean(), draftMode: z.boolean(), videoFormat: z.enum(["mp4", "mov"]) }).strict(),
   ]), personChecks: z.array(z.object({ attachmentId: z.string().uuid(), containsPerson: z.boolean() }).strict()).max(10).optional(),
 }).strict();
 

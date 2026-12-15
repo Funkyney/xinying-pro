@@ -234,7 +234,7 @@ export class WebsiteHistoryService {
         platformUrl: `https://blueaivideo.com/agentlab?tab=generation&projectId=${encodeURIComponent(scope.project.remoteId)}` });
       const source = new OfficialHistoryBindings(this.core.database).register(draft.id, access.actor, { ...entry.source,
         ...(bound ? { reuseTarget: { remoteProjectId: target.projectId, sessionId: target.sessionId } } : { needsTargetSelection: true as const }) });
-      return this.core.updateProject(draft.id, { ...entry.settings, inspiration: {}, imageBackground: entry.settings.imageBackground ?? "default", historySource: source });
+      return this.core.updateProject(draft.id, { ...entry.settings, inspiration: {}, imageBackground: entry.settings.imageBackground ?? "default", imageOutputFormat: entry.settings.imageOutputFormat ?? "default", historySource: source });
     });
   }
 }

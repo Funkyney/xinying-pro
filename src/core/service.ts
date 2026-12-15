@@ -44,8 +44,10 @@ import { enrichOfficialResultGenerationMetadata } from "./result-generation-meta
 import { officialProjectResultRows, resultLibraryProjects, resultLibraryRows } from "../shared/result-library-scope";
 import { DEFAULT_XINYING_MODEL, modelProfile, dynamicModelTargetMatches } from "../shared/model-profiles";
 import { inferJobOrigin } from "../shared/job-presentation";
-import { generationOptions, nativeImageAuditEnabled, usesDirectImageReferences } from "../shared/generation-options";
+import { generationOptions, nativeImageAuditEnabled, resolveGenerationOptionsForOutput, usesDirectImageReferences } from "../shared/generation-options";
 import { imageBackgroundLabel, validImageBackground } from "../shared/image-background";
+import { imageOutputFormatLabel, validImageOutputFormat } from "../shared/image-output-format";
+import { imageResultReferenceIssue } from "../shared/image-result-reference";
 import { historySourceMatches } from "../shared/conversation-history";
 import { historyMaterialOrder, resolveHistoryMaterials } from "../shared/history-material-order";
 import {
@@ -87,6 +89,12 @@ const PORTRAIT_AGE_GROUPS = new Set(["儿童（0-12）", "少年（13-18）", "�
 const PORTRAIT_ETHNICITIES = new Set(["东亚裔", "东南亚裔", "南亚裔", "中亚裔", "中东/北非", "白人/西欧", "白人/东欧", "黑人/非洲", "西语/拉丁裔", "太平洋岛民", "其他"]);
 const PORTRAIT_SCOPES = new Set(["domestic", "overseas", "both"]);
 const TERMINAL_JOB_STATUSES = new Set(["completed", "failed", "cancelled"]);
+
+function generationOptionsForWrite(base: Parameters<typeof resolveGenerationOptionsForOutput>[0], explicit: Parameters<typeof resolveGenerationOptionsForOutput>[1] = {}) {
+  const resolved = resolveGenerationOptionsForOutput(base, explicit);
+  if (!resolved.supported) throw new AppError("IMAGE_VIDEO_OPTION_UNSUPPORTED", resolved.reason, { field: resolved.field });
+  return resolved.options;
+}
 
 const EMPTY_PLATFORM_CATALOG: PlatformCatalogSnapshot = {
   workspaces: [],
@@ -164,7 +172,7 @@ function platformResultExtension(result: Pick<PlatformResult, "mediaKind" | "nam
     try {
       const pathname = /^https?:\/\//i.test(candidate) ? new URL(candidate).pathname : candidate;
       const extension = path.extname(pathname).toLowerCase();
-      if ([".mp4", ".mov", ".webm", ".png", ".jpg", ".jpeg", ".webp"].includes(extension)) return extension;
+      if ([".mp4", ".mov", ".webm", ".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extension)) return extension;
     } catch {
       // Try the next available name or URL.
     }
@@ -210,8 +218,9 @@ function remoteProjectIdFromUrl(rawUrl: string): string {
   }
 }
 
-function validateProjectSettings(input: Pick<Project, "modelName" | "mode" | "aspectRatio" | "duration" | "resolution"> & Partial<Pick<Project, "videoFormat" | "imageBackground" | "platformUrl">>, hasFirstFrame?: boolean): void {
+function validateProjectSettings(input: Pick<Project, "modelName" | "mode" | "aspectRatio" | "duration" | "resolution"> & Partial<Pick<Project, "videoFormat" | "imageBackground" | "imageOutputFormat" | "platformUrl">>, hasFirstFrame?: boolean): void {
   if (input.imageBackground !== undefined && !validImageBackground(input.imageBackground)) throw new AppError("INVALID_IMAGE_BACKGROUND", "图片背景设置无效，请重新选择；未改为模型默认");
+  if (input.imageOutputFormat !== undefined && !validImageOutputFormat(input.imageOutputFormat)) throw new AppError("INVALID_IMAGE_OUTPUT_FORMAT", "图片输出格式无效，请重新选择；未改为模型默认");
   if (!PROJECT_MODES.has(input.mode)) throw new AppError("INVALID_MODE", `不支持的生成模式：${input.mode}`);
   const profile = modelProfile(input.modelName);
   if (typeof input.aspectRatio !== "string" || !input.aspectRatio || input.aspectRatio.length > 64
@@ -226,6 +235,8 @@ function validateProjectSettings(input: Pick<Project, "modelName" | "mode" | "as
   if (input.mode === "image-generation" && profile?.outputKind !== "image") throw new AppError("MODEL_MODE_MISMATCH", "图片生成必须选择已适配的图片模型，不能使用视频模型或未知模型提交");
   if (!profile) return;
   if (input.mode === "image-generation" && input.imageBackground !== undefined && input.imageBackground !== "default" && !profile.imageBackgrounds?.includes(input.imageBackground)) throw new AppError("MODEL_IMAGE_BACKGROUND_MISMATCH", "所选图片模型不支持此背景模式，请明确选择；未关闭透明背景或改用默认值");
+  if (input.mode === "image-generation" && input.imageOutputFormat !== undefined && input.imageOutputFormat !== "default" && !profile.imageOutputFormats?.includes(input.imageOutputFormat)) throw new AppError("MODEL_IMAGE_OUTPUT_FORMAT_MISMATCH", "所选图片模型不支持此输出格式，请明确选择；未改为模型默认");
+  if (input.mode === "image-generation" && input.imageBackground === "transparent" && input.imageOutputFormat === "gif") throw new AppError("IMAGE_BACKGROUND_FORMAT_MISMATCH", "透明背景仅支持 PNG，不能使用 GIF；请明确修改背景或图片格式");
   if (!profile.modes.includes(input.mode)) {
     throw new AppError("MODEL_MODE_MISMATCH", `${profile.shortName} 当前不支持该生成模式`);
   }
@@ -614,7 +625,7 @@ export class XinyingService {
       audioEnabled: input.audioEnabled ?? true,
       videoFormat: input.videoFormat ?? "mp4",
       networkEnabled: input.networkEnabled ?? true,
-      ...generationOptions({ ...input, modelName: input.modelName ?? DEFAULT_XINYING_MODEL }),
+      ...generationOptionsForWrite({}, { ...input, modelName: input.modelName ?? DEFAULT_XINYING_MODEL }),
       portraitIds: normalizePortraitIds(input.portraitIds),
       materialOrder: [],
       status: "draft",
@@ -683,7 +694,7 @@ export class XinyingService {
       ...(input.videoFormat !== undefined ? { videoFormat: input.videoFormat } : {}),
       ...(input.networkEnabled !== undefined ? { networkEnabled: input.networkEnabled } : {}),
       ...(input.historySource !== undefined ? { historySource: input.historySource } : {}),
-      ...generationOptions({ ...current, ...input }),
+      ...generationOptionsForWrite(current, input),
       ...(input.portraitIds !== undefined ? { portraitIds: normalizePortraitIds(input.portraitIds) } : {}),
       updatedAt: now(),
     };
@@ -830,6 +841,7 @@ export class XinyingService {
     if (limitWarnings.length) throw new AppError("DIRECTOR_MATERIAL_LIMIT", limitWarnings.join("；"));
 
     const targetMode = settings.mode ?? project.mode;
+    const outputOptions = generationOptionsForWrite(project, settings);
     const localReferenceIssue = modelProfile(targetModelName)?.localReferenceIssue;
     if (localReferenceIssue && manifest.materials.some(material => material.kind === "file")) throw new AppError("MODEL_LOCAL_REFERENCE_UNCONFIRMED", localReferenceIssue);
     validateProjectSettings({
@@ -838,9 +850,10 @@ export class XinyingService {
       mode: targetMode,
       aspectRatio: settings.aspectRatio ?? project.aspectRatio,
       duration: settings.duration ?? project.duration,
-      resolution: (settings.draftMode ?? project.draftMode) ? "480p" : settings.resolution ?? project.resolution,
-      videoFormat: (settings.draftMode ?? project.draftMode) ? "mp4" : settings.videoFormat ?? project.videoFormat,
+      resolution: outputOptions.draftMode ? "480p" : settings.resolution ?? project.resolution,
+      videoFormat: outputOptions.draftMode ? "mp4" : settings.videoFormat ?? project.videoFormat,
       imageBackground: settings.imageBackground ?? project.imageBackground,
+      imageOutputFormat: settings.imageOutputFormat ?? project.imageOutputFormat,
     }, ["image-to-video", "first-last-frame"].includes(targetMode) && materialKinds[0] === "image");
     return {
       manifest,
@@ -1742,7 +1755,8 @@ export class XinyingService {
       networkEnabled: input.networkEnabled, autoPortraitAudit: input.autoPortraitAudit, promptOptimizer: input.promptOptimizer,
       draftMode: input.draftMode, smartBalance: input.smartBalance, inspiration,
       ...(input.mode !== "image-generation" ? { duration: input.duration, audioEnabled: input.audioEnabled, videoFormat: input.videoFormat } : {}),
-      ...(input.imageBackground !== undefined ? { imageBackground: input.imageBackground } : {}) })).digest("hex");
+      ...(input.imageBackground !== undefined ? { imageBackground: input.imageBackground } : {}),
+      ...(input.imageOutputFormat !== undefined ? { imageOutputFormat: input.imageOutputFormat } : {}) })).digest("hex");
   }
 
   private existingImageResultReuse(resultId: string, input: ResultReuseInput, expectedFingerprint?: string) {
@@ -1769,6 +1783,8 @@ export class XinyingService {
   async importResultEditImage(resultId: string, requestId: string, sourceId: string, assertAllowed: () => void, onlyOriginal = false) {
     const scope = this.resultEditScope(resultId, requestId), source = this.getResult(sourceId);
     if (!source.available || source.mediaKind !== "image" || !source.outputUrl) throw new AppError("RESULT_EDIT_SOURCE_INVALID", "所选聊天图片原图尚未就绪");
+    const referenceIssue = imageResultReferenceIssue(source);
+    if (referenceIssue) throw new AppError("RESULT_EDIT_REFERENCE_FORMAT_UNSUPPORTED", referenceIssue);
     platformOriginalUrl(source.outputUrl);
     const original = { resultId: sourceId, identity: crypto.createHash("sha256").update(JSON.stringify([source.jobId, source.platformTaskId, source.outputUrl])).digest("hex") };
     if (onlyOriginal) {
@@ -1864,6 +1880,7 @@ export class XinyingService {
       const value = input[key as keyof ResultReuseInput]; return value !== undefined && typeof value !== "boolean";
     })) throw new AppError("INVALID_GENERATION_OPTIONS", "图片审核和高级开关必须明确为开启或关闭");
     if (input.imageBackground !== undefined && !validImageBackground(input.imageBackground)) throw new AppError("INVALID_IMAGE_BACKGROUND", "图片背景设置无效，未采用原值或默认值替代");
+    if (input.imageOutputFormat !== undefined && !validImageOutputFormat(input.imageOutputFormat)) throw new AppError("INVALID_IMAGE_OUTPUT_FORMAT", "图片输出格式无效，未采用原值或默认值替代");
     const imports = new ResultReuseImports(this.database, this.paths.dataDir);
     const imported = imports.list(this.resultEditScope(resultId, input.requestId));
     const available = new Map([...source.references, ...imported].map(reference => [reference.id, reference]));
@@ -1888,18 +1905,20 @@ export class XinyingService {
       || input.mode === "first-last-frame" && (references.length !== 2 || kinds.some(kind => kind !== "image")))) throw new AppError("RESULT_REFERENCE_MODE", "当前素材数量或类型不符合所选视频模式，未静默丢弃素材或更换模式");
     const settings = { modelName: input.modelName, mode: input.mode, aspectRatio: input.aspectRatio, resolution: input.resolution,
       imageBackground: input.imageBackground ?? p.imageBackground as Project["imageBackground"],
+      imageOutputFormat: input.imageOutputFormat ?? p.imageOutputFormat as Project["imageOutputFormat"],
       duration: image ? Number(p.duration) : input.duration, videoFormat: image ? p.videoFormat as "mp4" | "mov" : input.videoFormat };
     const localReferenceIssue = modelProfile(input.modelName)?.localReferenceIssue;
     if (localReferenceIssue && references.length) throw new AppError("MODEL_LOCAL_REFERENCE_UNCONFIRMED", localReferenceIssue);
     validateProjectSettings({ ...settings, platformUrl: input.targetProjectId === undefined ? String(p.platformUrl ?? "") : project.platformUrl }, ["image-to-video", "first-last-frame"].includes(input.mode) && kinds[0] === "image");
-    const options = generationOptions({ modelName: input.modelName,
-      autoPortraitAudit: input.autoPortraitAudit ?? p.autoPortraitAudit as boolean,
-      promptOptimizer: input.promptOptimizer ?? p.promptOptimizer as boolean,
-      draftMode: input.draftMode ?? p.draftMode as boolean,
-      smartBalance: input.smartBalance ?? p.smartBalance as boolean,
+    const options = generationOptionsForWrite({ modelName: input.modelName, mode: input.mode,
+      autoPortraitAudit: p.autoPortraitAudit as boolean,
+      promptOptimizer: p.promptOptimizer as boolean,
+      draftMode: p.draftMode as boolean,
+      smartBalance: p.smartBalance as boolean,
       ...(settings.imageBackground !== undefined ? { imageBackground: settings.imageBackground } : {}),
-      inspiration: input.inspiration ?? p.inspiration as Record<string, string>,
-    });
+      ...(settings.imageOutputFormat !== undefined ? { imageOutputFormat: settings.imageOutputFormat } : {}),
+      inspiration: p.inspiration as Record<string, string>,
+    }, input);
     // Allowlist creative settings only: no old receipts, AI approval/run IDs,
     // upload intents, result URLs or other execution state may enter a new job.
     const parameters = { ...settings, ...options, platformUrl: input.targetProjectId === undefined ? p.platformUrl : project.platformUrl,
@@ -1936,6 +1955,7 @@ export class XinyingService {
       ...(plan.image ? [] : [`${p.duration === 0 ? "自适应时长" : `${p.duration} 秒`} · ${String(p.videoFormat).toUpperCase()} · ${p.audioEnabled ? "有声" : "无声"}`]),
       `独立任务数：${input.count}；每条出图数量以官方模型契约为准。`,
       ...(plan.image ? [`图片背景：${imageBackgroundLabel(p.imageBackground)}；官方不支持所选模式时停止。`] : []),
+      ...(plan.image ? [`图片格式：${imageOutputFormatLabel(p.imageOutputFormat)}；不支持时停止，不自动改用其他格式。`] : []),
       plan.image ? "图片参考按所选图片模型的官方规则处理；Seedance 视频人像审核／角色库注册不适用。"
         : `自动图片人像审核：${p.autoPortraitAudit ? "开启（接口不支持则停止）" : "关闭（参考图仍须有无人校验证据）"}`,
       `联网搜索：${p.networkEnabled ? "开启" : "关闭"}；提示词优化：${p.promptOptimizer ? "开启" : "关闭"}`,

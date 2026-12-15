@@ -37,6 +37,7 @@ export function projectModelSwitch(current: Project, modelName: string): Project
     networkEnabled: !image && next.networkSearchSupported && !wasImage && current.networkEnabled,
     ...generationOptions({ modelName, draftMode, autoPortraitAudit: !image && !wasImage ? current.autoPortraitAudit : undefined }),
     imageBackground,
+    imageOutputFormat: current.imageOutputFormat ?? "default",
   };
 }
 
@@ -49,6 +50,7 @@ export function projectGenerationSettings(project: Project) {
     // Omission means "inherit" to the save service; explicitly freeze the
     // displayed model default so a later transparent/opaque draft cannot win.
     imageBackground: project.imageBackground === undefined ? "default" as const : project.imageBackground,
+    imageOutputFormat: project.imageOutputFormat ?? "default" as const,
     ...generationOptions(project),
   };
 }

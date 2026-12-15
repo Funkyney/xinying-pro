@@ -535,7 +535,7 @@ export function registerIpcHandlers(
       try {
         const pathname = /^https?:\/\//i.test(candidate) ? new URL(candidate).pathname : candidate;
         const extension = path.extname(pathname).toLowerCase();
-        if ([".mp4", ".mov", ".webm", ".png", ".jpg", ".jpeg", ".webp"].includes(extension)) return extension;
+        if ([".mp4", ".mov", ".webm", ".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(extension)) return extension;
       } catch {
         // Try the next available value.
       }

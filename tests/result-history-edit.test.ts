@@ -33,7 +33,7 @@ afterEach(() => {
 function harness(kind: "image" | "video" = "video") {
   const snapshot: any = structuredClone(historyRecord().task_create_parmas);
   snapshot.image.push({ material_id: 502, material_name: "人物", cdn_url: "https://media.example/person.png" });
-  if (kind === "image") Object.assign(snapshot, { model_name: "Seedream 5.0 Pro", model_variant: "seedream5:txt2img", aspect: "1:1", resolution: "2K" });
+  if (kind === "image") Object.assign(snapshot, { model_name: "Seedream 5.0 Pro", model_variant: "seedream5:txt2img", aspect: "1:1", resolution: "2K", output_format: null });
   const state = { connected: true, clientId: "result-history-client", snapshot, memberId: 42, memberProject: "remote-project", generated: true,
     memberGenerated: true, responseId: 42, responseKind: `ai_${kind}`, afterDetail: () => {}, membershipCount: 1,
     output: `https://media.example/original.${kind === "image" ? "png" : "mp4"}`, schemaChanged: false, includeNeighbours: false };

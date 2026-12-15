@@ -280,7 +280,8 @@ describe("official history → mixed re-edit → same official submit engine", (
       } }],
     }];
     record.txt2img_result = { base_task_id: 200, create_time: record.img2video_result.create_time, result: { images: [{ cdn_url: "https://media.example/output.png" }] } }; delete record.img2video_result;
-    Object.assign(record.task_create_parmas, { model_name: "GPT Image 2 稳定版", model_variant: "gpt-image-2:txt2img", resolution: "2K", auto_portrait_audit: false, image_generation_numbers: 1 });
+    // A synthetic image conversion must not inherit the video's MP4 field.
+    Object.assign(record.task_create_parmas, { model_name: "GPT Image 2 稳定版", model_variant: "gpt-image-2:txt2img", resolution: "2K", auto_portrait_audit: false, image_generation_numbers: 1, output_format: null });
     h.state.records = [record];
     const entry = (await h.official.conversationHistory(projectId, context.avp_session_id)).entries[0];
     expect(entry).toMatchObject({ mediaKind: "image", editUnavailableReason: "" });

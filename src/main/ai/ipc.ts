@@ -608,7 +608,7 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
   handle(IPC.aiChatImageQuickEdit, (value, submission, result, rawInput) => {
     if (!ai.chatGenerations) throw Error("聊天生成结果服务尚未就绪");
     const input = z.object({ requestId: id, prompt: z.string().trim().min(1).max(100_000), modelName: z.string().min(1).max(200),
-      aspectRatio: z.string().min(1).max(20), resolution: z.string().min(1).max(20) }).strict().parse(rawInput);
+      aspectRatio: z.string().min(1).max(20), resolution: z.string().min(1).max(20), imageOutputFormat: z.enum(["default", "png", "gif"]).optional() }).strict().parse(rawInput);
     const originalEpoch = quickWindowEpoch;
     const check = () => { assertTranscriptionWindow(); if (quickWindowEpoch !== originalEpoch) throw Error("原页面已变化，未继续改图"); };
     return ai.chatGenerations.quickEdit(id.parse(value), id.parse(submission), resultIdSchema.parse(result), input, async () => {

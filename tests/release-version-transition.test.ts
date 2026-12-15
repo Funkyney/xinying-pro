@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { auditReleaseVersionTransition, authorizedReleaseVersion, projectReleaseVersionPackages, reviewedDevelopmentVersion,
   reviewedPackageHashes, reviewedWsSecurityPatch, verifyHistoricalReleaseVersionTransition, verifyReleaseVersionTransition } from "../scripts/qa/release-version-transition.mjs";
+import { projectReleasePatchVersionPackages } from "../scripts/qa/release-patch-version-transition.mjs";
 
 const repository = path.resolve(import.meta.dirname, "..");
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -11,7 +12,8 @@ type Packages = Record<string, Buffer>;
 const readPackages = (): Packages => Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, fs.readFileSync(path.join(repository, name))]));
 // A token projection of the CURRENT security-maintained lock is not a claim
 // that those bytes equal the old lock; the old strict proof must reject it.
-const projectedCurrentPackages = (): Packages => projectReleaseVersionPackages(readPackages()).packageBytes;
+const predecessorPackages = (): Packages => projectReleasePatchVersionPackages(readPackages()).packageBytes;
+const projectedCurrentPackages = (): Packages => projectReleaseVersionPackages(predecessorPackages()).packageBytes;
 function wsFields(packages: Packages, patch: Record<string, string>): Packages {
   const text = packages["package-lock.json"].toString("utf8"), start = text.indexOf('"node_modules/ws": {'), end = text.indexOf("}", start);
   expect(start).toBeGreaterThan(-1); expect(end).toBeGreaterThan(start);
@@ -92,7 +94,7 @@ describe("immutable reviewed package byte proof", () => {
     expect(result.historicalPackageHashes).toEqual(reviewedPackageHashes);
     for (const [name, bytes] of Object.entries(readPackages())) expect(sha(bytes), name).toBe(result.currentPackageHashes[name]);
     expect(sha(projectedCurrentPackages()["package-lock.json"])).not.toBe(reviewedPackageHashes["package-lock.json"]);
-    expect(() => verifyHistoricalReleaseVersionTransition(readPackages())).toThrow(/exceed the exact release-version/);
+    expect(() => verifyHistoricalReleaseVersionTransition(predecessorPackages())).toThrow(/exceed the exact release-version/);
   });
 
   it("rejects an unpatched formal release and a patched local.6 pretending to be unchanged historical evidence", () => {

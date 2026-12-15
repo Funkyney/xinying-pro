@@ -73,7 +73,7 @@ export function resultMediaExtension(result: Pick<PlatformResult, "mediaKind" | 
     if (!candidate) continue;
     try {
       const pathname = /^https?:\/\//i.test(candidate) ? new URL(candidate).pathname : candidate;
-      const extension = /\.(mp4|mov|webm|png|jpg|jpeg|webp)$/i.exec(pathname)?.[0].toLowerCase();
+      const extension = /\.(mp4|mov|webm|png|jpg|jpeg|webp|gif)$/i.exec(pathname)?.[0].toLowerCase();
       if (extension) return extension;
     } catch { /* Try the next source. */ }
   }
