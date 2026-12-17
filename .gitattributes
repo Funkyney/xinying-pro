@@ -23,3 +23,7 @@ bundled-skills/** -text -whitespace
 /tests/fixtures/official-session-material-membership-20261216.json -text
 /tests/fixtures/material-library-before-20261216.json -text
 /tests/fixtures/project-entry-workspace-before-20261216.json -text
+/tests/fixtures/material-detail-before-20261217.json -text
+/tests/fixtures/official-material-detail-20261217.json -text
+/tests/fixtures/official-portrait-delete-20261217.json -text
+/tests/fixtures/material-detail-semver-security-before-20261217.json -text

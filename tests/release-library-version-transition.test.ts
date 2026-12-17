@@ -27,7 +27,7 @@ const synthetic = (versions: unknown[] = Array(3).fill(authorizedLibraryReleaseV
 });
 
 describe("independent 1.0.8 exact package-version release stage", () => {
-  it("does not approve the actual 1.0.9 successor as an unchanged 1.0.8 release", () => {
+  it("does not approve the actual 1.0.10 successor as an unchanged 1.0.8 release", () => {
     const current = Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, fs.readFileSync(path.join(currentRepository, name))]));
     expect(() => verifyReleaseLibraryVersionTransition(current, manifestBytes, patchBytes, securityBytes)).toThrow(/exact authorized 1.0.8/);
     expect(() => auditCurrentReleasePackageTransition(currentRepository)).toThrow(/exact authorized 1.0.8/);

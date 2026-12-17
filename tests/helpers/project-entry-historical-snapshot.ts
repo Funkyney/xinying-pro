@@ -1,25 +1,71 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readProjectEntryWorkspaceBusinessSnapshot, projectProjectEntryWorkspaceToMaterialSnapshot } from "../../scripts/qa/project-entry-workspace-transition-20261216.mjs";
-import { projectReviewedProjectEntryReleasePackages, releaseProjectEntryVersionTransitionPath } from "../../scripts/qa/release-project-entry-version-transition-20261216.mjs";
+import { projectProjectEntryWorkspaceToMaterialSnapshot, projectEntryWorkspaceBeforePath, projectEntryWorkspaceTransitionPath } from "../../scripts/qa/project-entry-workspace-transition-20261216.mjs";
+import { projectReviewedProjectEntryReleasePackages, releaseProjectEntryVersionTransitionPath, verifyReleaseProjectEntryVersionTransition } from "../../scripts/qa/release-project-entry-version-transition-20261216.mjs";
+import { readMaterialDetailBusinessSnapshot, projectMaterialDetailToProjectEntrySnapshot } from "../../scripts/qa/material-detail-transition-20261217.mjs";
 import { materialLibraryBeforePath, materialLibraryTransitionPath } from "../../scripts/qa/material-library-transition-20261216.mjs";
 import { releaseLibraryVersionTransitionPath } from "../../scripts/qa/release-library-version-transition-20261216.mjs";
 import { releasePatchVersionTransitionPath } from "../../scripts/qa/release-patch-version-transition.mjs";
 import { securityDependencyTransitionPath } from "../../scripts/qa/security-dependency-transition.mjs";
+import { auditCurrentReleasePackageTransition as auditMaterialDetailRelease, projectReviewedMaterialDetailReleasePackages,
+  releaseMaterialDetailVersionTransitionPath } from "../../scripts/qa/release-material-detail-version-transition-20261217.mjs";
 
 /** Validate the complete successor before projecting its exact enumerated
  * source delta in memory. No old verifier, digest or baseline is rewritten. */
 export function readReviewedMaterialSnapshot(repository: string) {
-  return projectProjectEntryWorkspaceToMaterialSnapshot(readProjectEntryWorkspaceBusinessSnapshot(repository));
+  return projectProjectEntryWorkspaceToMaterialSnapshot(readReviewedProjectEntrySnapshot(repository));
 }
 
-/** Exact 1.0.9 approval must precede every historical 1.0.8 package input. */
-export function readReviewed108Packages(repository: string): Record<string, Buffer> {
+/** The current repair must pass its complete independent source-only proof
+ * before old tests receive exact fixed 1.0.9 bytes. Never fall back on failure. */
+export function readReviewedProjectEntrySnapshot(repository: string) {
+  return projectMaterialDetailToProjectEntrySnapshot(readMaterialDetailBusinessSnapshot(repository));
+}
+
+/** Historical metadata is projected only AFTER the independent complete
+ * 1.0.10 release proof accepts current source, evidence, packages and hooks.
+ * There is no version sniffing, fallback or permission inherited from 1.0.9. */
+export function readReviewed109Packages(repository: string): Record<string, Buffer> {
+  const approved = auditMaterialDetailRelease(repository);
+  if (approved.version !== "1.0.10" || approved.formalReleaseApproved !== true) throw Error("Complete current material-detail release approval required before historical package projection");
   const read = (name: string) => fs.readFileSync(path.join(repository, name));
   const current = Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, read(name)]));
-  return projectReviewedProjectEntryReleasePackages(current, read(releaseProjectEntryVersionTransitionPath), read(releaseLibraryVersionTransitionPath),
+  return projectReviewedMaterialDetailReleasePackages(current, read(releaseMaterialDetailVersionTransitionPath),
+    read(releaseProjectEntryVersionTransitionPath), read(releaseLibraryVersionTransitionPath), read(releasePatchVersionTransitionPath),
+    read(securityDependencyTransitionPath)).packageBytes;
+}
+
+/** Exact current approval and the unchanged 1.0.9 gate both precede every
+ * historical 1.0.8 package input. */
+export function readReviewed108Packages(repository: string): Record<string, Buffer> {
+  readReviewedProjectEntrySnapshot(repository);
+  const read = (name: string) => fs.readFileSync(path.join(repository, name));
+  const historical109 = readReviewed109Packages(repository);
+  return projectReviewedProjectEntryReleasePackages(historical109, read(releaseProjectEntryVersionTransitionPath), read(releaseLibraryVersionTransitionPath),
     read(releasePatchVersionTransitionPath), read(securityDependencyTransitionPath)).packageBytes;
+}
+
+export function createReviewedProjectEntryMirror(repository: string) {
+  const source = readReviewedProjectEntrySnapshot(repository);
+  return mirror({ ...source.sourceBytes, ...source.evidenceBytes,
+    [projectEntryWorkspaceTransitionPath]: source.manifestBytes, [projectEntryWorkspaceBeforePath]: source.beforeBytes }, "xinying-material-detail-entry-history-");
+}
+
+/** A historical test fixture, not approval to package the current repair.
+ * The complete new source is checked first, the old source is projected only
+ * into this owned temporary tree, and 1.0.10 metadata is projected only after
+ * its complete separate release approval. Those exact 1.0.9 bytes are then
+ * independently checked by the frozen old version verifier. */
+export function createReviewed109ReleaseMirror(repository: string) {
+  const packageBytes = readReviewed109Packages(repository);
+  const repair = readMaterialDetailBusinessSnapshot(repository), source = projectMaterialDetailToProjectEntrySnapshot(repair);
+  const manifestBytes = repair.evidenceBytes[releaseProjectEntryVersionTransitionPath];
+  verifyReleaseProjectEntryVersionTransition(packageBytes, manifestBytes, repair.evidenceBytes[releaseLibraryVersionTransitionPath],
+    repair.evidenceBytes[releasePatchVersionTransitionPath], repair.evidenceBytes[securityDependencyTransitionPath]);
+  return mirror({ ...source.sourceBytes, ...repair.evidenceBytes,
+    [projectEntryWorkspaceTransitionPath]: source.manifestBytes, [projectEntryWorkspaceBeforePath]: source.beforeBytes,
+    ...packageBytes }, "xinying-material-detail-release-109-history-");
 }
 
 function mirror(files: Record<string, Uint8Array>, prefix: string) {

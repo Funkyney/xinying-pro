@@ -7,8 +7,8 @@ import { securityDependencyTransitionPath } from "../scripts/qa/security-depende
 import { readReviewed108Packages } from "./helpers/project-entry-historical-snapshot";
 
 /** Historical-stage inputs, never replacement current release approval. The
- * independent 1.0.9 gate approves the exact current package bytes before the
- * unchanged 1.0.8 gate reverses its three tokens. Old hashes stay unchanged. */
+ * independent complete 1.0.10 proof precedes its exact 1.0.9 inverse, followed
+ * by unchanged 1.0.9/1.0.8 gates. Old hashes and verifiers stay unchanged. */
 export function readReviewed107Packages(repository: string): Record<string, Buffer> {
   const read = (name: string) => fs.readFileSync(path.join(repository, name));
   const current = readReviewed108Packages(repository);

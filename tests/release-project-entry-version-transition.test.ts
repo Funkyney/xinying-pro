@@ -10,8 +10,12 @@ import { releaseLibraryVersionTransitionPath, verifyReleaseLibraryVersionTransit
 import { releasePatchVersionTransitionPath } from "../scripts/qa/release-patch-version-transition.mjs";
 import { securityDependencyTransitionPath } from "../scripts/qa/security-dependency-transition.mjs";
 import { projectEntryWorkspaceBeforePath, projectEntryWorkspaceTransitionPath, readProjectEntryWorkspaceBusinessSnapshot } from "../scripts/qa/project-entry-workspace-transition-20261216.mjs";
+import { createReviewed109ReleaseMirror } from "./helpers/project-entry-historical-snapshot";
 
-const repository = path.resolve(import.meta.dirname, "..");
+const currentRepository = path.resolve(import.meta.dirname, "..");
+const history = createReviewed109ReleaseMirror(currentRepository);
+const repository = history.root;
+afterAll(() => history.cleanup());
 const read = (name: string) => fs.readFileSync(path.join(repository, name));
 const packages = (): Record<string, Buffer> => Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, read(name)]));
 const manifestBytes = read(releaseProjectEntryVersionTransitionPath), manifest = JSON.parse(manifestBytes.toString("utf8"));
@@ -24,6 +28,9 @@ const synthetic = (versions: unknown[] = Array(3).fill(authorizedProjectEntryRel
 });
 
 describe("portable complete 1.0.9 publication proof", () => {
+  it("does not inherit historical publication approval for the current material-detail source repair", () => {
+    expect(() => auditCurrentReleasePackageTransition(currentRepository)).toThrow(/Source differs from the exact authorized project-entry repair/);
+  });
   let temporaryRoot: string;
   beforeAll(() => {
     const source = readProjectEntryWorkspaceBusinessSnapshot(repository);

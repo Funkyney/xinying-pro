@@ -54,6 +54,19 @@ describe("chat generated image cards", () => {
     expect(host.textContent).toContain("原任务查询状态：SUCCESS"); expect(host.textContent).toContain("此查询不会将它改为成功");
     expect(host.textContent).toContain("提交 2K，返回 null"); expect(host.querySelector("img")).toBeNull(); expect(refreshReceipts).not.toHaveBeenCalled();
   });
+  it("does not claim a preflight-blocked task is generating or charged, and never automatically resubmits", async () => {
+    const card: AiChatGenerationDelivery = { ...delivery, mediaKind: "video", status: "attention", results: [],
+      jobs: [{ id: "preflight-job", status: "needs-human", label: "", canRefresh: false,
+        errorCode: "OFFICIAL_ROUTE_UNAVAILABLE", error: "官方素材详情契约缺少完整的响应素材身份字段" }] };
+    await act(async () => root.render(createElement(AiChatGeneration, { conversationId: "chat", delivery: card, onPreview: vi.fn() })));
+    expect(host.textContent).toContain("本次流程已停止，请查看下方原因");
+    expect(host.textContent).toContain("原任务和回执保留，未自动重新提交");
+    expect(host.textContent).toContain("OFFICIAL_ROUTE_UNAVAILABLE");
+    expect(host.textContent).not.toContain("已有任务可能仍在生成");
+    expect(host.textContent).not.toContain("重新扣费");
+    expect(refreshReceipts).not.toHaveBeenCalled(); expect(api.chatGenerationResult).not.toHaveBeenCalled();
+    expect([...host.querySelectorAll("button")].some(button => /提交|生成/.test(button.textContent ?? ""))).toBe(false);
+  });
   it("does not double-query or attach a late inspection error to another chat", async () => {
     let reject!: (error: Error) => void; refreshReceipts.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
     await act(async () => root.render(createElement(AiChatGeneration, { conversationId: "old", delivery: stopped(), onPreview: vi.fn() })));

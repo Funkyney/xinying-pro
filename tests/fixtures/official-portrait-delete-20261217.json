@@ -1,0 +1,59 @@
+{
+  "api_code": "portrait_delete",
+  "api_name": "人像-删除",
+  "api_type": "exec",
+  "http_method": "POST",
+  "operation": "delete",
+  "description": "批量软删除人像（虚拟人像与自己/团队的真人人像），入参 portrait_ids（1~50，来自 portrait_search）。整单校验：官方人像（owner_type=public）不可删；审核中/处理中不可删；仅创建者本人或同团队可删——任一条件不满足则整单拒绝，不做部分删除。删除后对应生成记录的「已入库」标记会回退。",
+  "request_schema": {
+    "additionalProperties": false,
+    "description": "批量软删人像。团队维度不放进 body：`team_id` 由入口中间件从运行时注入里取出后在路由层回填。",
+    "properties": {
+      "portrait_ids": {
+        "description": "要删除的人像ID列表（1~50，来自 portrait_search）；官方人像与审核中的会被拒绝",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 50,
+        "minItems": 1,
+        "type": "array"
+      }
+    },
+    "required": [
+      "portrait_ids"
+    ],
+    "type": "object"
+  },
+  "response_schema": {
+    "type": "object",
+    "properties": {
+      "deleted_count": {
+        "type": "integer",
+        "description": "实际删除的人像数"
+      },
+      "deleted_portrait_ids": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "实际删除的人像ID（与请求一致，顺序不保证）"
+      }
+    },
+    "required": [
+      "deleted_count",
+      "deleted_portrait_ids"
+    ]
+  },
+  "depends_on": [],
+  "poll_query_api": null,
+  "success_condition": null,
+  "async_mode": "sync",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "spec_version": "capabilities-v1",
+  "status": "active"
+}

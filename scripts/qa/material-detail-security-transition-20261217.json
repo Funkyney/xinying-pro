@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-material-detail-semver-security-transition",
+  "reviewedOn": "2026-12-17",
+  "reason": "Fresh release-time npm audit reported GHSA-rfgr-cjwv-66j6 through two nested semver 7.7.4 installations, including production-reachable electron-updater. The release must not waive, filter, truncate or conceal this finding. Retain the already reviewed direct semver 7.8.6 and add exactly two scoped child overrides so those two parents resolve the existing fixed copy. Keep all build risk, audit, signing, packaging and source approval policies unchanged.",
+  "advisory": "GHSA-rfgr-cjwv-66j6",
+  "projectedPackageVersion": "1.0.9",
+  "predecessor": {
+    "commit": "9182ddcef8dc7c5d1733cdc27edc62bae9397a74",
+    "fixturePath": "tests/fixtures/material-detail-semver-security-before-20261217.json",
+    "fixtureSha256": "2f0122780d800cb4ec14cc932284ea2b6c8177099e26724fec3cd12b422324eb",
+    "packages": {
+      "package.json": "31a3f5fc5de4f13438f119407c47e8461a9d7d9e4b3bf80f0024a7fea8619f75",
+      "package-lock.json": "3abaf128b9fefda976d6ca53450a24d4cfab678914401aa0b1607821813947db"
+    }
+  },
+  "currentProjectedPackages": {
+    "package.json": "ac764b93b3b162228fdb9516e964a0e1361c82420f6f2af953e0ed3be08bed0e",
+    "package-lock.json": "a2669bacefc3845a2fde3e60b768ae8d4b7a5819e5ca9befcf42a87107e6a1e2"
+  },
+  "overrideAdditions": {
+    "app-builder-lib@26.18.1": { "semver@~7.7.3": "$semver" },
+    "electron-updater@^6.8.9": { "semver@~7.7.3": "$semver" }
+  },
+  "removedLockNodes": [
+    "node_modules/app-builder-lib/node_modules/semver",
+    "node_modules/electron-updater/node_modules/semver"
+  ],
+  "retainedRootSemver": "7.8.6",
+  "retainedOlderMajorNodes": [
+    "node_modules/@babel/core/node_modules/semver",
+    "node_modules/@babel/helper-compilation-targets/node_modules/semver",
+    "node_modules/app-builder-lib/node_modules/@electron/get/node_modules/semver",
+    "node_modules/tiny-async-pool/node_modules/semver"
+  ],
+  "policy": {
+    "fullActualLiveAuditRequired": true,
+    "historicalAuditPolicyUnchanged": true,
+    "newAdvisoryWaived": false,
+    "otherDependencyOrBuildChangesAuthorized": false,
+    "publicationPermissionGrantedByThisProof": false,
+    "localReplacementAuthorized": false,
+    "userProfileRead": false
+  }
+}

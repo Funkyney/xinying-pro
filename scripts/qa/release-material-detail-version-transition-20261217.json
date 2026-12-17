@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-material-detail-release-version-transition",
+  "reviewedOn": "2026-12-17",
+  "authorization": "After testing the locally replaced material-detail fix successfully, the user explicitly requested pushing and updating. This separate release stage authorizes publication of only version 1.0.10 with the exact verified five-file material-detail source repair, three root package-version tokens, the separately verified minimal semver security patch required by the fresh release audit, and the enumerated release-proof adapter routing. It does not inherit or rewrite earlier repair-only or local-replacement permissions, and does not authorize another local replacement, any other dependency or build-policy changes, weakening audit or security policy, paid generation, identity changes, data migration, or alteration of historical evidence.",
+  "fromVersion": "1.0.9",
+  "releaseVersion": "1.0.10",
+  "authorizedTokens": {
+    "package.json": [["version"]],
+    "package-lock.json": [["version"], ["packages", "", "version"]]
+  },
+  "previous": {
+    "manifestPath": "scripts/qa/release-project-entry-version-transition-20261216.json",
+    "manifestSha256": "b1fcd705c6861896c8aee3497f0183616f4b1e4f9e73a29b9febc6b1ac0bea0a",
+    "verifierPath": "scripts/qa/release-project-entry-version-transition-20261216.mjs",
+    "verifierSha256": "c1c5d38681a8cb8c4c56525b2a2687db35289f78c3b2b82ef332867d81021fe8",
+    "packages": {
+      "package.json": "31a3f5fc5de4f13438f119407c47e8461a9d7d9e4b3bf80f0024a7fea8619f75",
+      "package-lock.json": "3abaf128b9fefda976d6ca53450a24d4cfab678914401aa0b1607821813947db"
+    }
+  },
+  "sourceRepair": {
+    "manifestPath": "scripts/qa/material-detail-transition-20261217.json",
+    "manifestSha256": "cf80da9c32aad0bad1d0b6288364193505bcef6d74b427e51c3ca04fb83f54c4",
+    "verifierPath": "scripts/qa/material-detail-transition-20261217.mjs",
+    "verifierSha256": "6d6980be9d2d2c0538a8811f1bdb6ba86c8a51cc54ecbb109af7da8f116549a1",
+    "sourceInventorySha256": "1866b196b95b76698cb5464f0795e16dfe57047d30c5752683e04d01d7875a6f",
+    "sourceFileCount": 542,
+    "historicalRepairStageReleaseApproval": false
+  },
+  "securityRepair": {
+    "manifestPath": "scripts/qa/material-detail-security-transition-20261217.json",
+    "manifestSha256": "4de9e96e26b9c4449f2801f51f43b212c7fa8f1b385411e0aacd32f9e24082d6",
+    "verifierPath": "scripts/qa/material-detail-security-transition-20261217.mjs",
+    "verifierSha256": "640471e30185d5e05e6773e8d269ed95e5f549641773f010f9d5a6b785ed19c4",
+    "scopedSemverOnly": true,
+    "historicalRiskPolicyUnchanged": true,
+    "fullActualLiveAuditRequired": true,
+    "historicalStagePublicationApproval": false
+  },
+  "releaseRouting": {
+    "previousGuard": {
+      "path": "scripts/qa/release-security-guard.mjs",
+      "sha256": "0fc8d71160bc208ae18fc5b3985a88e36aca00ae19e9e5c876e9a8550a11e692"
+    },
+    "adapterGuard": {
+      "path": "scripts/qa/release-material-detail-security-guard-20261217.mjs",
+      "sha256": "a4a057a7fff3df058ad18228af8fadafc04e964d305e42cd0374695020682fa1",
+      "onlyChange": "Replace exactly one import of the previous release proof with the separately authorized 1.0.10 proof; all other bytes and risk policy are identical."
+    },
+    "hooks": {
+      "scripts/packaging/before-pack.cjs": {
+        "beforeSha256": "3a232bff952313c3cb448f2a54193f4de82b9bd9b6995f4bb82d25343dbe8500",
+        "afterSha256": "c9c6731eeb1c96477495328c0a31ae373e40564ed112a750bfa4bff1a040ddd3"
+      },
+      "scripts/packaging/after-pack.cjs": {
+        "beforeSha256": "6fcfabeb08f673d6a31e13ebf66460fe3fd871ceb849d3f85831e1c8abb7bf0d",
+        "afterSha256": "12e7043364363d5d3a7fc0f1d32363d389128eb437d0840de9dc86f0244d3bf0"
+      }
+    },
+    "securityPolicyChangesAuthorized": false,
+    "historicalGuardRewritten": false
+  },
+  "current": {
+    "packages": {
+      "package.json": "68944c020bced36031c03a68d18448fb702011194ff652d5066d1b34e90e79fe",
+      "package-lock.json": "7935749dc4c64d7e1ff687b0a300b6b7bdb1569b5c45767782fa2745fb4168d2"
+    },
+    "publicationAuthorized": true,
+    "localReplacementAuthorized": false,
+    "dependencyOrBuildPolicyChangesAuthorized": false
+  }
+}

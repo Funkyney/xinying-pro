@@ -8,6 +8,7 @@ import { officialDeclaredFunction } from "./model-declaration";
 import { officialMaterialContractFailure, officialMaterialUploadFailure } from "./material-contract";
 import { officialMaterialValidationFailure, officialModelAdaptationFailure } from "./model-adaptation-contract";
 import { assertUploadSnapshot } from "./upload-snapshot";
+import { officialSchemaPropertiesAt } from "./request-contract";
 import type { OfficialMaterial } from "./plan";
 import type { JsonObject } from "./transport";
 
@@ -78,6 +79,56 @@ export function fromOfficialMaterialDetailMetadata(detailResult: unknown, expect
   const frameRates = [source.FrameRate, record(stream) ? stream.FrameRate : undefined].filter(value => value != null);
   if (frameRates.some(value => !finitePositive(value)) || new Set(frameRates).size > 1) return invalid("FrameRate");
   if (frameRates.length) result.frameRate = frameRates[0];
+  return result;
+}
+
+/** Consume only the identity-verified payload selected by the material-detail
+ * adapter. Current official declarations flatten these four media properties;
+ * legacy SourceInfo stays supported only when that same document declares it.
+ * Missing byte sizes/frame rates remain unknown, never inferred from a CDN URL,
+ * a filename, dimensions or the expected slot. */
+export function fromOfficialMaterialDetailPayloadMetadata(payload: JsonObject, expectedKind: "image" | "video" | "audio",
+  document: JsonObject): NativeMaterialMetadata {
+  const invalid = (field: string): never => { throw new AppError("OFFICIAL_MATERIAL_DETAIL_INVALID", `官方原素材 ${field} 规格无效或相互冲突；请改用可核实的本地原始素材，未上传或提交`); };
+  const outer = officialSchemaPropertiesAt(document.response_schema, []);
+  const properties = outer && Object.hasOwn(outer, "material_id") ? outer : officialSchemaPropertiesAt(document.response_schema, ["data"]);
+  if (!record(payload) || !properties) return invalid("声明");
+  const result: NativeMaterialMetadata = Object.hasOwn(properties, "source_info") && properties.source_info !== false
+    ? fromOfficialMaterialDetailMetadata({ data: payload }, expectedKind) : {};
+  const flat = ["width", "height", "duration", "format"].some(field => Object.hasOwn(properties, field) && properties[field] !== false);
+  if (!flat) return result;
+  const kind = payload.material_type;
+  if (![expectedKind, `ai_${expectedKind}`].includes(kind)) return invalid("媒体类型");
+  result.kind = expectedKind;
+  const read = (field: string): unknown => Object.hasOwn(properties, field) && properties[field] !== false && Object.hasOwn(payload, field) ? payload[field] : undefined;
+  for (const field of ["width", "height"] as const) {
+    const value = read(field);
+    if (value === undefined) continue;
+    if (expectedKind === "audio" && value === 0) continue;
+    if (!Number.isSafeInteger(value) || !finitePositive(value)) return invalid(field);
+    if (result[field] !== undefined && result[field] !== value) return invalid(field);
+    result[field] = value;
+  }
+  const duration = read("duration");
+  if (duration !== undefined) {
+    if (result.durationSeconds !== undefined && result.durationSeconds !== duration) return invalid("duration");
+    if (expectedKind === "image") {
+      if (typeof duration !== "number" || !Number.isFinite(duration) || duration < 0) return invalid("duration");
+    } else {
+      if (!finitePositive(duration) || result.durationSeconds !== undefined && result.durationSeconds !== duration) return invalid("duration");
+      result.durationSeconds = duration;
+    }
+  }
+  const format = read("format");
+  if (format !== undefined) {
+    if (typeof format !== "string" || format.length > 1024) return invalid("format");
+    const formats = format.toLowerCase().split(",");
+    if (!formats.length || formats.length > 16 || formats.some(value => !/^[a-z0-9][a-z0-9+_-]{0,63}$/.test(value))) return invalid("format");
+    const aliases: Record<string, string> = { png_pipe: "png", jpeg_pipe: "jpg", webp_pipe: "webp" };
+    const normalized = [...new Set(formats.map(value => aliases[value] ?? normalizeFormat(value)))];
+    if (result.format !== undefined && !normalized.includes(aliases[result.format] ?? normalizeFormat(result.format))) return invalid("format");
+    result.format = normalized.join(",");
+  }
   return result;
 }
 

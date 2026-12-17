@@ -7,21 +7,31 @@ const { load } = require("js-yaml") as { load(source: string): any };
 const workflow = load(fs.readFileSync(".github/workflows/release.yml", "utf8"));
 
 describe("Verified dual-platform release", () => {
-  it("checks the current 1.0.9 source and release stages before publishing, preserving historical checks through their verified chain", () => {
+  it("checks the current 1.0.10 source and release stages before publishing, preserving historical checks through their verified chain", () => {
     const commands = workflow.jobs.verify.steps.map((step: any) => step.run).filter(Boolean);
-    expect(commands).toContain("node scripts/qa/project-entry-workspace-transition-20261216.mjs --verify");
-    expect(commands).toContain("node scripts/qa/release-project-entry-version-transition-20261216.mjs --verify");
+    expect(commands).toContain("node scripts/qa/material-detail-transition-20261217.mjs --verify");
+    expect(commands).toContain("node scripts/qa/release-material-detail-version-transition-20261217.mjs --verify");
+    expect(commands.some((command: string) => command.includes("node scripts/qa/release-material-detail-security-guard-20261217.mjs --audit-file"))).toBe(true);
     expect(commands).toContain("npm test");
     expect(commands).toContain("node scripts/media/prepare-downloads.mjs");
     expect(workflow.jobs.release.needs).toContain("verify");
     expect(fs.readFileSync(".gitattributes", "utf8")).toContain("/tests/fixtures/project-entry-workspace-before-20261216.json -text");
-    expect(workflow.jobs.windows.steps.some((step: any) => step.run === "node scripts/verify-current-packaged-material-library.mjs release/win-unpacked")).toBe(true);
+    expect(workflow.jobs.windows.steps.some((step: any) => step.run === "node scripts/verify-material-detail-release-20261217.mjs release/win-unpacked")).toBe(true);
     for (const name of ["macos", "macos-apple-silicon"]) {
-      expect(workflow.jobs[name].steps.some((step: any) => step.run?.includes("node scripts/verify-current-packaged-material-library.mjs"))).toBe(true);
+      expect(workflow.jobs[name].steps.some((step: any) => step.run?.includes("node scripts/verify-material-detail-release-20261217.mjs"))).toBe(true);
+      expect(workflow.jobs[name].steps.some((step: any) => step.run?.includes("node scripts/verify-current-packaged-material-library.mjs"))).toBe(false);
       expect(workflow.jobs[name].steps.some((step: any) => step.run?.includes("node scripts/verify-packaged-material-library.mjs"))).toBe(false);
     }
     expect(workflow.jobs.verify.steps.findIndex((step: any) => step.run === "node scripts/media/prepare-downloads.mjs"))
       .toBeLessThan(workflow.jobs.verify.steps.findIndex((step: any) => step.name === "Build media runtime with public failure diagnostics"));
+  });
+
+  it("uses the same exact source, version and risk policy on branch CI before a main release", () => {
+    const ci = load(fs.readFileSync(".github/workflows/ci.yml", "utf8"));
+    const commands = ci.jobs.verify.steps.map((step: any) => step.run).filter(Boolean);
+    expect(commands).toContain("node scripts/qa/material-detail-transition-20261217.mjs --verify");
+    expect(commands).toContain("node scripts/qa/release-material-detail-version-transition-20261217.mjs --verify");
+    expect(commands.some((command: string) => command.includes("node scripts/qa/release-material-detail-security-guard-20261217.mjs --audit-file"))).toBe(true);
   });
 
   it("executes clean-profile bundled skills and actual official Runtime setup on all released architectures", () => {
@@ -69,15 +79,18 @@ describe("Verified dual-platform release", () => {
     expect(workflow.jobs.verify.steps.some((step: any) => step.run === "node scripts/verify-web-material-order.mjs")).toBe(true);
   });
 
-  it("installs verifier dependencies on Apple Silicon without rebuilding the downloaded app", () => {
+  it("compiles only a byte-comparison reference on Apple Silicon without rebuilding the downloaded app", () => {
     const steps = workflow.jobs["macos-apple-silicon"].steps;
     const install = steps.findIndex((step: any) => step.run === "npm ci --ignore-scripts");
+    const compile = steps.findIndex((step: any) => step.name === "Compile the same source only for package byte comparison");
     const download = steps.findIndex((step: any) => step.uses === "actions/download-artifact@v4");
     const verify = steps.findIndex((step: any) => step.name === "Execute the same release artifact on native Apple Silicon");
-    expect(install).toBeGreaterThan(-1); expect(download).toBeGreaterThan(install); expect(verify).toBeGreaterThan(download);
+    expect(install).toBeGreaterThan(-1); expect(compile).toBeGreaterThan(install); expect(download).toBeGreaterThan(compile); expect(verify).toBeGreaterThan(download);
+    expect(steps[compile].run).toBe("npm run build");
     expect(steps[verify].run).toContain("codesign --verify --deep --strict");
     expect(steps[verify].run).toContain("scripts/macos/verify-packaged.mjs");
-    expect(steps.some((step: any) => /electron-builder|npm run build/.test(step.run ?? ""))).toBe(false);
+    expect(steps.filter((step: any) => step.run === "npm run build")).toHaveLength(1);
+    expect(steps.some((step: any) => /electron-builder|npm (?:run )?rebuild|build:media|build:python|install-app-deps/.test(step.run ?? ""))).toBe(false);
   });
 
   it("preserves old Mac binaries and their metadata together, not a dangling latest-mac.yml", () => {

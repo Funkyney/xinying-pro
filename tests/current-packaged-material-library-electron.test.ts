@@ -7,10 +7,25 @@ import { promisify } from "node:util";
 import * as asar from "@electron/asar";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditCurrentReleasePackageTransition } from "../scripts/qa/release-project-entry-version-transition-20261216.mjs";
+import { auditMaterialDetailBusinessTransition } from "../scripts/qa/material-detail-transition-20261217.mjs";
+import { createReviewed109ReleaseMirror } from "./helpers/project-entry-historical-snapshot";
 
 const root = path.resolve(import.meta.dirname, ".."), require = createRequire(import.meta.url);
 const execute = promisify(execFile);
-const approvedVersion = auditCurrentReleasePackageTransition(root).version;
+// Only the owned synthetic ASAR below uses this historical fixture version.
+// Neither its label nor native execution grants current installation/release
+// approval: the unchanged production release audit still rejects this source.
+const history = createReviewed109ReleaseMirror(root);
+const approvedVersion = auditCurrentReleasePackageTransition(history.root).version;
+afterAll(() => history.cleanup());
+
+describe("new material-detail repair cannot inherit historical release permission", () => {
+  it("keeps source-only repair and old publication approval separate", () => {
+    expect(auditMaterialDetailBusinessTransition(root)).toMatchObject({ repairOnly: true,
+      installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
+    expect(() => auditCurrentReleasePackageTransition(root)).toThrow(/Source differs from the exact authorized project-entry repair/);
+  });
+});
 
 // Native Windows regression for the reported CI failure. Other platforms run
 // the same new fixture from their actual release package in release.yml.

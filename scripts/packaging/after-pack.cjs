@@ -3,5 +3,5 @@ module.exports = async context => {
   await require("../python/after-pack.cjs")(context);
   await require("../ai-engine/after-pack.cjs")(context);
   await require("../dsh-mobile/after-pack.cjs")(context);
-  await require("../qa/release-security-guard.mjs").guardAfterPack(context);
+  await require("../qa/release-material-detail-security-guard-20261217.mjs").guardAfterPack(context);
 };

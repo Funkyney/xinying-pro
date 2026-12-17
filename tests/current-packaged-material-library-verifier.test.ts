@@ -3,8 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { auditCurrentReleasePackageTransition } from "../scripts/qa/release-project-entry-version-transition-20261216.mjs";
+import { auditMaterialDetailBusinessTransition } from "../scripts/qa/material-detail-transition-20261217.mjs";
+import { createReviewed109ReleaseMirror } from "./helpers/project-entry-historical-snapshot";
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (name: string) => fs.readFileSync(path.join(root, name), "utf8");
@@ -12,12 +14,21 @@ const normalized = (value: string) => value.replaceAll("\r\n", "\n");
 const runner = normalized(read("scripts/verify-current-packaged-material-library.mjs"));
 const fixture = normalized(read("scripts/fixtures/current-packaged-material-library.cjs"));
 const sha = (name: string) => createHash("sha256").update(fs.readFileSync(path.join(root, name))).digest("hex");
-const currentProof = auditCurrentReleasePackageTransition(root);
+// Exercise the frozen approved-version fixture using only a fully verified
+// historical source mirror. The real runner must reject today's repair tree.
+const history = createReviewed109ReleaseMirror(root);
+const currentProof = auditCurrentReleasePackageTransition(history.root);
+afterAll(() => history.cleanup());
 const replaceOnce = (source: string, from: string, to: string) => {
   expect(source.split(from)).toHaveLength(2); return source.replace(from, to);
 };
 
 describe("current approved packaged material-library verification", () => {
+  it("does not grant the new source repair historical package or publication approval", () => {
+    expect(auditMaterialDetailBusinessTransition(root)).toMatchObject({ repairOnly: true,
+      installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
+    expect(() => auditCurrentReleasePackageTransition(root)).toThrow(/Source differs from the exact authorized project-entry repair/);
+  });
   it("leaves both frozen 1.0.8 verifier files byte-for-byte unchanged", () => {
     expect(sha("scripts/verify-packaged-material-library.mjs")).toBe("b28e7203de9c3e623ebf6ba9de4ad58676d5c58d25e71148460db6ba1775b8d6");
     expect(sha("scripts/fixtures/packaged-material-library.cjs")).toBe("bc95074c5fdd59eb8b0fc28942c8924db864c20775fe677aa11403a18c6a9a3e");

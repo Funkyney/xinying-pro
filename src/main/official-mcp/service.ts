@@ -28,7 +28,7 @@ import { generationRequestIdentity, generationTargetIdentity } from "../../share
 import { establishedOfficialTeamWorkspace, establishedOfficialWorkspace, platformWorkspaceGroups } from "../../shared/platform-workspace-groups";
 import { platformProjectGroups } from "../../shared/platform-project-groups";
 import { inspectOfficialCapabilityContract, officialCapabilityCodes } from "./capability-inspection";
-import { officialMaterialDetailContractFailure, resolveOfficialUploadedMaterial } from "./uploaded-material";
+import { officialMaterialDetailContractFailure, resolveOfficialMaterialDetail, resolveOfficialUploadedMaterial } from "./uploaded-material";
 import { officialCreatePlanningContract } from "./documented-history";
 import { requiredVerifiedOptionReadback, verifiedOptionReadbackFailure } from "./verified-generation-options";
 import { readOfficialMaterialLibrary } from "./material-library";
@@ -56,7 +56,7 @@ import type { GenerationModelCatalogSnapshot } from "../../shared/generation-mod
 import { GenerationModelCatalog, type GenerationModelCatalogScope } from "./generation-model-catalog";
 import { inspectGenerationModelCatalog } from "./generation-model-adapter";
 import { XINYING_MODEL_PROFILES, modelProfile } from "../../shared/model-profiles";
-import { assertNativeMaterialConstraints, fromOfficialMaterialDetailMetadata, type NativeMaterialMetadata } from "./native-material-constraints";
+import { assertNativeMaterialConstraints, fromOfficialMaterialDetailPayloadMetadata, type NativeMaterialMetadata } from "./native-material-constraints";
 
 type Transport = Pick<OfficialMcpTransport, "callTool" | "reset"> & Partial<Pick<OfficialMcpTransport, "listTools">>;
 type OAuth = Pick<OfficialOAuth, "store" | "connecting" | "connect" | "disconnect" | "accessToken">;
@@ -300,7 +300,7 @@ export class OfficialMcpService {
       if (!plan.supported) throw new AppError("OFFICIAL_IMAGE_EDIT_UNAVAILABLE", plan.reason);
       await assertNativeImageConstraints(plan.materials.flatMap(item => item.reference ? [item.reference] : []), models.find(model => model.model_variant === plan.body.model_variant), () => this.assertCapabilityScope(stamp));
       fail(preflightOfficialRequest(document.request_schema, plan.body, plan.materials));
-      const detail = await this.apiDocs("material_detail", context);
+      const detail = await this.materialDetailDocument(context, undefined, job.references[0].mimeType, () => this.assertCapabilityScope(stamp));
       for (const item of plan.materials) if (item.reference) fail(officialMaterialDetailContractFailure(detail, undefined, item.reference.mimeType));
       this.assertCapabilityScope(stamp);
     } finally { this.busy = false; }
@@ -1311,6 +1311,21 @@ export class OfficialMcpService {
     while (this.docs.size > 128) this.docs.delete(this.docs.keys().next().value!);
     return data;
   }
+
+  /** Recover only stale/incompatible DECLARATIONS, in the identical scope.
+   * Never replay a detail response with contradictory identity, an upload,
+   * portrait registration or generation. Callers still reject an incompatible
+   * refreshed document before issuing any business write. */
+  private async materialDetailDocument(context: OfficialContext, materialId: number | undefined,
+    mimeType: string, assertCurrent: () => void): Promise<JsonObject> {
+    assertCurrent();
+    const document = await this.apiDocs("material_detail", context);
+    assertCurrent();
+    if (!officialMaterialDetailContractFailure(document, materialId, mimeType)) return document;
+    const fresh = await this.apiDocs("material_detail", context, true);
+    assertCurrent();
+    return fresh;
+  }
   /** Read-side contract recovery only. A stale declaration may be refreshed
    * once in the SAME scope; unchanged/unsupported declarations still fail.
    * Never replay an upload, review, CREATE or a wrong-identity response. */
@@ -1447,7 +1462,12 @@ export class OfficialMcpService {
       const team = metadata.team_id;
       if (pending.some(item => item.ownerType === "team") && (typeof team !== "string" || !team.trim())) throw new AppError("OFFICIAL_PORTRAIT_TEAM_REQUIRED", "未核实人像所属团队，未发送删除");
       const deleteDoc = await this.apiDocs("portrait_delete", context); assertCurrent();
-      const body = { portrait_ids: pending.map(item => item.officialPortraitId!), ...(typeof team === "string" && team ? { team_id: team } : {}) };
+      // The current API derives team ownership from the authenticated context
+      // and forbids team_id. Keep the independent ownership checks above;
+      // transmit the verified team only when the original declaration has it.
+      const deleteProperties = officialRequestProperties(deleteDoc.request_schema);
+      const body = { portrait_ids: pending.map(item => item.officialPortraitId!),
+        ...(deleteProperties?.team_id && typeof team === "string" && team ? { team_id: team } : {}) };
       if (deleteDoc.operation !== "delete" || validateOfficialRequest(deleteDoc.request_schema, body)) throw new AppError("OFFICIAL_PORTRAITS_CONTRACT", "官方删除声明不兼容，未猜测参数");
       assertCurrent();
       this.service.database.db.transaction(() => pending.forEach(item => this.write(intentKey(item), { state: "sending", portraitId: item.officialPortraitId })))();
@@ -1515,12 +1535,11 @@ export class OfficialMcpService {
       document => findOfficialProjectMaterial({ document, projectId: context.project_id, materialId: material.materialId,
         mediaKind: result.mediaKind, assertCurrent,
         query: body => read(() => this.api("material_list", body, context, assertCurrent)) }));
-    const detailDoc = await read(() => this.apiDocs("material_detail", context));
+    const detailDoc = await read(() => this.materialDetailDocument(context, material.materialId, `${result.mediaKind}/x-official-material`, assertCurrent));
     const failure = officialMaterialDetailContractFailure(detailDoc, material.materialId, `${result.mediaKind}/x-official-material`);
     if (failure) throw new AppError("RESULT_HISTORY_CONTRACT", failure);
     const detail = await read(() => this.api("material_detail", { material_id: material.materialId }, context, assertCurrent));
-    resolveOfficialUploadedMaterial(detailDoc, detail, material.materialId, `${result.mediaKind}/x-official-material`);
-    const data = detail.data;
+    const data = resolveOfficialMaterialDetail(detailDoc, detail, material.materialId, `${result.mediaKind}/x-official-material`);
     if (data.is_ai_generated !== true || member.is_ai_generated === false)
       throw new AppError("RESULT_HISTORY_NOT_GENERATED", "这是上传素材，没有可还原的原生成方案；可将它添加为参考素材创作");
     const actor = crypto.createHash("sha256").update(this.oauth.store.read()!.clientId).digest("hex");
@@ -1753,7 +1772,7 @@ export class OfficialMcpService {
       const body = officialPortraitRegistration(job, 1, metadata.team_id); body.project_id = context.project_id;
       applyPortraitVideoRange(createDoc, body, video);
       if (validateOfficialRequest(createDoc.request_schema, body)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方注册声明与审核设置不兼容，未上传或猜测参数");
-      const detailDoc = await this.apiDocs("material_detail", context); assertCurrent();
+      const detailDoc = await this.materialDetailDocument(context, undefined, reference.mimeType, assertCurrent); assertCurrent();
       if (officialMaterialDetailContractFailure(detailDoc, undefined, reference.mimeType)) throw new AppError("OFFICIAL_MATERIAL_DETAIL_INVALID", "官方素材详情声明不兼容，未上传审核素材");
       const prepared = await this.preparePortraitUpload(job, reference, assertCurrent), uploadReference = prepared.upload;
       const cacheKey = `official_upload:${actor}:${context.project_id}:${uploadReference.sha256}`;
@@ -2118,7 +2137,8 @@ export class OfficialMcpService {
       const preflightFailure = preflightOfficialRequest(createDoc.request_schema, plan.body, resolvedMaterials);
       if (preflightFailure) return this.decline(job, preflightFailure);
       if (plan.materials.some(item => item.reference)) {
-        const detailDoc = await this.apiDocs("material_detail", context);
+        const first = plan.materials.find(item => item.reference)!.reference!;
+        const detailDoc = await this.materialDetailDocument(context, undefined, first.mimeType, assertCurrent);
         for (const item of plan.materials) if (item.reference) {
           const detailFailure = officialMaterialDetailContractFailure(detailDoc, undefined, item.reference.mimeType);
           if (detailFailure) return this.decline(job, detailFailure);
@@ -2130,13 +2150,13 @@ export class OfficialMcpService {
       // the remote material still exists or has the requested media kind.
       const materialMetadata = new Map<OfficialMaterial, NativeMaterialMetadata>();
       for (const item of plan.materials) if (item.value?.material_id !== undefined) {
-        const document = await this.apiDocs("material_detail", context); assertCurrent();
         const mime = `${item.kind}/x-official-material`;
+        const document = await this.materialDetailDocument(context, item.value.material_id, mime, assertCurrent); assertCurrent();
         const failure = officialMaterialDetailContractFailure(document, item.value.material_id, mime);
         if (failure) return this.decline(job, failure);
         const detail = await this.api("material_detail", { material_id: item.value.material_id }, context, assertCurrent); assertCurrent();
-        resolveOfficialUploadedMaterial(document, detail, item.value.material_id, mime);
-        if (dynamicModel && item.kind) materialMetadata.set(item, fromOfficialMaterialDetailMetadata(detail, item.kind));
+        const payload = resolveOfficialMaterialDetail(document, detail, item.value.material_id, mime);
+        if (dynamicModel && item.kind) materialMetadata.set(item, fromOfficialMaterialDetailPayloadMetadata(payload, item.kind, document));
       }
       if (dynamicModel) await assertNativeMaterialConstraints(plan.materials, models.find(model => model.model_variant === plan.body.model_variant), assertCurrent, undefined, materialMetadata);
       const uploadKey = (sha256: string) => `official_upload:${actor}:${context.project_id}:${sha256}`;
@@ -2208,7 +2228,7 @@ export class OfficialMcpService {
           const detailKey = `${materialId}:${reference.mimeType}`;
           value = materialDetails.get(detailKey);
           if (!value) {
-            const detailDoc = await this.apiDocs("material_detail", context);
+            const detailDoc = await this.materialDetailDocument(context, materialId, reference.mimeType, assertCurrent);
             const detailFailure = officialMaterialDetailContractFailure(detailDoc, materialId, reference.mimeType);
             if (detailFailure) throw new AppError("OFFICIAL_MATERIAL_DETAIL_INVALID", detailFailure);
             this.requireSubmitting(job.id);
@@ -2223,8 +2243,8 @@ export class OfficialMcpService {
               throw new AppError("OFFICIAL_MATERIAL_DETAIL_UNAVAILABLE", "官方素材已上传或复用，但详情查询暂未完成；原上传编号保留，恢复时只重新核对详情，未重复上传或提交生成");
             }
             this.requireSubmitting(job.id);
-            value = resolveOfficialUploadedMaterial(detailDoc, detail, materialId, reference.mimeType);
-            remoteData = detail.data;
+            remoteData = resolveOfficialMaterialDetail(detailDoc, detail, materialId, reference.mimeType);
+            value = { material_id: materialId };
             materialDetails.set(detailKey, value);
           }
           await assertPreparedPortraitUpload(reference, prepared);

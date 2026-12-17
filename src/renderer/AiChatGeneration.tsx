@@ -100,7 +100,7 @@ export function AiChatGeneration({ conversationId, delivery, onPreview, onRefere
   return <div className="ai-chat-generation" aria-label="聊天生成任务">
     {imageEdit && <details className="ai-chat-edit-description"><summary>改图 · {imageEdit.modelName}</summary><p>{imageEdit.prompt}</p></details>}
     <p className="ai-caption" role="status">{delivery.mediaKind === "image" ? "图片" : "视频"} · {label}{delivery.results.length ? ` · ${delivery.results.length} 个结果已进入结果库` : ""}</p>
-    {!delivery.results.length && <p className="ai-caption">{delivery.status === "attention" ? "本次流程已停止，原因如下。已有任务可能仍在生成；查询不会重新扣费，请勿重复提交。" : "后台跟踪原任务，完成后会显示在这里，可以继续聊天。"}</p>}
+    {!delivery.results.length && <p className="ai-caption">{delivery.status === "attention" ? "本次流程已停止，请查看下方原因。原任务和回执保留，未自动重新提交。" : "后台跟踪原任务，完成后会显示在这里，可以继续聊天。"}</p>}
     {delivery.jobs.map((job, index) => <div key={job.id} className="ai-chat-generation-job" aria-label={`生成任务 ${index + 1}`}>
       {job.officialTaskId && <small>官方任务号：{job.officialTaskId}</small>}
       {job.error && <p className="ai-error" role="alert">{job.errorCode ? `${job.errorCode} · ` : ""}{job.error}</p>}

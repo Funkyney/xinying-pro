@@ -26,8 +26,10 @@ jobs:
           npm audit --json --ignore-scripts > "$RUNNER_TEMP/xinying-npm-audit.json"
           AUDIT_EXIT=$?
           set -e
-          node scripts/qa/release-security-guard.mjs --audit-file "$RUNNER_TEMP/xinying-npm-audit.json" --audit-exit-code "$AUDIT_EXIT"
+          node scripts/qa/release-material-detail-security-guard-20261217.mjs --audit-file "$RUNNER_TEMP/xinying-npm-audit.json" --audit-exit-code "$AUDIT_EXIT"
       - run: npm run typecheck
+      - run: node scripts/qa/material-detail-transition-20261217.mjs --verify
+      - run: node scripts/qa/release-material-detail-version-transition-20261217.mjs --verify
       - run: npm run build:python -- --target win32-x64
       - run: npm run verify:python-bundle -- --target win32-x64
       - run: npm run build:media

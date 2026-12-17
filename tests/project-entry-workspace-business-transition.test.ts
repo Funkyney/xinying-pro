@@ -10,8 +10,12 @@ import { auditProjectEntryWorkspaceBusinessTransition, projectEntryWorkspaceBefo
   reviewedProjectEntryWorkspaceManifestSha256, verifyProjectEntryWorkspaceBusinessSnapshot } from "../scripts/qa/project-entry-workspace-transition-20261216.mjs";
 import { modelPatchSourceInventory } from "../scripts/qa/model-patch-business-transition.mjs";
 import { materialLibraryBeforePath, materialLibraryTransitionPath, verifyMaterialLibraryBusinessSnapshot } from "../scripts/qa/material-library-transition-20261216.mjs";
+import { createReviewedProjectEntryMirror } from "./helpers/project-entry-historical-snapshot";
 
-const repository = path.resolve(import.meta.dirname, "..");
+const currentRepository = path.resolve(import.meta.dirname, "..");
+const history = createReviewedProjectEntryMirror(currentRepository);
+const repository = history.root;
+afterAll(() => history.cleanup());
 const snapshot = readProjectEntryWorkspaceBusinessSnapshot(repository);
 const manifest = JSON.parse(snapshot.manifestBytes.toString("utf8"));
 const fixture = JSON.parse(snapshot.beforeBytes.toString("utf8"));
@@ -22,6 +26,9 @@ const make = () => ({ manifestBytes: snapshot.manifestBytes, beforeBytes: snapsh
 const verify = (value = make()) => verifyProjectEntryWorkspaceBusinessSnapshot(value);
 
 describe("independent project-entry and colleague workspace-upgrade source repair proof", () => {
+  it("still refuses to treat the new material-detail repair as the exact old source", () => {
+    expect(() => auditProjectEntryWorkspaceBusinessTransition(currentRepository)).toThrow(/Source differs from the exact authorized project-entry repair/);
+  });
   it("pins the released 1.0.8 source and exactly nine changed plus two added files", () => {
     expect(reviewedProjectEntryWorkspaceBeforeCommit).toBe("fb8d5001af209d894f69d8b1ca9c0f02fb54a9ae");
     expect(sha(snapshot.manifestBytes)).toBe(reviewedProjectEntryWorkspaceManifestSha256);

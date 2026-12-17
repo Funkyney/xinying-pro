@@ -140,6 +140,34 @@ describe("official portrait sync and independently verified deletion", () => {
     expect(core.listPlatformPortraits()[0].available).toBe(true); expect(h.state.deletions).toBe(1);
     await expect(h.official.deletePortraits(projectId, [row.id])).rejects.toMatchObject({ code: "OFFICIAL_PORTRAIT_DELETE_UNKNOWN" }); expect(h.state.deletions).toBe(1);
   });
+  it("uses the current ID-only deletion contract without dropping independent team verification", async () => {
+    const h = harness(), original = h.callTool.getMockImplementation()!;
+    h.callTool.mockImplementation(async (name, args) => {
+      if (name === "blue_query_api_docs" && args.api_code === "portrait_delete") return { data: { api_code: "portrait_delete", operation: "delete",
+        request_schema: { type: "object", additionalProperties: false, required: ["portrait_ids"],
+          properties: { portrait_ids: { type: "array", minItems: 1, items: { type: "string" } } } } } };
+      return original(name, args);
+    });
+    const [row] = await h.official.syncPortraits(projectId);
+    expect(await h.official.deletePortraits(projectId, [row.id])).toMatchObject({ deletedIds: [row.id] });
+    expect(h.callTool.mock.calls.find(([name, args]) => name === "blue_exec_api" && args.api_code === "portrait_delete")![1].body)
+      .toEqual({ portrait_ids: ["portrait-one"] });
+    expect(h.callTool.mock.calls.some(([name, args]) => name === "blue_exec_api" && args.api_code === "project_list")).toBe(true);
+    expect(h.runtime.upload).not.toHaveBeenCalled();
+  });
+  it("still refuses current ID-only deletion when the original team cannot be verified", async () => {
+    const h = harness(), original = h.callTool.getMockImplementation()!;
+    h.callTool.mockImplementation(async (name, args) => {
+      const result = await original(name, args);
+      if (name === "blue_exec_api" && args.api_code === "project_list") delete result.data[1].team_id;
+      if (name === "blue_query_api_docs" && args.api_code === "portrait_delete") delete result.data.request_schema.properties.team_id;
+      return result;
+    });
+    const [row] = await h.official.syncPortraits(projectId);
+    await expect(h.official.deletePortraits(projectId, [row.id])).rejects.toMatchObject({ code: "OFFICIAL_DIRECTORY_INVALID" });
+    expect(h.state.deletions).toBe(0); expect(h.runtime.upload).not.toHaveBeenCalled();
+    expect(core.listPlatformPortraits()[0].available).toBe(true);
+  });
   it("resolves lost deletion receipts by readback only, never by repeating the mutation", async () => {
     const h = harness(), [row] = await h.official.syncPortraits(projectId); h.state.throwAfterDelete = true;
     expect(await h.official.deletePortraits(projectId, [row.id])).toMatchObject({ deletedIds: [row.id] }); expect(h.state.deletions).toBe(1);

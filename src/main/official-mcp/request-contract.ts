@@ -295,6 +295,49 @@ export function officialRequestProperties(input: unknown): JsonObject | null {
   return projection.status === "resolved" ? projection.properties : null;
 }
 
+/** Inspect only a caller-selected, fixed object path while retaining the
+ * ORIGINAL schema root for every local reference. This is a declaration
+ * projection, not validation or envelope discovery: no branch, alias, default
+ * or similarly named descendant is promoted into the selected location. The
+ * original complete schema must still validate the actual response. */
+export function officialSchemaPropertiesAt(input: unknown, path: readonly string[]): JsonObject | null {
+  try {
+    if (path.length > 8 || path.some(key => !/^[A-Za-z][A-Za-z0-9_]{0,95}$/.test(key)
+      || ["constructor", "prototype", "__proto__"].includes(key))) throw invalid();
+    const { source } = normalize(input), charge = expansionBudget();
+    const atLocation = (nodes: Schema[]): JsonObject[] => {
+      const result: JsonObject[] = [], visited = new Set<Schema>();
+      const visit = (node: Schema): void => {
+        charge(node);
+        if (node === false) throw invalid("unsatisfiable-root");
+        if (node === true || visited.has(node)) return;
+        visited.add(node);
+        if (node.type !== undefined && node.type !== "object"
+          && !(Array.isArray(node.type) && node.type.length === 2 && node.type.includes("object") && node.type.includes("null"))) throw invalid();
+        result.push(node);
+        if (node.$ref) visit(localReference(source, node.$ref));
+        for (const child of node.allOf ?? []) visit(child);
+      };
+      nodes.forEach(visit);
+      return result;
+    };
+    let nodes: Schema[] = [source];
+    for (const key of path) {
+      const next = atLocation(nodes).flatMap(node => object(node.properties) && Object.hasOwn(node.properties, key)
+        ? [node.properties[key] as Schema] : []);
+      if (!next.length) return null;
+      nodes = next;
+    }
+    const result: JsonObject = Object.create(null);
+    for (const node of atLocation(nodes)) for (const [name, spec] of Object.entries(node.properties ?? {})) {
+      const projected = projectProperty(spec as Schema, source, charge);
+      if (Object.hasOwn(result, name) && JSON.stringify(result[name]) !== JSON.stringify(projected)) throw invalid("conflicting-declaration");
+      result[name] = projected;
+    }
+    return result;
+  } catch { return null; }
+}
+
 /** A survey is deliberately separate from planning: a matching nested name or
  * tools list does not establish semantics, an admissible data path, or a model
  * control. Visit only reachable schema positions, never JSON literals, unused
@@ -496,6 +539,32 @@ export function preflightOfficialRequest(input: unknown, body: JsonObject, mater
     const checked = normalize(typeof schema === "boolean" ? schema : { ...schema, $schema: [...dialects].find(([, value]) => value === dialect)![0] });
     return validate(checked.schema, checked.dialect, candidate);
   } catch { return invalid().message; }
+}
+
+/** Before an upload has returned its numeric ID, validate the REST of the
+ * material-detail request with a process-local null sentinel. Only the exact
+ * root material_id declaration is deferred on an isolated copy. Required
+ * fields, property counts, additional-property rules and untouched definitions
+ * remain effective; value-dependent root constructs are not guessed. This
+ * candidate is never returned, persisted or dispatched. The original schema
+ * must validate the actual receipt ID again before the detail query. */
+export function preflightOfficialMaterialDetailRequest(input: unknown): string | null {
+  const failure = "上传前无法安全核对官方素材详情请求参数，未猜测素材编号或采用默认值";
+  try {
+    const normalized = normalize(input), charge = expansionBudget();
+    const schema = isolatedRoot(normalized.schema, normalized.schema, charge), roots = rootSchemas(schema, false);
+    if (roots.some(node => ["if", "then", "else", "anyOf", "oneOf", "not", "dependencies", "dependentSchemas", "dependentRequired", "enum", "const"]
+      .some(key => Object.hasOwn(node, key)))) return failure;
+    const declarations = roots.filter(node => object(node.properties) && Object.hasOwn(node.properties, "material_id"));
+    if (!declarations.length) return failure;
+    for (const node of declarations) {
+      const spec = projectProperty(node.properties.material_id, normalized.schema, charge);
+      if (forbiddenIdentity(spec, normalized.schema, charge)) return failure;
+      node.properties.material_id = true;
+    }
+    const checked = normalize(typeof schema === "boolean" ? schema : { ...schema, $schema: [...dialects].find(([, value]) => value === normalized.dialect)![0] });
+    return validate(checked.schema, checked.dialect, { material_id: null }) ? failure : null;
+  } catch { return failure; }
 }
 
 /** Full actual body validation immediately before a paid request. */
