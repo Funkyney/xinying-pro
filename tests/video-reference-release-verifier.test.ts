@@ -69,29 +69,40 @@ describe("exact 1.0.11 reference-video release package acceptance", () => {
     expect(fixture).not.toContain('load("main/main.js")'); expect(fixture).not.toContain('load("core/service.js")');
   });
   it.each([
-    { label: "Windows 8.3 temporary path", api: path.win32,
+    { label: "Windows 8.3 temporary path", platform: "win32", api: path.win32,
       temporary: "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\xinying-video-reference-release-alias",
       canonical: "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\xinying-video-reference-release-alias" },
-    { label: "linked temporary parent", api: path.posix,
+    { label: "linked temporary parent", platform: "darwin", api: path.posix,
       temporary: "/tmp/xinying-video-reference-release-alias",
       canonical: "/private/tmp/xinying-video-reference-release-real" },
-  ])("canonicalizes $label before creating the root, retaining exact source containment", ({ api, temporary, canonical }) => {
+  ])("canonicalizes $label before creating the root, retaining exact source containment", ({ platform, api, temporary, canonical }) => {
+    const selector = fixture.split("\n").find(line => line.includes('const realpath = process.platform === "win32"'))!;
     const initializer = fixture.split("\n").find(line => line.includes("const root = path.join("))!;
     const guard = fixture.split("\n").find(line => line.includes("for (const file of files) assert.equal(path.dirname(file), root);"))!;
-    expect(initializer).toContain("fs.realpathSync(temporary)"); expect(guard).toBeTruthy();
+    expect(selector).toContain("fs.realpathSync.native : fs.realpathSync");
+    expect(initializer).toContain("realpath(temporary)"); expect(guard).toBeTruthy();
     const expectedRoot = api.join(canonical, "synthetic-files");
     const run = (initialization: string, file = api.join(expectedRoot, "synthetic-reference.mp4")) => {
       const calls: string[] = [];
-      vm.runInNewContext(`${initialization}\n${guard}`, { assert, path: api, temporary, files: [file], fs: {
-        realpathSync: (selected: string) => { assert.equal(selected, temporary); calls.push("canonicalize-existing-parent"); return canonical; },
+      const ordinary = (selected: string) => {
+        assert.equal(selected, temporary); calls.push("regular-canonicalize-parent");
+        return platform === "win32" ? selected : canonical;
+      };
+      ordinary.native = (selected: string) => { assert.equal(selected, temporary); calls.push("native-canonicalize-parent"); return canonical; };
+      vm.runInNewContext(`${selector}\n${initialization}\n${guard}`, { assert, path: api, process: { platform }, temporary, files: [file], fs: {
+        realpathSync: ordinary,
         mkdirSync: (selected: string) => { assert.equal(selected, expectedRoot); calls.push("create-canonical-owned-root"); },
       } }, { timeout: 1000 });
       return calls;
     };
-    expect(run(initializer)).toEqual(["canonicalize-existing-parent", "create-canonical-owned-root"]);
-    // Keep a meaningful failing former-implementation control and reject a
-    // different directory; this is not a case-folded or weakened path guard.
-    expect(() => run(initializer.replace("fs.realpathSync(temporary)", "temporary"))).toThrow();
+    const expectedCalls = [platform === "win32" ? "native-canonicalize-parent" : "regular-canonicalize-parent", "create-canonical-owned-root"];
+    expect(run(initializer)).toEqual(expectedCalls);
+    // Both former Windows implementations must fail when JS realpath leaves
+    // a short name intact. POSIX deliberately retains its ordinary resolver.
+    expect(() => run(initializer.replace("realpath(temporary)", "temporary"))).toThrow();
+    const previousRegular = initializer.replace("realpath(temporary)", "fs.realpathSync(temporary)");
+    if (platform === "win32") expect(() => run(previousRegular)).toThrow();
+    else expect(run(previousRegular)).toEqual(expectedCalls);
     expect(() => run(initializer, api.join(canonical, "synthetic-files-other", "synthetic-reference.mp4"))).toThrow();
   });
   it("carries forward protocol, semver and the unchanged material-library acceptance", () => {
@@ -109,6 +120,8 @@ describe("exact 1.0.11 reference-video release package acceptance", () => {
     expect(fixture).toContain("global.fetch = denyNetwork;"); expect(fixture).toContain("net.Socket.prototype.connect = denyNetwork;");
     expect(fixture).toContain('require("node:worker_threads").Worker = class'); expect(fixture).toContain("(?:main|ipc-handlers)");
     expect(fixture).toContain('SELECT count(*) AS count FROM jobs');
+    expect(fixture).toContain('assert.equal(realpath(process.cwd()), realpath(temporary));');
+    expect(fixture).toContain('path.basename(realpath(temporary)).startsWith("xinying-video-reference-release-")');
   });
   it("never accepts a false, wrong-version or side-effectful native report", () => {
     const report = { ok: true, packagedVersion: "1.0.11", electronVersion: "43.9.2", actualPackagedAsarModules: true,
@@ -144,12 +157,27 @@ describe.skipIf(process.platform !== "win32")("current code in an owned minimal 
     fs.rmSync(temporary, { recursive: true, force: true });
   });
   it("runs all six permission/reference checks with actual ASAR code and SQLite, without main/profile/network or real review", async () => {
-    const result = await promisify(execFile)(electron, [path.join(root, "scripts/fixtures/video-reference-release-20261218.cjs"), archive, temporary, "1.0.11"],
-      { cwd: temporary, env: releaseProbeEnvironment(temporary), windowsHide: true, timeout: 90_000, maxBuffer: 1024 * 1024 });
+    // Read an existing 8.3 spelling of this owned directory only. The parent
+    // cmd process cannot mutate files; the fixture itself still forbids all
+    // subprocesses. Volumes without short names execute every check as well.
+    expect(temporary).not.toMatch(/["%!\r\n]/);
+    expect(path.basename(temporary)).toMatch(/^xinying-video-reference-release-/);
+    const system = process.env.SystemRoot ?? process.env.WINDIR;
+    expect(system && path.isAbsolute(system)).toBe(true);
+    const command = path.join(system!, "System32", "cmd.exe");
+    const alias = await promisify(execFile)(command, ["/d", "/c", `for %I in ("${temporary}") do @echo %~sI`],
+      { cwd: temporary, env: releaseProbeEnvironment(temporary), windowsHide: true, windowsVerbatimArguments: true, timeout: 10_000, maxBuffer: 16 * 1024 });
+    const shortTemporary = alias.stdout.trim();
+    expect(path.isAbsolute(shortTemporary)).toBe(true); expect(shortTemporary).not.toMatch(/["\r\n]/);
+    expect(fs.realpathSync.native(shortTemporary)).toBe(fs.realpathSync.native(temporary));
+    const actualAliasExercised = shortTemporary !== temporary;
+    const result = await promisify(execFile)(electron, [path.join(root, "scripts/fixtures/video-reference-release-20261218.cjs"), archive, shortTemporary, "1.0.11"],
+      { cwd: shortTemporary, env: releaseProbeEnvironment(shortTemporary), windowsHide: true, timeout: 90_000, maxBuffer: 1024 * 1024 });
     const report = JSON.parse(result.stdout.trim()); assertReleaseProbeReport(report, "43.9.2");
     expect(report).toMatchObject({ kind: "video-reference-release-packaged-module-acceptance", syntheticSQLite: true, sqliteOpenedAndReopened: true,
       syntheticReviewIntentCount: 1, realOfficialReviewTested: false, actualOfficialReviewApproved: false, workers: 0, portraitRegistrations: 0 });
     expect(report.checks).toHaveLength(6);
+    console.info(JSON.stringify({ ownedNativeProbe: true, actualAliasExercised, windowsNativeCanonicalizationUsed: true }));
   }, 120_000);
 });
 

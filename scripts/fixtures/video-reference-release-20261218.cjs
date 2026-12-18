@@ -13,8 +13,9 @@ const https = require("node:https");
   assert.equal(process.argv.slice(2).length, 3); assert.equal(expectedVersion, "1.0.11");
   for (const file of [archive, temporary]) assert(path.isAbsolute(file));
   assert.equal(path.basename(archive), "app.asar");
-  assert.equal(fs.realpathSync(process.cwd()), fs.realpathSync(temporary));
-  assert(path.basename(temporary).startsWith("xinying-video-reference-release-"));
+  const realpath = process.platform === "win32" ? fs.realpathSync.native : fs.realpathSync;
+  assert.equal(realpath(process.cwd()), realpath(temporary));
+  assert(path.basename(realpath(temporary)).startsWith("xinying-video-reference-release-"));
   const calls = { network: 0, subprocesses: 0, workers: 0 };
   const denyNetwork = () => { calls.network++; throw Error("Synthetic release probe forbids network"); };
   global.fetch = denyNetwork;
@@ -40,7 +41,7 @@ const https = require("node:https");
   for (const fn of [XinyingDatabase, AiStore, AiWorkspaceService, AiFullAccessController, AiGenerationPlanService]) assert.equal(typeof fn, "function");
   // generationSource resolves Windows short names and linked temp parents.
   // Canonicalize the existing parent before creating this exact owned root.
-  const root = path.join(fs.realpathSync(temporary), "synthetic-files"); fs.mkdirSync(root);
+  const root = path.join(realpath(temporary), "synthetic-files"); fs.mkdirSync(root);
   const video = path.join(root, "synthetic-reference.mp4"); fs.writeFileSync(video, "inert synthetic bytes; not decoded or uploaded");
   const databaseFile = path.join(temporary, "synthetic-video-reference.sqlite3"); assert(!fs.existsSync(databaseFile));
   const database = new XinyingDatabase(databaseFile);
