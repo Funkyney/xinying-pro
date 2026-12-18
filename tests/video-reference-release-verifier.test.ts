@@ -68,6 +68,32 @@ describe("exact 1.0.11 reference-video release package acceptance", () => {
     expect(fixture).toContain('await workspace?.drainPending(); database.close();');
     expect(fixture).not.toContain('load("main/main.js")'); expect(fixture).not.toContain('load("core/service.js")');
   });
+  it.each([
+    { label: "Windows 8.3 temporary path", api: path.win32,
+      temporary: "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\xinying-video-reference-release-alias",
+      canonical: "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\xinying-video-reference-release-alias" },
+    { label: "linked temporary parent", api: path.posix,
+      temporary: "/tmp/xinying-video-reference-release-alias",
+      canonical: "/private/tmp/xinying-video-reference-release-real" },
+  ])("canonicalizes $label before creating the root, retaining exact source containment", ({ api, temporary, canonical }) => {
+    const initializer = fixture.split("\n").find(line => line.includes("const root = path.join("))!;
+    const guard = fixture.split("\n").find(line => line.includes("for (const file of files) assert.equal(path.dirname(file), root);"))!;
+    expect(initializer).toContain("fs.realpathSync(temporary)"); expect(guard).toBeTruthy();
+    const expectedRoot = api.join(canonical, "synthetic-files");
+    const run = (initialization: string, file = api.join(expectedRoot, "synthetic-reference.mp4")) => {
+      const calls: string[] = [];
+      vm.runInNewContext(`${initialization}\n${guard}`, { assert, path: api, temporary, files: [file], fs: {
+        realpathSync: (selected: string) => { assert.equal(selected, temporary); calls.push("canonicalize-existing-parent"); return canonical; },
+        mkdirSync: (selected: string) => { assert.equal(selected, expectedRoot); calls.push("create-canonical-owned-root"); },
+      } }, { timeout: 1000 });
+      return calls;
+    };
+    expect(run(initializer)).toEqual(["canonicalize-existing-parent", "create-canonical-owned-root"]);
+    // Keep a meaningful failing former-implementation control and reject a
+    // different directory; this is not a case-folded or weakened path guard.
+    expect(() => run(initializer.replace("fs.realpathSync(temporary)", "temporary"))).toThrow();
+    expect(() => run(initializer, api.join(canonical, "synthetic-files-other", "synthetic-reference.mp4"))).toThrow();
+  });
   it("carries forward protocol, semver and the unchanged material-library acceptance", () => {
     expect(runner).toContain("verifyReleaseSemverPackages(archive)");
     expect(runner).toContain('"scripts/fixtures/current-packaged-material-library.cjs", [path.join(repository, "tests/fixtures/official-material-list-20261216.json")');

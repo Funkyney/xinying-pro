@@ -15,7 +15,7 @@ const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
 export const expectedReleaseVersion = "1.0.11";
 export const releaseEvidence = Object.freeze({ ...historicalEvidence,
   "scripts/fixtures/video-reference-material-detail-release-20261218.cjs": "c7a9ccc10631c98c32769614c5ba910af02591792f332e751de2c8d38b34f2dc",
-  "scripts/fixtures/video-reference-release-20261218.cjs": "0fa4509e0bf13ccb5eb418d4bd8a60ab5610988c99067e54d2d14507dd89ec74",
+  "scripts/fixtures/video-reference-release-20261218.cjs": "f0df219423ad708259b91b621cc6d2bfaa8134627008257d4b2c1c75cd7bc67c",
 });
 export const videoReferenceCompiledFiles = Object.freeze(["main/ai/full-access", "main/ai/generation-plan", "main/ai/ipc", "shared/ai-access"]
   .flatMap(name => [".js", ".js.map"].map(extension => `dist-electron/${name}${extension}`)).sort());

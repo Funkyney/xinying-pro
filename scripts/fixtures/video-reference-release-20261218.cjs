@@ -38,7 +38,9 @@ const https = require("node:https");
   const { projectGenerationTarget } = load("main/ai/generation-target.js");
   const { hasAiFullAccess } = load("shared/ai-access.js");
   for (const fn of [XinyingDatabase, AiStore, AiWorkspaceService, AiFullAccessController, AiGenerationPlanService]) assert.equal(typeof fn, "function");
-  const root = path.join(temporary, "synthetic-files"); fs.mkdirSync(root);
+  // generationSource resolves Windows short names and linked temp parents.
+  // Canonicalize the existing parent before creating this exact owned root.
+  const root = path.join(fs.realpathSync(temporary), "synthetic-files"); fs.mkdirSync(root);
   const video = path.join(root, "synthetic-reference.mp4"); fs.writeFileSync(video, "inert synthetic bytes; not decoded or uploaded");
   const databaseFile = path.join(temporary, "synthetic-video-reference.sqlite3"); assert(!fs.existsSync(databaseFile));
   const database = new XinyingDatabase(databaseFile);
