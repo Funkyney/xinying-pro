@@ -1,0 +1,356 @@
+{
+  "api_code": "task_status_query",
+  "api_name": "任务状态",
+  "api_type": "query",
+  "http_method": "POST",
+  "operation": "query",
+  "description": "查询任务状态与完整结果，支持一次查多个。**所有异步任务统一用本接口**：generation_submit / chat_submit / audio_submit 返回的 task_id，以及素材上传、ASR、视频导出、剪映导出等其它入口建的任务都可以。入参 project_id（提交任务时用的项目）+ task_ids（1~100 个）；返回 data 是列表，与 task_ids 一一对应、顺序一致，某个任务查不到 / 无权限 / 出错时只有那一项带 error，不影响其余。每项只返回**有值**的字段（值为 null / 空串 / 空块的键不出现，别按固定键集解析）：status（SUCCESS / FAIL 才是终态，其余都还在进行中，继续等待）、task_type、completed_at（仅终态才有）、result（子任务完整产出；对话任务是模型完整响应）、artifacts（图片 / 视频生成类的产物：url、media_type、时长宽高、state=ready|pending|failed；无产物时不返回）、error（失败原因，{code, message}，message 是归一后的话术、不含平台内部原文；认不出的原因给通用话术，请据 status 与 task_id 排查或联系支持）、input_params（提交时的入参快照，便于上下文丢失后恢复），以及 data（该任务类型特有的数据，如导出任务的 data.output_video、音频任务的 cdn_url 等）。内部扩展信息 ext_info 不返回。Seedance 2.5 样片任务另返回 event_id / is_draft / current_draft_valid：current_draft_valid=true 时，把该 event_id 作为 generation_submit 的 original_event_id 并传 is_final_from_draft=true，即可转 1080p 正式片。task_type 暂不支持解析详情时 error.code=unsupported_task_type，仍可据 status 判断是否结束。",
+  "request_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "project_id": {
+        "description": "项目ID：提交任务时用的那个 project_id（任务归属校验）",
+        "minLength": 1,
+        "type": "string"
+      },
+      "task_ids": {
+        "description": "要查询的任务 id 列表（1~100 个，取自各提交入口返回的 task_id）；返回的 data 与它一一对应、顺序一致",
+        "items": {
+          "type": "integer"
+        },
+        "maxItems": 100,
+        "minItems": 1,
+        "type": "array"
+      }
+    },
+    "required": [
+      "project_id",
+      "task_ids"
+    ],
+    "type": "object"
+  },
+  "response_schema": {
+    "type": "object",
+    "properties": {
+      "code": {
+        "type": "integer"
+      },
+      "status": {
+        "type": "string"
+      },
+      "message": {
+        "type": "string"
+      },
+      "data": {
+        "type": "array",
+        "description": "与请求 task_ids 一一对应、顺序一致；查不到 / 无权限 / 出错的那一项带 error，不影响其余项",
+        "items": {
+          "description": "只返回有值的字段：值为 null / 空串 / 空块的键不出现，别按固定键集解析",
+          "properties": {
+            "input_params": {
+              "anyOf": [
+                {
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "输入参数"
+            },
+            "result": {
+              "anyOf": [
+                {
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "结果"
+            },
+            "err_msg": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "错误信息"
+            },
+            "data": {
+              "anyOf": [
+                {
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "子任务特有数据"
+            },
+            "status": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "任务状态"
+            },
+            "task_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "任务ID"
+            },
+            "artifacts": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/Artifact"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "对客归一产物列表(img2video / txt2img)"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TaskError"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "对客二元错误(归一 message + code)"
+            },
+            "completed_at": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "任务完成时刻(ISO-UTC 带 Z),仅终态且 end_time 非空时有值"
+            },
+            "task_type": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "任务类型"
+            },
+            "event_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "该任务对应的会话生成事件 id（int，AvpEvent 自增主键，非 avp_event_id UUID）。仅兼容旧转正路径：样片创建时落过会话事件才有值；转正式片推荐用本记录 task_id 作为 original_task_id，不依赖本字段"
+            },
+            "is_draft": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "是否 Seedance 2.5 样片任务；非样片任务为 null"
+            },
+            "current_draft_valid": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "样片是否仍在 7 天有效期内（仅样片任务有值，非样片为 null）。为 true 时可用本记录 task_id 作为 generation_submit 的 original_task_id（配合 is_final_from_draft=true）生成 1080p 正式片，不依赖会话事件"
+            }
+          },
+          "type": "object"
+        }
+      }
+    },
+    "$defs": {
+      "Artifact": {
+        "description": "对客产物（ADR-0006 (A) 归一层输出）。键集/规格键名/state 值域为**冻结契约**——\n网关对客透传，改名破坏跨服务约定（见 src/services/generation/artifact.py）。\n`material_id` 只到网关（[[artifact handle]] 分层，网关 (B) 再剥离），`url` 为下载链、可空串、与 handle 分离。",
+        "properties": {
+          "material_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "产物素材ID(仅至网关,用于审计;外部交付物由网关剥离)"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "下载链(可空串,非稳定标识;空时经 state 消歧)"
+          },
+          "media_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "媒体类型 video/image/audio"
+          },
+          "duration": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "规格:时长"
+          },
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "规格:宽"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "规格:高"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "规格:格式"
+          },
+          "state": {
+            "description": "产物级态,值域钉死 ready|pending|failed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
+      "TaskError": {
+        "description": "对客错误结构。`message` 为归一后人类可读话术(永不为供应商原文);\n`code` 值域 content_policy|not_found|unknown|unsupported_task_type\n(not_found 表示任务不存在或无权访问；unsupported_task_type 为 envelope 层信号:task_type 未命中 task/detail 分派链,见 issue 09);\n`upstream_code` 为可选的脱敏上游错误码（仅当命中安全白名单模式时返回，不含内部主机/路径/密钥/堆栈）。",
+        "properties": {
+          "code": {
+            "description": "错误码,值域 content_policy|not_found|unknown|unsupported_task_type",
+            "type": "string"
+          },
+          "message": {
+            "description": "归一后的人类可读错误话术",
+            "type": "string"
+          },
+          "upstream_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "可选：脱敏后的上游错误码（如 DurationOutOfRange / HTTP_429 / InvalidParameter），不含内部信息"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      }
+    }
+  },
+  "depends_on": [],
+  "poll_query_api": null,
+  "success_condition": null,
+  "async_mode": "sync",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "spec_version": "capabilities-v1",
+  "status": "active"
+}

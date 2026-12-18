@@ -1,0 +1,183 @@
+{
+  "api_code": "portrait_register",
+  "api_name": "虚拟人像-注册",
+  "api_type": "exec",
+  "http_method": "POST",
+  "operation": "create",
+  "description": "注册虚拟人像资产：每个素材 × 应用范围（seedance 国内 / seedance_overseas 海外，两库不互通）建一条 reviewing 占位人像与一条异步注册任务，返回 portrait_id 与 base_task_id；用 task_status_query 轮询任务，SUCCESS 时人像变为 active（失败原因可在人像上看到）。display_name / gender / age_range / region 必须显式传（本入口不做 AI 自动打标）；agreement_confirmed 必须为 true，且只能由用户本人确认后传入。真人人像（活体认证素材组）不在本入口，仍走 V1 的 liveness_face 接口。",
+  "request_schema": {
+    "$defs": {
+      "PortraitRegisterItem": {
+        "additionalProperties": false,
+        "properties": {
+          "material_id": {
+            "description": "素材ID（图片 / 视频 / 音频）",
+            "type": "integer"
+          },
+          "display_name": {
+            "description": "人像展示名（必填；本入口不做 AI 自动打标）",
+            "minLength": 1,
+            "type": "string"
+          },
+          "gender": {
+            "description": "性别 code，必填且须为合法枚举：male / female / other",
+            "type": "string"
+          },
+          "age_range": {
+            "description": "年龄段 code，必填且须为合法枚举：child / teenager / young_adult / middle_aged / senior",
+            "type": "string"
+          },
+          "region": {
+            "description": "人种 code，必填且须为合法枚举：east_asian / southeast_asian / south_asian / central_asian / middle_eastern_north_african / white_western_european / white_eastern_european / black_african / hispanic_latino / pacific_islander / other",
+            "type": "string"
+          },
+          "second_start": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "视频人像裁剪起点（秒，仅 Video）"
+          },
+          "second_end": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "视频人像裁剪终点（秒，仅 Video）"
+          }
+        },
+        "required": [
+          "material_id",
+          "display_name",
+          "gender",
+          "age_range",
+          "region"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "project_id": {
+        "description": "项目ID",
+        "minLength": 1,
+        "type": "string"
+      },
+      "items": {
+        "description": "要注册的素材列表",
+        "items": {
+          "$ref": "#/$defs/PortraitRegisterItem"
+        },
+        "maxItems": 20,
+        "minItems": 1,
+        "type": "array"
+      },
+      "owner_type": {
+        "default": "team",
+        "description": "归属类型：team / user",
+        "type": "string"
+      },
+      "team_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "归属团队ID（owner_type=team 时可省略，按 project_id 反查）"
+      },
+      "application_scope_list": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "应用范围：seedance=国内库 / seedance_overseas=海外库；不传默认 [seedance]；两个库不互通"
+      },
+      "agreement_confirmed": {
+        "default": false,
+        "description": "已由用户本人确认《虚拟人像素材合规承诺与授权确认书》；必须为 true，agent 不得代填",
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "project_id",
+      "items"
+    ],
+    "type": "object"
+  },
+  "response_schema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "portrait_id": {
+              "type": "string",
+              "description": "占位人像ID（reviewing）"
+            },
+            "display_name": {
+              "type": "string"
+            },
+            "base_task_id": {
+              "type": "integer",
+              "description": "注册任务ID，用 task_status_query 轮询"
+            },
+            "liveness_status": {
+              "type": "string",
+              "description": "审核状态，创建时为 reviewing"
+            },
+            "application_scope": {
+              "type": "string",
+              "description": "seedance / seedance_overseas"
+            }
+          }
+        },
+        "description": "与「素材 × 应用范围」一一对应"
+      }
+    },
+    "required": [
+      "items"
+    ]
+  },
+  "depends_on": [],
+  "poll_query_api": "task_status_query",
+  "success_condition": null,
+  "async_mode": "wait_result",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true
+  },
+  "spec_version": "capabilities-v1",
+  "status": "active",
+  "callback_enabled": false,
+  "wait_result_hint": {
+    "query_api_code": "task_status_query",
+    "completion_config": {},
+    "message": "异步结果用 blue_exec_api 调 query_api_code 反复查询，按 completion_config 判断是否完成；同批任务可一次传多个 calls。任务提交成功不代表任务已完成，平台不会主动唤醒当前宿主。宿主自带本地等待器时可直接使用，不改变上述查询方式。未提供查询 API 或完成条件时可查接口文档及 Skill。"
+  }
+}

@@ -7,6 +7,8 @@ bundled-skills/** -text -whitespace
 /package-lock.json -text
 /scripts/** -text
 /scripts/qa/** -text
+/.github/workflows/ci.yml -text
+/.github/workflows/release.yml -text
 /scripts/floating-ui-baseline.mjs -text
 /scripts/ui-liquid-baseline.mjs -text
 # The portable startup proof pins this source byte-for-byte; keep Git's
@@ -28,3 +30,5 @@ bundled-skills/** -text -whitespace
 /tests/fixtures/official-portrait-delete-20261217.json -text
 /tests/fixtures/material-detail-semver-security-before-20261217.json -text
 /tests/fixtures/video-reference-permission-before-20261218.json -text
+/tests/fixtures/model-compatibility-before-20261218.json -text
+/tests/fixtures/official-*-20261218.json -text

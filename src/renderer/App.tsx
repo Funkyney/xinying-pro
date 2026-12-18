@@ -86,7 +86,7 @@ import type {
   TypeSafeSettingsStatus,
 } from "../shared/contracts";
 import { generationModelProfiles, modelAspectRatios, modelProfile, resolutionLabel, XINYING_MODEL_PROFILES } from "../shared/model-profiles";
-import { generationOptions, nativeImageAuditEnabled } from "../shared/generation-options";
+import { generationOptions, modelGenerationControlDefaults, nativeImageAuditEnabled } from "../shared/generation-options";
 import { imageBackgroundLabel } from "../shared/image-background";
 import { imageOutputFormatLabel } from "../shared/image-output-format";
 import { ImageOutputFormatControl } from "./components/ImageOutputFormatControl";
@@ -1021,6 +1021,7 @@ export function StudioPage({ project, platformProjectName, conversationHost, onC
   const chooseModel = (modelName: string) => {
     const nextProfile = modelProfile(modelName);
     setDraft((current) => {
+      if (current.modelName === modelName) return current;
       if (!nextProfile) return { ...current, modelName };
       const nextMode = current.mode && nextProfile.modes.includes(current.mode) ? current.mode : nextProfile.modes[0];
       const nextResolution = nextProfile.parameterSupport?.resolution === false ? current.resolution : nextProfile.outputKind === "image" ? (nextProfile.resolutions.includes(current.resolution ?? "") ? current.resolution! : nextProfile.resolutions[0]) : !current.resolution || current.resolution === "auto" || nextProfile.resolutions.includes(current.resolution)
@@ -1033,8 +1034,8 @@ export function StudioPage({ project, platformProjectName, conversationHost, onC
         resolution: nextResolution,
         duration: current.duration ?? project.duration,
         videoFormat: nextProfile.videoFormats.includes(current.videoFormat ?? "mp4") ? (current.videoFormat ?? "mp4") : nextProfile.videoFormats[0],
-        networkEnabled: nextProfile.networkSearchSupported ? (current.networkEnabled ?? true) : false,
-        ...generationOptions({ modelName, autoPortraitAudit: current.autoPortraitAudit }),
+        ...generationOptions({ modelName }),
+        ...modelGenerationControlDefaults(modelName),
       };
     });
   };
@@ -1806,13 +1807,13 @@ function ResultsPage({ results, projects, libraryProject, libraryProjects, onSel
             {!imageReuse && <AdvancedGenerationControls value={reuseDraft} onChange={(next) => setReuseDraft((current) => current ? ({ ...current, ...next }) : current)} />}
             <label>{imageReuse ? "图片模型" : "模型"}<select aria-label={imageReuse ? "图片模型" : "模型"} value={reuseDraft.modelName} onChange={(event) => {
               const profile = modelProfile(event.target.value);
-              setReuseDraft((current) => current && (imageReuse ? { ...current, modelName: event.target.value } : {
+              setReuseDraft((current) => !current || current.modelName === event.target.value ? current : (imageReuse ? { ...current, modelName: event.target.value, ...modelGenerationControlDefaults(event.target.value) } : {
                 ...current, modelName: event.target.value, mode: profile?.modes.includes(current.mode) ? current.mode : (profile?.modes[0] ?? current.mode),
                 aspectRatio: profile?.aspectRatios.includes(current.aspectRatio) ? current.aspectRatio : (profile?.aspectRatios[0] ?? current.aspectRatio),
                 resolution: current.resolution === "auto" || profile?.resolutions.includes(current.resolution) ? current.resolution : "auto",
                 duration: current.duration,
                 videoFormat: profile?.videoFormats.includes(current.videoFormat) ? current.videoFormat : (profile?.videoFormats[0] ?? "mp4"),
-                networkEnabled: profile?.networkSearchSupported ? current.networkEnabled : false, ...generationOptions({ modelName: event.target.value, autoPortraitAudit: current.autoPortraitAudit }),
+                ...generationOptions({ modelName: event.target.value }), ...modelGenerationControlDefaults(event.target.value),
               }));
             }}>{!generationModelProfiles().some(item => item.name === reuseDraft.modelName) && <option value={reuseDraft.modelName} disabled>{reuseDraft.modelName} · 原选择保留</option>}{generationModelProfiles().filter(profile => imageReuse ? profile.outputKind === "image" : profile.outputKind !== "image").map((profile) => <option key={profile.name} value={profile.name} disabled={generationModelDisabled(profile.name)}>{profile.name}{generationModelSuffix(profile.name)}</option>)}</select></label>
             {!imageReuse && <label>模式<select value={reuseDraft.mode} onChange={(event) => setReuseDraft((current) => current && ({ ...current, mode: event.target.value as Project["mode"] }))}>{(reuseProfile?.modes ?? [reuseDraft.mode]).map((mode) => <option key={mode} value={mode}>{modeLabels[mode]}</option>)}</select></label>}

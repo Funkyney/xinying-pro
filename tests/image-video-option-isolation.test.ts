@@ -25,10 +25,11 @@ describe("output-kind option isolation, not historical snapshot rewriting", () =
     expect(video).toEqual(before);
   });
 
-  it("clears only inherited video flags for an explicit image output without changing other options", () => {
+  it("uses destination-model controls for an explicit image output without changing prompt inspiration", () => {
     const before = structuredClone(video), patch = { mode: "image-generation" as const, modelName: "Seedream 5.5" };
     expect(resolveGenerationOptionsForOutput(video, patch)).toEqual({ supported: true, options: {
-      autoPortraitAudit: false, promptOptimizer: true, draftMode: false, smartBalance: false, inspiration: { camera: "static" },
+      autoPortraitAudit: false, promptOptimizer: false, draftMode: false, smartBalance: false, audioEnabled: false, networkEnabled: false,
+      inspiration: { camera: "static" },
     } });
     expect(video).toEqual(before); expect(patch).toEqual({ mode: "image-generation", modelName: "Seedream 5.5" });
   });
@@ -44,8 +45,8 @@ describe("output-kind option isolation, not historical snapshot rewriting", () =
     expect(resolveGenerationOptionsForOutput({ ...video, draftMode: false }, {})).toMatchObject({ supported: true, options: { draftMode: false, smartBalance: true } });
   });
 
-  it("does not infer an image mode merely because a model name changed", () => {
-    expect(resolveGenerationOptionsForOutput(video, { modelName: "Seedream 5.5" })).toMatchObject({ supported: true, options: { draftMode: true } });
+  it("does not retain the previous model's draft switch when a model name changed", () => {
+    expect(resolveGenerationOptionsForOutput(video, { modelName: "Seedream 5.5" })).toMatchObject({ supported: true, options: { draftMode: false } });
   });
 });
 
@@ -82,7 +83,7 @@ describe("video draft to image plan: real isolated SQLite save/apply/job snapsho
     const before = core.getProject(projectId), input = image();
     const saved = plans.save(conversationId, input, 0);
     expect(saved.manifest.settings).toMatchObject({ mode: "image-generation", modelName: "Seedream 5.5", resolution: "2K", aspectRatio: "16:9",
-      draftMode: false, smartBalance: false, autoPortraitAudit: false, promptOptimizer: true, networkEnabled: true });
+      draftMode: false, smartBalance: false, autoPortraitAudit: false, promptOptimizer: false, networkEnabled: false });
     expect(saved.manifest.prompt).toBe(input.prompt); expect(saved.target.sessionId).toBe("synthetic-session");
     expect(core.getProject(projectId)).toEqual(before); expect(store.generationPlan(conversationId)).toEqual(saved); expect(core.listJobs()).toEqual([]);
     const edited = plans.save(conversationId, { ...image(), prompt: "只改提示词，不再重复手写开关" }, saved.revision);
@@ -108,12 +109,12 @@ describe("video draft to image plan: real isolated SQLite save/apply/job snapsho
     expect(core.listJobs()).toEqual([]);
   });
 
-  it("isolates the manual workbench update without changing network, audit, optimization or identity settings", () => {
+  it("isolates the manual model switch controls without changing identity settings", () => {
     core.updateProject(projectId, { draftMode: false, smartBalance: true, resolution: "1080p" });
     const before = core.getProject(projectId);
     const next = core.updateProject(projectId, { mode: "image-generation", modelName: "Seedream 5.5", resolution: "2K" });
     expect(next).toMatchObject({ mode: "image-generation", resolution: "2K", draftMode: false, smartBalance: false,
-      networkEnabled: before.networkEnabled, autoPortraitAudit: before.autoPortraitAudit, promptOptimizer: before.promptOptimizer,
+      networkEnabled: false, autoPortraitAudit: false, promptOptimizer: false,
       platformUrl: before.platformUrl, platformProjectId: before.platformProjectId, platformWorkspaceId: before.platformWorkspaceId });
     expect(core.listJobs()).toEqual([]);
   });

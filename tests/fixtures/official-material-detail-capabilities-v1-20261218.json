@@ -1,0 +1,100 @@
+{
+  "api_code": "material_detail",
+  "api_name": "素材详情",
+  "api_type": "query",
+  "http_method": "POST",
+  "operation": "query",
+  "description": "按 material_id 查询单个素材：名称、类型、可直接播放/下载的 cdn_url、封面图/雪碧图、AI 标签、规范化后的 source_info，以及是否 AI 生成（is_ai_generated）与生成参数快照（task_create_parmas，AI 生成且能反查到生成事件时才有）。ID 来自 material_list / material_upload 的返回。",
+  "request_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "material_id": {
+        "description": "素材ID（来自 material_list / material_upload 的返回）",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "material_id"
+    ],
+    "type": "object"
+  },
+  "response_schema": {
+    "type": "object",
+    "description": "只返回有值的字段（空串 / null 不出现）；原始 source_info 不透传，规格平铺为 duration/width/height/format",
+    "properties": {
+      "material_id": {
+        "type": "integer"
+      },
+      "material_name": {
+        "type": "string"
+      },
+      "material_type": {
+        "type": "string",
+        "description": "video / image / audio / document / ai_video / ai_image …"
+      },
+      "material_sub_type": {
+        "type": "string",
+        "description": "素材子类型（如公共音乐的分类），没有时不出现"
+      },
+      "cdn_url": {
+        "type": "string",
+        "description": "可直接播放/下载的 CDN 地址（文档类等可能没有）"
+      },
+      "post_cdn_url": {
+        "type": "string",
+        "description": "视频封面图地址（非视频 / 无封面时不出现）"
+      },
+      "tag_list": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "AI 标签；没有时不出现"
+      },
+      "project_id": {
+        "type": "string"
+      },
+      "duration": {
+        "type": "number",
+        "description": "时长（秒）；来源未提供时不出现"
+      },
+      "width": {
+        "type": "integer",
+        "description": "宽（像素）；来源未提供时不出现"
+      },
+      "height": {
+        "type": "integer",
+        "description": "高（像素）；来源未提供时不出现"
+      },
+      "format": {
+        "type": "string",
+        "description": "格式；来源未提供时不出现"
+      },
+      "is_ai_generated": {
+        "type": "boolean",
+        "description": "是否 AI 生成素材"
+      },
+      "task_create_parmas": {
+        "type": "object",
+        "description": "生成参数快照（仅 is_ai_generated=true 且能反查到生成事件时返回）"
+      }
+    },
+    "required": [
+      "material_id",
+      "material_type",
+      "is_ai_generated"
+    ]
+  },
+  "depends_on": [],
+  "poll_query_api": null,
+  "success_condition": null,
+  "async_mode": "sync",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "spec_version": "capabilities-v1",
+  "status": "active"
+}

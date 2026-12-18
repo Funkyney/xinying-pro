@@ -46,7 +46,7 @@ import type { PublicPortraitPage, PublicPortraitPageInput } from "../../shared/c
 import { officialPortraitRegistration, parseOfficialPortraitCreate, parseOfficialPortraitQuery, type OfficialPortraitReviewItem } from "./portrait-review";
 import { retryOfficialRead } from "./read-retry";
 import { officialPhaseTimer } from "./phase-timing";
-import { officialPortraitAssetValue, officialOrderedMaterialReadbackFailure } from "./portrait-generation";
+import { officialDedicatedPortraitImageVariant, officialOmniImageContentReadback, officialPortraitAssetValue, officialOrderedMaterialReadbackFailure } from "./portrait-generation";
 import { readOfficialToolCatalog } from "./tool-catalog";
 import type { OfficialMcpToolCatalog } from "../../shared/contracts";
 import { planDraftUpgrade, validateDraftUpgradeInput } from "./draft-upgrade";
@@ -56,7 +56,8 @@ import type { GenerationModelCatalogSnapshot } from "../../shared/generation-mod
 import { GenerationModelCatalog, type GenerationModelCatalogScope } from "./generation-model-catalog";
 import { inspectGenerationModelCatalog } from "./generation-model-adapter";
 import { XINYING_MODEL_PROFILES, modelProfile } from "../../shared/model-profiles";
-import { assertNativeMaterialConstraints, fromOfficialMaterialDetailPayloadMetadata, type NativeMaterialMetadata } from "./native-material-constraints";
+import { officialSeedancePortraitScope } from "../../shared/generation-reference-policy";
+import { assertNativeMaterialConstraints, fromVerifiedOfficialCloudMaterialDetail, type NativeMaterialMetadata } from "./native-material-constraints";
 
 type Transport = Pick<OfficialMcpTransport, "callTool" | "reset"> & Partial<Pick<OfficialMcpTransport, "listTools">>;
 type OAuth = Pick<OfficialOAuth, "store" | "connecting" | "connect" | "disconnect" | "accessToken">;
@@ -1933,16 +1934,15 @@ export class OfficialMcpService {
     const selected = materials.filter(item => item.value?.portrait_id);
     const values = new Map<string, JsonObject>();
     if (!selected.length) return values;
-    const scope = new Map([
-      ["doubao-seedance-2-5-260628:reference2video", "seedance"],
-      ["dreamina-seedance-2-5-260628:reference2video", "seedance_overseas"],
-    ]).get(modelVariant);
-    if (!scope) throw new AppError("OFFICIAL_PORTRAIT_SCOPE_UNVERIFIED", "尚未核实所选模型对应的人像授权范围；未上传或提交生成，也未将人像改为普通素材");
+    const scope = officialSeedancePortraitScope(modelVariant);
+    const dedicatedImageAsset = officialDedicatedPortraitImageVariant(modelVariant);
+    if (!scope && !dedicatedImageAsset) throw new AppError("OFFICIAL_PORTRAIT_SCOPE_UNVERIFIED", "尚未核实所选模型对应的人像授权范围；未上传或提交生成，也未将人像改为普通素材");
     const document = await this.apiDocs("portrait_list", context); assertCurrent();
     const verified = new Map<string, string>();
     for (const item of selected) {
       const id = item.value!.portrait_id;
       if (!["image", "video"].includes(item.kind ?? "")) throw new AppError("OFFICIAL_PORTRAIT_BINDING_INVALID", "所选官方人像的媒体类型不明确，未提交生成");
+      if (dedicatedImageAsset && item.kind !== "image") throw new AppError("OFFICIAL_PORTRAIT_BINDING_INVALID", "当前型号仅核实了完整图片角色资产协议，不能将视频人像改装为图片或普通素材");
       if (verified.has(id)) {
         if (verified.get(id) !== item.kind) throw new AppError("OFFICIAL_PORTRAIT_BINDING_INVALID", "同一官方人像编号对应了不同媒体类型，未提交生成");
         continue;
@@ -1950,8 +1950,8 @@ export class OfficialMcpService {
       const records = await readOfficialPortraits({ projectId: context.project_id, document, aroundId: id, assertCurrent,
         query: body => this.api("portrait_list", body, context, assertCurrent) });
       let record = records.find(row => row.id === id);
-      if (!record) record = (await this.registeredPortraitRecord(context, id, item.kind!, assertCurrent)).record;
-      if (!record?.active || record.kind !== item.kind || record.applicationScope !== scope) {
+      if (!record && scope) record = (await this.registeredPortraitRecord(context, id, item.kind!, assertCurrent)).record;
+      if (!record?.active || record.kind !== item.kind || scope && record.applicationScope !== scope) {
         throw new AppError("OFFICIAL_PORTRAIT_NOT_ACTIVE", "所选人像已不可用、仍在审核、媒体类型不符或不属于当前模型授权范围；原方案保留，未自动重新授权或提交生成");
       }
       verified.set(id, item.kind!);
@@ -2133,7 +2133,10 @@ export class OfficialMcpService {
       // material IDs. Validate their exact slot against the original schema;
       // never infer source_asset_id from a thumbnail filename.
       const portraitValues = await this.verifyGenerationPortraits(context, plan.body.model_variant, plan.materials, assertCurrent);
-      const resolvedMaterials = plan.materials.map(item => ({ ...item, value: portraitValues.get(item.value?.portrait_id) ?? item.value }));
+      const resolvedMaterials = plan.materials.map(item => {
+        const asset = portraitValues.get(item.value?.portrait_id);
+        return asset ? { ...item, value: asset } : item;
+      });
       const preflightFailure = preflightOfficialRequest(createDoc.request_schema, plan.body, resolvedMaterials);
       if (preflightFailure) return this.decline(job, preflightFailure);
       if (plan.materials.some(item => item.reference)) {
@@ -2155,10 +2158,18 @@ export class OfficialMcpService {
         const failure = officialMaterialDetailContractFailure(document, item.value.material_id, mime);
         if (failure) return this.decline(job, failure);
         const detail = await this.api("material_detail", { material_id: item.value.material_id }, context, assertCurrent); assertCurrent();
-        const payload = resolveOfficialMaterialDetail(document, detail, item.value.material_id, mime);
-        if (dynamicModel && item.kind) materialMetadata.set(item, fromOfficialMaterialDetailPayloadMetadata(payload, item.kind, document));
+        resolveOfficialMaterialDetail(document, detail, item.value.material_id, mime);
+        if (dynamicModel && item.kind) materialMetadata.set(item, fromVerifiedOfficialCloudMaterialDetail(document, detail, item.value.material_id, item.kind));
       }
-      if (dynamicModel) await assertNativeMaterialConstraints(plan.materials, models.find(model => model.model_variant === plan.body.model_variant), assertCurrent, undefined, materialMetadata);
+      if (dynamicModel) {
+        const report = await assertNativeMaterialConstraints(resolvedMaterials, models.find(model => model.model_variant === plan.body.model_variant), assertCurrent, undefined, materialMetadata);
+        if (report.deferredCloudChecks.length) this.service.addJobEvent(job.id, "info", "OFFICIAL_CLOUD_SPEC_SERVER_VALIDATION",
+          "官方已入库素材的编号、媒体类型及已返回规格已核对；当前详情接口不提供字节数／帧率，这两项由官方提交时校验，未伪造数值或宣称本地已验证",
+          { materials: report.deferredCloudChecks });
+        if (report.deferredAssetChecks.length) this.service.addJobEvent(job.id, "info", "OFFICIAL_PORTRAIT_ASSET_PROTOCOL",
+          "已按当前项目核对正式人像资产编号、状态、媒体类型及适用范围；使用官方完整资产协议，资产未公开的规格由服务端校验，未冒充普通上传文件",
+          { materials: report.deferredAssetChecks });
+      }
       const uploadKey = (sha256: string) => `official_upload:${actor}:${context.project_id}:${sha256}`;
       // Check every local audited image before the first upload. Native image
       // models do not inherit Seedance's portrait-library dimension policy.
@@ -2329,6 +2340,8 @@ export class OfficialMcpService {
       // Receipt and observable acceptance are one SQLite commit. A process
       // exit before the worker resumes must not strand an already-paid task in
       // submitting or require the user to submit/recover it again.
+      if (officialOmniImageContentReadback(body, result, "create")) this.service.addJobEvent(job.id, "info", "OFFICIAL_OMNI_IMAGE_CONTENT_READBACK",
+        "官方规范化参考图片 URL 与本轮核实角色图片的内容地址、数量和顺序一致；角色资产编号来自官方素材库核对，未宣称 CREATE 回显了资产编号");
       this.patch(job.id, { officialReceipt: accepted, officialAttempt: { ...returnedAttempt, state: "accepted" } }, {
         status: "running", platformTaskId: `official:${accepted.taskId}`, platformExecutionId: String(accepted.taskId),
         automationStage: "submitted", recoveryState: "none", nextRetryAt: null, lastRecoveryCode: null,
@@ -2368,6 +2381,32 @@ export class OfficialMcpService {
    * arbitrary upstream input or credentials are exposed by this diagnostic. */
   async inspectRejectedReceipt(jobId: string, guard: () => void = () => undefined): Promise<Job | null> {
     return this.readKnownReceipt(jobId, true, guard);
+  }
+
+  /** Restore only an in-memory Omni content-readback proof after restart.
+   * The durable request/digest is never rewritten. An original portrait ID is
+   * mandatory; neither an asset filename, URL nor a name can discover it. */
+  private async reverifiedOmniReadbackBody(context: OfficialContext, attempt: JsonObject, assertCurrent: () => void): Promise<JsonObject> {
+    const body = attempt.body;
+    if (body?.model_variant !== "omnihuman-2.0:img2video" || !Array.isArray(body.image)
+      || !body.image.some((item: JsonObject) => item?.source_asset_id)) return body;
+    const original = body.image[0];
+    const history = Array.isArray(attempt.historyMaterials) ? attempt.historyMaterials.filter((item: JsonObject) => item?.slot === "image") : [];
+    if (body.image.length !== 1 || !original || typeof original !== "object" || Array.isArray(original)
+      || Object.keys(original).length !== 2 || typeof original.source_asset_id !== "string" || typeof original.thumbnail_url !== "string"
+      || history.length !== 1 || history[0].kind !== "image" || typeof history[0].portraitId !== "string"
+      || !/^portrait-[\w-]+$/.test(history[0].portraitId) || history[0].sourceAssetId !== original.source_asset_id) {
+      throw new AppError("OFFICIAL_SUBMISSION_UNKNOWN", "原 OmniHuman 角色来源编号或冻结资产记录不完整，未按名称或图片地址猜测来源；原任务保留，未重新提交");
+    }
+    assertCurrent();
+    const values = await this.verifyGenerationPortraits(context, body.model_variant,
+      [{ slot: "image", kind: "image", value: { portrait_id: history[0].portraitId } }], assertCurrent);
+    assertCurrent();
+    const verified = values.get(history[0].portraitId);
+    if (!verified || verified.source_asset_id !== original.source_asset_id || verified.thumbnail_url !== original.thumbnail_url) {
+      throw new AppError("OFFICIAL_PORTRAIT_BINDING_CHANGED", "原 OmniHuman 角色资产与当前官方记录不一致，未用新图片解释旧任务；原回执保留，未上传或重新提交");
+    }
+    return { ...body, image: [verified] };
   }
 
   private async readKnownReceipt(jobId: string, diagnostic: boolean, guard: () => void): Promise<Job | null> {
@@ -2412,6 +2451,7 @@ export class OfficialMcpService {
       current();
       if (!selected || selected.context_ref !== context.context_ref || selected.project_id !== context.project_id
         || selected.avp_session_id !== context.avp_session_id || selected.mode !== "capability") fail("官方未确认原提交上下文");
+      const readbackBody = diagnostic ? attempt.body : await this.reverifiedOmniReadbackBody(context, attempt, current);
       const document = await this.apiDocs("task_detail", context), body = { project_id: context.project_id, task_ids: [ids.taskId] };
       current();
       const properties = officialRequestProperties(document.request_schema);
@@ -2432,7 +2472,7 @@ export class OfficialMcpService {
       }
       const accepted = verifyOfficialTaskDetailReceipt(detail, context, ids, attempt.body, current);
       if (verifiedOptionReadbackFailure(attempt.requiredReadback ?? {}, detail, "task-detail")
-        || officialOrderedMaterialReadbackFailure(attempt.body, detail, "task-detail")) fail("原任务详情尚未唯一确认所选联网、审核、均衡、格式或素材顺序，原任务号保留");
+        || officialOrderedMaterialReadbackFailure(readbackBody, detail, "task-detail")) fail("原任务详情尚未唯一确认所选联网、审核、均衡、格式或素材顺序，原任务号保留");
       current();
       return this.service.database.transaction(() => {
         current();
@@ -2442,6 +2482,8 @@ export class OfficialMcpService {
           progressLabel: "已按原任务编号找回官方回执，未重新生成", lastCheckedAt: new Date().toISOString(),
         });
         this.service.addJobEvent(jobId, "info", "OFFICIAL_KNOWN_RECEIPT_RECOVERED", "按原 CREATE 已返回的任务编号只读找回回执；Pro 保存创作记录，不要求官网对话卡片，没有上传或重复扣费", { taskId: ids.taskId });
+        if (officialOmniImageContentReadback(readbackBody, detail, "task-detail")) this.service.addJobEvent(jobId, "info", "OFFICIAL_OMNI_IMAGE_CONTENT_READBACK",
+          "按原角色来源编号只读核实资产后，官方参考图片 URL 与原冻结图片内容及顺序一致；未宣称任务详情回显了资产编号，未修改原请求或重新生成");
         return restored;
       });
     } finally { this.busy = false; }

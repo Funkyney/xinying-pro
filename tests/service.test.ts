@@ -571,7 +571,7 @@ describe("XinyingService", () => {
       resolution: "4k", videoFormat: "mov", networkEnabled: true, autoPortraitAudit: true });
     service.updateProject(project.id, { modelName: "Seedance 2.5 全能参考(海外版)" });
     expect(service.getProject(project.id)).toMatchObject({ modelName: "Seedance 2.5 全能参考(海外版)", duration: 30,
-      resolution: "4k", videoFormat: "mov", networkEnabled: true, autoPortraitAudit: true, prompt: project.prompt });
+      resolution: "4k", videoFormat: "mov", networkEnabled: false, autoPortraitAudit: true, prompt: project.prompt });
     const overseasJob = service.submitGeneration(project.id);
     expect(overseasJob.parameters.modelName).toBe("Seedance 2.5 全能参考(海外版)");
     service.updateProject(project.id, { modelName: "Seedance 2.5 全能参考" });

@@ -192,8 +192,8 @@ export function validDynamicModelProfile(value: unknown): value is XinyingModelP
     && (strings(p.aspectRatios) || supported?.aspect === false && emptyList(p.aspectRatios))
     && (strings(p.resolutions) || supported?.resolution === false && emptyList(p.resolutions))
     && strings(p.videoFormats, 2) && p.videoFormats.every(x => x === "mp4" || x === "mov")
-    && Number.isInteger(p.minDuration) && Number.isInteger(p.maxDuration) && p.minDuration >= 1 && p.maxDuration <= 45 && p.minDuration <= p.maxDuration
-    && (p.durations === undefined || Array.isArray(p.durations) && (p.durations.length > 0 || Boolean(p.specialDurations?.length) || supported?.duration === false) && p.durations.length <= 45 && p.durations.every(x => Number.isInteger(x) && x >= p.minDuration && x <= p.maxDuration))
+    && Number.isInteger(p.minDuration) && Number.isInteger(p.maxDuration) && p.minDuration >= 1 && p.maxDuration <= 60 && p.minDuration <= p.maxDuration
+    && (p.durations === undefined || Array.isArray(p.durations) && (p.durations.length > 0 || Boolean(p.specialDurations?.length) || supported?.duration === false) && p.durations.length <= 60 && p.durations.every(x => Number.isInteger(x) && x >= p.minDuration && x <= p.maxDuration))
     && (p.specialDurations === undefined || Array.isArray(p.specialDurations) && p.specialDurations.length <= 1 && p.specialDurations.every(x => x === -1))
     && (p.imageAspectRatios === undefined || strings(p.imageAspectRatios))
     && (p.officialModelVariant === undefined || boundedText(p.officialModelVariant)) && (p.officialTaskType === undefined || boundedText(p.officialTaskType))

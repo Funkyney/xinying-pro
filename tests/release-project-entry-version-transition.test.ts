@@ -28,8 +28,8 @@ const synthetic = (versions: unknown[] = Array(3).fill(authorizedProjectEntryRel
 });
 
 describe("portable complete 1.0.9 publication proof", () => {
-  it("does not inherit historical publication approval for the current material-detail source repair", () => {
-    expect(() => auditCurrentReleasePackageTransition(currentRepository)).toThrow(/Source differs from the exact authorized project-entry repair/);
+  it("does not inherit historical publication approval for the model-compatibility source repair", () => {
+    expect(() => auditCurrentReleasePackageTransition(currentRepository)).toThrow(/Complete project-entry src inventory differs/);
   });
   let temporaryRoot: string;
   beforeAll(() => {

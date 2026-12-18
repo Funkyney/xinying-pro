@@ -1,4 +1,5 @@
 import type { JsonObject } from "./transport";
+import { layerProcessingFields, officialLayerProcessingContract } from "./processing-options";
 
 const params = new Set(["aspect", "resolution", "duration", "generateAudio", "output_format", "is_draft", "image_generation_numbers", "background_color", "prompt_optimizer", "auto_portrait_audit", "enhance_video_hd"]);
 const outputs = new Set(["toolList", "auto_portrait_audit", "prompt_optimizer", "enhance_video_hd", "generateAudio", "output_format", "is_draft", "image_generation_numbers", "background_color",
@@ -92,15 +93,18 @@ export function officialModelAdaptationFailure(model: JsonObject, strict = false
   if (Object.keys(agent).some(key => !["input_slots", "params"].includes(key) && (strict || unknownConstraint(key, agent[key])))) return "模型包含尚未适配的输入结构声明";
   const declaredFunctions = Array.isArray(model.function_list) ? model.function_list : [];
   const functions = strict ? declaredFunctions : declaredFunctions.filter(fn => record(fn) && typeof model.model_variant === "string" && typeof fn.inner_task_type === "string" && model.model_variant.endsWith(`:${fn.inner_task_type}`));
+  const layer = officialLayerProcessingContract(model);
+  if (layer.declared && "failure" in layer) return layer.failure;
   const adobe = model.model_variant === "adobe_remove_bg:remove_bg" && functions.length === 1 && functions[0]?.inner_task_type === "remove_bg";
   if (!adobe && (agent.params.trim !== undefined || functions.some(fn => record(fn?.outputConfig) && fn.outputConfig.trim !== undefined))) return "模型裁切参数 trim 尚未适配，未采用默认值";
   for (const container of [agent.params, ...functions.map(fn => fn?.outputConfig)]) {
     if (!record(container)) continue;
-    const known = adobe ? new Set([...(container === agent.params ? params : outputs), "trim"]) : container === agent.params ? params : outputs;
+    const known = new Set([...(container === agent.params ? params : outputs), ...(adobe ? ["trim"] : []), ...(layer.declared ? layerProcessingFields : [])]);
     if (container.required !== undefined && (!Array.isArray(container.required) || container.required.some((key: unknown) => typeof key !== "string" || !known.has(key)))) return "模型包含未知必填参数，等待适配";
     for (const [key, value] of Object.entries(container)) {
       if (key === "required") continue;
       if (known.has(key)) {
+        if (layer.declared && layerProcessingFields.includes(key as typeof layerProcessingFields[number])) continue; // fully checked by the dedicated contract above
         if (key === "text_placeholder") { if (value != null && !boundedText(value)) return "模型输入说明声明无效"; continue; }
         if (key !== "toolList") { const failure = parameterFailure(key, value, container === agent.params, strict, adobe); if (failure) return failure; }
         continue;

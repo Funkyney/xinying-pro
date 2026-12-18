@@ -80,8 +80,8 @@ describe("HappyWan exact duration survives every local projection", () => {
   it("accepts the extended IPC shape only before exact per-model checks, without widening Seedance or sparse profiles", () => {
     const request = (duration: unknown) => ({ conversationId: randomUUID(), requestId: randomUUID(), text: "Offline contract", attachmentIds: [], expectedRevision: 0,
       options: { ...options("HappyWan 首尾帧", 2), duration } });
-    for (const duration of [-1, 0, 2, 31, 45]) expect(aiQuickGenerationSchema.safeParse(request(duration)).success).toBe(true);
-    for (const duration of [-2, 1, 46, 2.5, "45"]) expect(aiQuickGenerationSchema.safeParse(request(duration)).success).toBe(false);
+    for (const duration of [-1, 0, 2, 31, 45, 46, 60]) expect(aiQuickGenerationSchema.safeParse(request(duration)).success).toBe(true);
+    for (const duration of [-2, 1, 61, 2.5, "45"]) expect(aiQuickGenerationSchema.safeParse(request(duration)).success).toBe(false);
     for (const entry of entries()) for (const mode of entry.modes) for (const duration of values) {
       const files = attachments(mode);
       expect(quickOptionsIssue(options(entry.name, duration), files)).toBeNull();

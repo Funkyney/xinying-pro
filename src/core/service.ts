@@ -45,6 +45,7 @@ import { officialProjectResultRows, resultLibraryProjects, resultLibraryRows } f
 import { DEFAULT_XINYING_MODEL, modelProfile, dynamicModelTargetMatches } from "../shared/model-profiles";
 import { inferJobOrigin } from "../shared/job-presentation";
 import { generationOptions, nativeImageAuditEnabled, resolveGenerationOptionsForOutput, usesDirectImageReferences } from "../shared/generation-options";
+import { modelSeedancePortraitScope, modelUsesNativeReferenceModeration } from "../shared/generation-reference-policy";
 import { imageBackgroundLabel, validImageBackground } from "../shared/image-background";
 import { imageOutputFormatLabel, validImageOutputFormat } from "../shared/image-output-format";
 import { imageResultReferenceIssue } from "../shared/image-result-reference";
@@ -122,8 +123,9 @@ interface PreparedReferenceReplacement {
 
 type DirectorFileMaterial = Extract<DirectorManifest["materials"][number], { kind: "file" }>;
 
-function requiresDirectorPortraitAuthorization(material: DirectorFileMaterial, nativeImageAudit = false): boolean {
+function requiresDirectorPortraitAuthorization(material: DirectorFileMaterial, nativeImageAudit = false, directVideoReferences = false): boolean {
   if (nativeImageAudit && mimeFromExtension(material.path).startsWith("image/")) return false;
+  if (directVideoReferences && mimeFromExtension(material.path).startsWith("video/")) return false;
   return material.containsPerson === true || material.authorizeAsPortrait === true || material.role === "character"
     || material.characterType === "real-person";
 }
@@ -799,6 +801,11 @@ export class XinyingService {
     return usesDirectImageReferences({ ...this.getProject(manifest.projectId), ...manifest.settings });
   }
 
+  /** Routing hint only; the exact live model contract is checked before upload. */
+  directorUsesDirectVideoReferences(manifest: DirectorManifest): boolean {
+    return modelUsesNativeReferenceModeration(manifest.settings?.modelName ?? this.getProject(manifest.projectId).modelName);
+  }
+
   validateDirectorRun(manifest: DirectorManifest): DirectorRunValidation {
     const project = this.getProject(manifest.projectId);
     if (manifest.version !== 1) throw new AppError("DIRECTOR_MANIFEST_VERSION_UNSUPPORTED", `不支持的导演任务清单版本：${manifest.version}`);
@@ -809,6 +816,8 @@ export class XinyingService {
     const targetModelName = settings.modelName ?? project.modelName;
     if (typeof manifest.prompt !== "string" || modelProfile(targetModelName)?.promptRequired !== false && !manifest.prompt.trim()) throw new AppError("DIRECTOR_PROMPT_EMPTY", "导演任务提示词不能为空");
     const nativeImageAudit = this.directorUsesDirectImageReferences(manifest);
+
+    const directVideoReferences = this.directorUsesDirectVideoReferences(manifest);
 
     const seenFiles = new Set<string>();
     const seenPortraits = new Set<string>();
@@ -834,7 +843,7 @@ export class XinyingService {
       if (material.characterType === "real-person" && material.containsPerson === false) {
         throw new AppError("DIRECTOR_CHARACTER_TYPE_CONFLICT", "真人素材不能标记为画面无人");
       }
-      if ((mediaKind === "video" || mediaKind === "image" && !nativeImageAudit) && material.containsPerson === undefined
+      if ((mediaKind === "video" && !directVideoReferences || mediaKind === "image" && !nativeImageAudit) && material.containsPerson === undefined
         && !(mediaKind === "video" && material.authorizeAsPortrait === true)) {
         throw new AppError(
           "DIRECTOR_PERSON_CHECK_REQUIRED",
@@ -853,7 +862,7 @@ export class XinyingService {
       }
       if (seenFiles.has(fingerprint)) throw new AppError("DUPLICATE_DIRECTOR_MATERIAL", `导演任务不能重复使用同一份本地素材：${material.path}`);
       seenFiles.add(fingerprint);
-      if (requiresDirectorPortraitAuthorization(material, nativeImageAudit) && mediaKind === "audio") {
+      if (requiresDirectorPortraitAuthorization(material, nativeImageAudit, directVideoReferences) && mediaKind === "audio") {
         throw new AppError("AUDIO_PORTRAIT_UNSUPPORTED", `音频不能授权为虚拟人像：${material.path}`);
       }
     }
@@ -881,7 +890,7 @@ export class XinyingService {
       project,
       materialCount: manifest.materials.length,
       authorizationCount: manifest.materials.filter((item): item is DirectorFileMaterial => item.kind === "file")
-        .filter((material) => requiresDirectorPortraitAuthorization(material, nativeImageAudit)).length,
+        .filter((material) => requiresDirectorPortraitAuthorization(material, nativeImageAudit, directVideoReferences)).length,
       estimatedGenerationTasks: manifest.count,
     };
   }
@@ -894,7 +903,36 @@ export class XinyingService {
     } catch { return null; }
   }
 
-  approvedPortraitForFile(filePath: string, workspaceId: string): PlatformPortrait | null {
+  private portraitApprovalScope(portrait: PortraitAsset, platform: PlatformPortrait, sha256: string): "seedance" | "seedance_overseas" | undefined {
+    const metadata = portrait.applicationScope === "domestic" ? "seedance" : portrait.applicationScope === "overseas" ? "seedance_overseas" : undefined;
+    const jobs = this.database.rows.jobsByPortrait(portrait.id).map(row => this.database.mapJob(row)).filter(job => job.references[0]?.sha256 === sha256);
+    const receipts = jobs.filter(job => job.parameters.officialPortraitReceipt !== undefined);
+    if (!receipts.length) {
+      // A later metadata edit cannot promote an old domestic approval into an
+      // overseas authorization. Prefer the frozen registration proposal when
+      // a legacy job exists; a both-library proposal alone identifies no asset.
+      if (jobs.length) {
+        const frozen = jobs.map(job => (job.parameters.portraitReviewSnapshot as Record<string, unknown> | undefined)?.applicationScope);
+        if (!metadata || frozen.some(scope => scope !== (metadata === "seedance" ? "domestic" : "overseas"))) return;
+      }
+      return metadata;
+    }
+    const scopes = new Set<"seedance" | "seedance_overseas">();
+    for (const job of receipts) {
+      const receipt = job.parameters.officialPortraitReceipt as Record<string, any> | null;
+      if (!receipt || typeof receipt !== "object" || Array.isArray(receipt) || receipt.sha256 !== sha256 || !Array.isArray(receipt.items)
+        || !platform.officialPortraitId) return;
+      const matches = receipt.items.filter((item: Record<string, unknown>) => item && typeof item === "object" && item.portraitId === platform.officialPortraitId);
+      if (matches.length === 0) continue;
+      if (matches.length !== 1 || !["seedance", "seedance_overseas"].includes(matches[0].scope)) return;
+      scopes.add(matches[0].scope);
+    }
+    if (scopes.size !== 1) return;
+    const scope = [...scopes][0];
+    return metadata && metadata !== scope ? undefined : scope;
+  }
+
+  approvedPortraitForFile(filePath: string, workspaceId: string, requiredScope?: "seedance" | "seedance_overseas"): PlatformPortrait | null {
     const sourceHash = hashFile(filePath);
     const localPortraits = this.listPortraits().filter((portrait) =>
       portrait.platformStatus === "approved" && this.portraitApprovalHash(portrait) === sourceHash
@@ -905,6 +943,7 @@ export class XinyingService {
         ? available.find((portrait) => portrait.platformAssetId === local.platformAssetId)
         : undefined;
       if (match) {
+        if (requiredScope && this.portraitApprovalScope(local, match, sourceHash) !== requiredScope) continue;
         if (local.platformAssetId !== match.platformAssetId) {
           this.database.db.prepare("UPDATE portrait_assets SET platform_asset_id = ?, updated_at = ? WHERE id = ?")
             .run(match.platformAssetId, now(), local.id);
@@ -977,6 +1016,7 @@ export class XinyingService {
     if (manifest.execution !== undefined && !proLocalExecutionPolicy(manifest.execution)) throw new AppError("INVALID_EXECUTION_POLICY", "生成执行会话策略无效");
     const validation = this.validateDirectorRun(manifest);
     const nativeImageAudit = this.directorUsesDirectImageReferences(manifest);
+    const directVideoReferences = this.directorUsesDirectVideoReferences(manifest);
     this.rememberDirectorMediaAnalyses(manifest);
     const project = validation.project;
     const existingReferences = this.listReferences(project.id);
@@ -989,8 +1029,9 @@ export class XinyingService {
 
     const reusableByPath = new Map<string, PlatformPortrait>();
     for (const { material } of selectedFiles) {
-      if (!requiresDirectorPortraitAuthorization(material, nativeImageAudit)) continue;
-      const reusable = this.approvedPortraitForFile(material.path, project.platformWorkspaceId);
+      if (!requiresDirectorPortraitAuthorization(material, nativeImageAudit, directVideoReferences)) continue;
+      const reusable = this.approvedPortraitForFile(material.path, project.platformWorkspaceId,
+        modelSeedancePortraitScope(manifest.settings?.modelName ?? project.modelName));
       if (reusable) reusableByPath.set(material.path, reusable);
     }
     const missingPaths = selectedFiles
@@ -1023,7 +1064,7 @@ export class XinyingService {
         });
         return;
       }
-      const requiresAuthorization = requiresDirectorPortraitAuthorization(material, nativeImageAudit);
+      const requiresAuthorization = requiresDirectorPortraitAuthorization(material, nativeImageAudit, directVideoReferences);
       // A director manifest is a new proposal, not a sparse workbench patch.
       // Match the plan editor's displayed default and never inherit an old
       // Character/first-frame role merely because this file copy was reused.
@@ -2276,6 +2317,8 @@ export class XinyingService {
   private authorizeReferenceLocked(referenceId: string, projectId: string, consentConfirmed: boolean): Job {
     if (!consentConfirmed) throw new AppError("CONSENT_REQUIRED", "请先确认虚拟人像素材合规承诺");
     const project = this.getProject(projectId);
+    if (modelUsesNativeReferenceModeration(project.modelName)) throw new AppError("MODEL_PORTRAIT_REGISTRATION_NOT_REQUIRED", "当前模型按官方规则直接提交参考素材，由平台审核；无需注册 Seedance 人像库");
+    if (!modelSeedancePortraitScope(project.modelName)) throw new AppError("MODEL_PORTRAIT_SCOPE_UNVERIFIED", "当前模型的人像授权范围尚未确认，未注册其他模型的人像库");
     if (!project.platformProjectId || !project.platformUrl) {
       throw new AppError("PLATFORM_PROJECT_REQUIRED", "请先选择心影空间和项目，再授权虚拟人像");
     }
@@ -2286,6 +2329,11 @@ export class XinyingService {
       throw new AppError("AUDIO_PORTRAIT_UNSUPPORTED", "音频参考不能授权为虚拟人像；只有图片或视频可以授权");
     }
     if (reference.projectId !== projectId) throw new AppError("REFERENCE_PROJECT_MISMATCH", "参考素材不属于当前项目");
+    const requiredScope = modelSeedancePortraitScope(project.modelName)!;
+    if (this.approvedPortraitForFile(reference.filePath, project.platformWorkspaceId)
+      && !this.approvedPortraitForFile(reference.filePath, project.platformWorkspaceId, requiredScope)) {
+      throw new AppError("PORTRAIT_SCOPE_REVIEW_REQUIRED", "原授权未确认适用于当前模型的人像库，请在当前模型对应的国内／海外库完成授权；原回执保留，未重复注册");
+    }
     if (reference.mimeType.startsWith("video/")) {
       const early = this.videoAuthorizations.existingJob(projectId, reference.filePath);
       if (early) return early;
@@ -2423,7 +2471,7 @@ export class XinyingService {
       warnings.push("首尾帧模式请将 @图1 标为首帧、@图2 标为尾帧");
     }
     const unresolvedPersonReferences = references.filter((reference) =>
-      reference.role === "character" && (mediaKindFromMime(reference.mimeType) === "video"
+      reference.role === "character" && (mediaKindFromMime(reference.mimeType) === "video" && !modelUsesNativeReferenceModeration(project.modelName)
         || mediaKindFromMime(reference.mimeType) === "image" && !usesDirectImageReferences(project)));
     if (unresolvedPersonReferences.length) {
       warnings.push(`人物图片/视频必须先通过虚拟人像授权并替换原素材：${unresolvedPersonReferences.map((item) => item.name).join("、")}`);

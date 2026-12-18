@@ -127,7 +127,7 @@ it("matches synced capability flags to the inherited model, not an absent partia
   expect(checkbox("智能均衡模式").disabled).toBe(true); expect(sync).toHaveBeenCalledOnce(); expect(change).not.toHaveBeenCalled();
 });
 
-it("switches Seedance 2.5 editions without resetting prompt, material order or advanced parameters", () => {
+it("switches Seedance 2.5 editions without resetting content while using target control defaults", () => {
   act(() => root.render(createElement(Harness)));
   const select = field("模型版本");
   expect([...select.options].map(option => option.text)).toEqual(["国内版", "海外版"]);
@@ -137,7 +137,7 @@ it("switches Seedance 2.5 editions without resetting prompt, material order or a
   expect(host.querySelectorAll(".model-choice")).toHaveLength(2);
   expect(host.querySelector(".model-choice")?.getAttribute("aria-pressed")).toBe("true");
   expect(field("视频格式").value).toBe("mov"); expect(field("时长").value).toBe("5");
-  expect(checkbox("自动图片人像审核").checked).toBe(true); expect(checkbox("联网搜索").checked).toBe(true);
+  expect(checkbox("自动图片人像审核").checked).toBe(true); expect(checkbox("联网搜索").checked).toBe(false);
   act(() => tab("高级选项").click()); act(() => tab("模型").click());
   expect(field("模型版本").value).toBe("Seedance 2.5 全能参考(海外版)");
   act(() => host.querySelector<HTMLButtonElement>(".model-choice")!.click());

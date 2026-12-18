@@ -1,0 +1,243 @@
+{
+  "api_code": "portrait_search",
+  "api_name": "人像-检索",
+  "api_type": "query",
+  "http_method": "POST",
+  "operation": "query",
+  "description": "人像检索，三种互斥方式：mode=filters（默认）：按属性筛选人像库（虚拟人像公开库 + 本人/本团队真人人像），project_id 必填（服务端反查所属团队以纳入团队库），支持 keyword / gender / age_range / region / source / owner_type / liveness_status / only_favorites / aspect_ratio 与分页；mode=task_ids：按注册任务 ID（1~50）查虚拟人像注册进度，SUCCESS 时直接返回人像对象，FAIL 返回可读原因；mode=portrait_ids：按人像 ID（1~50，不传则本人全部 reviewing）查真人人像素材状态，reviewing 会自动同步火山远端结果（有副作用）。",
+  "request_schema": {
+    "additionalProperties": false,
+    "description": "三种互斥的检索方式：筛选条（filters）/ 注册任务（task_ids）/ 真人素材状态（portrait_ids）。",
+    "properties": {
+      "mode": {
+        "default": "filters",
+        "description": "filters=按属性筛选人像库 / task_ids=查虚拟人像注册任务进度 / portrait_ids=查真人人像素材状态",
+        "enum": [
+          "filters",
+          "task_ids",
+          "portrait_ids"
+        ],
+        "type": "string"
+      },
+      "project_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "项目ID（filters 必填；用于关联会话所属个人/团队空间）"
+      },
+      "team_id": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "团队ID（filters，可选：不传按 project_id 反查）"
+      },
+      "keyword": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "按人像名称模糊搜索（filters）"
+      },
+      "gender": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "性别筛选，多选：male / female / other（filters）"
+      },
+      "age_range": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "年龄段筛选，多选：child / teenager / young_adult / middle_aged / senior（filters）"
+      },
+      "region": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "人种筛选，多选（filters）"
+      },
+      "source": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "人像来源，多选：virtual=虚拟人像 / liveness=真人人像；不传=只要虚拟。真人人像仅本人/本团队可见"
+      },
+      "owner_type": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "归属类型，多选：public / team / user（filters）"
+      },
+      "liveness_status": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "审核状态：reviewing / active / rejected（filters）"
+      },
+      "only_favorites": {
+        "default": false,
+        "description": "只看我收藏的（filters）",
+        "type": "boolean"
+      },
+      "aspect_ratio": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "画面比例筛选，如 9:16 / 16:9（filters）"
+      },
+      "task_ids": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "人像注册任务ID列表（mode=task_ids，1~50）"
+      },
+      "portrait_ids": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "人像ID列表（mode=portrait_ids，1~50）；不传则查本人全部 reviewing 素材"
+      },
+      "page": {
+        "default": 1,
+        "description": "页码（filters，从 1 开始）",
+        "minimum": 1,
+        "type": "integer"
+      },
+      "page_size": {
+        "default": 20,
+        "description": "每页条数（filters）",
+        "maximum": 50,
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "type": "object"
+  },
+  "response_schema": {
+    "type": "object",
+    "properties": {
+      "mode": {
+        "type": "string"
+      },
+      "total": {
+        "type": "integer",
+        "description": "命中总数"
+      },
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        },
+        "description": "本页结果，字段与 V1 人像列表 / 状态查询一致"
+      }
+    },
+    "required": [
+      "mode",
+      "items"
+    ]
+  },
+  "depends_on": [],
+  "poll_query_api": null,
+  "success_condition": null,
+  "async_mode": "sync",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "spec_version": "capabilities-v1",
+  "status": "active"
+}

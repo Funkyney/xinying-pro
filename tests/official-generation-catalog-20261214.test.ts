@@ -61,7 +61,7 @@ function projection(model: JsonObject, mode: ProjectMode, patch: JsonObject = {}
 afterEach(() => { replaceDynamicModelProfiles(null, []); vi.unstubAllGlobals(); });
 
 describe("complete December 14 official catalog regression: read-only compatibility is not verified generation", () => {
-  it("discovers all 48 exact names and separates 41 generation / six processing mappings from the audio-only pending task", () => {
+  it("discovers all 48 exact names and checks 41 generation / seven processing mappings without claiming paid generation", () => {
     const before = structuredClone({ observed, create, upload });
     vi.stubGlobal("fetch", vi.fn(() => { throw Error("Offline fixture regression must never make a real request"); }));
     const result = catalog();
@@ -70,14 +70,13 @@ describe("complete December 14 official catalog regression: read-only compatibil
     expect(new Set(result.map(entry => entry.name))).toEqual(new Set(models.map(model => model.model_name)));
     expect(result.every(entry => entry.verifiedGeneration === false)).toBe(true);
     for (const model of generation) expect(result.find(entry => entry.name === model.model_name), model.model_name).toMatchObject({ status: "compatible", verifiedGeneration: false });
-    for (const model of processing.filter(model => officialDeclaredFunction(model)?.inner_task_type !== "video-to-audio")) {
+    for (const model of processing) {
       expect(result.find(entry => entry.name === model.model_name), model.model_name).toMatchObject({ status: "compatible", verifiedGeneration: false });
     }
     const pending = result.filter(entry => entry.status !== "compatible");
-    expect(pending).toHaveLength(1);
-    expect(pending[0]).toMatchObject({ name: "视频生音效 可灵", status: "needs-adaptation", outputKind: "unknown", verifiedGeneration: false });
-    expect(pending[0].reason).toContain("输出类型"); expect(pending[0].profile).toBeUndefined();
-    expect(result.filter(entry => entry.status === "compatible")).toHaveLength(47);
+    expect(pending).toHaveLength(0);
+    expect(result.find(entry => entry.name === "视频生音效 可灵")).toMatchObject({ status: "compatible", outputKind: "video", verifiedGeneration: false });
+    expect(result.filter(entry => entry.status === "compatible")).toHaveLength(48);
     expect(upload.api_code).toBe("material_upload_proxy");
     expect(upload.request_schema.properties.file.description).toContain(`≤${OFFICIAL_UPLOAD_MAX_SIZE_MB}MB`);
     expect({ observed, create, upload }).toEqual(before); expect(fetch).not.toHaveBeenCalled();

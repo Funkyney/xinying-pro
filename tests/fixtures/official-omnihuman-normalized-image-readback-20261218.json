@@ -1,0 +1,28 @@
+{
+  "note": "Shape witnessed in a real OmniHuman 2.0 CREATE response. Public media URLs and numeric task/project identifiers replaced with synthetic fixture values; absence of an asset-ID echo is retained.",
+  "verified_public_asset": {
+    "portrait_id": "portrait-public-omni-fixture",
+    "source_asset_id": "asset-public-omni-fixture",
+    "thumbnail_url": "https://media.example.com/image/public-omni-character"
+  },
+  "create_response": {
+    "code": 0,
+    "status": "success",
+    "data": {
+      "id": null,
+      "data": {
+        "project_id": "fixture-project",
+        "base_task_id": 7001,
+        "task_data": {
+          "input_params": {
+            "inner_task_type": "img2video",
+            "reference_images": ["https://media.example.com/image/public-omni-character"],
+            "reference_audios": ["https://media.example.com/audio/fixture-original.mp3"],
+            "resolution": "720p",
+            "enable_watermark": false
+          }
+        }
+      }
+    }
+  }
+}

@@ -60,10 +60,10 @@ jobs:
           npm audit --json --ignore-scripts > "$RUNNER_TEMP/xinying-npm-audit.json"
           AUDIT_EXIT=$?
           set -e
-          node scripts/qa/release-video-reference-security-guard-20261218.mjs --audit-file "$RUNNER_TEMP/xinying-npm-audit.json" --audit-exit-code "$AUDIT_EXIT"
+          node scripts/qa/release-model-compatibility-security-guard-20261218.mjs --audit-file "$RUNNER_TEMP/xinying-npm-audit.json" --audit-exit-code "$AUDIT_EXIT"
       - run: npm run typecheck
-      - name: Verify the separately authorized 1.0.11 video-reference repair and preserved historical proof chain
-        run: node scripts/qa/release-video-reference-version-transition-20261218.mjs --verify
+      - name: Verify the separately authorized 1.0.12 model-compatibility repair and preserved historical proof chain
+        run: node scripts/qa/release-model-compatibility-version-transition-20261218.mjs --verify
       - run: npm run build:python -- --target win32-x64
       - run: npm run verify:python-bundle -- --target win32-x64
       - name: Fetch the pinned media originals with bounded checksum-verified retries
@@ -133,7 +133,7 @@ jobs:
       - run: npm run verify:media-packaged -- release/win-unpacked
       - run: npm run verify:python-packaged -- release/win-unpacked
       - run: node scripts/verify-first-run.mjs release/win-unpacked
-      - run: node scripts/verify-video-reference-release-20261218.mjs release/win-unpacked
+      - run: node scripts/verify-model-compatibility-release-20261218.mjs release/win-unpacked
       - run: npm run verify:codex-e2e
       - uses: actions/upload-artifact@v4
         with:
@@ -211,7 +211,7 @@ jobs:
           codesign --verify --deep --strict "release/mac-universal/心影Pro.app"
           node scripts/macos/verify-packaged.mjs "release/mac-universal/心影Pro.app"
           node scripts/verify-first-run.mjs "release/mac-universal/心影Pro.app"
-          node scripts/verify-video-reference-release-20261218.mjs "release/mac-universal/心影Pro.app"
+          node scripts/verify-model-compatibility-release-20261218.mjs "release/mac-universal/心影Pro.app"
       - run: npm run verify:media-packaged -- "release/mac-universal/心影Pro.app"
       - run: npm run verify:codex-e2e
       - uses: actions/upload-artifact@v4
@@ -258,7 +258,7 @@ jobs:
           node scripts/media/verify-packaged.mjs "release/mac-universal/心影Pro.app"
           node scripts/macos/verify-packaged.mjs "release/mac-universal/心影Pro.app"
           node scripts/verify-first-run.mjs "release/mac-universal/心影Pro.app"
-          node scripts/verify-video-reference-release-20261218.mjs "release/mac-universal/心影Pro.app"
+          node scripts/verify-model-compatibility-release-20261218.mjs "release/mac-universal/心影Pro.app"
 
   release:
     needs: [prepare, verify, windows, macos, macos-apple-silicon]

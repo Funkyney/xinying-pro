@@ -1,7 +1,8 @@
 import type { AiAttachment, AiGenerationPlan, AiGenerationSubmission } from "./ai-contracts";
 import type { DirectorManifest, ImageBackground, ImageOutputFormat, ProjectMode, VideoFormat } from "./contracts";
 import { DEFAULT_XINYING_MODEL, modelAspectRatios, modelDurationSupported, modelProfile, XINYING_IMAGE_PROFILES, type XinyingModelProfile } from "./model-profiles";
-import { nativeImageAuditEnabled } from "./generation-options";
+import { modelGenerationControlDefaults } from "./generation-options";
+import { modelUsesNativeReferenceModeration } from "./generation-reference-policy";
 
 export type AiComposerMode = "agent" | "text-image" | "reference-image" | "video";
 export const AI_COMPOSER_MODES = [
@@ -36,7 +37,8 @@ export interface AiQuickGenerationRecord {
 
 export function defaultQuickOptions(mode: Exclude<AiComposerMode, "agent">): AiQuickGenerationOptions {
   return mode === "video"
-    ? { mode, modelName: DEFAULT_XINYING_MODEL, aspectRatio: "16:9", resolution: "1080p", count: 1, duration: 8, audioEnabled: true, draftMode: false, networkEnabled: false, videoFormat: "mp4" }
+    ? { mode, modelName: DEFAULT_XINYING_MODEL, aspectRatio: "16:9", resolution: "1080p", count: 1, duration: 8,
+      audioEnabled: modelGenerationControlDefaults(DEFAULT_XINYING_MODEL).audioEnabled, draftMode: false, networkEnabled: false, videoFormat: "mp4" }
     : { mode, modelName: XINYING_IMAGE_PROFILES[0].name, aspectRatio: "1:1", resolution: "2K", count: 1, networkEnabled: false, imageBackground: "default" };
 }
 
@@ -49,6 +51,25 @@ export function quickVideoMode(profile: XinyingModelProfile, attachments: readon
   if (attachments.length <= 2 && profile.modes.includes("first-last-frame")) return "first-last-frame";
 }
 
+/** An explicit new model choice initializes its controls, never its old
+ * neighbor's fixed audio/draft values. Loading or reselecting the same model
+ * preserves all saved explicit settings for normal compatibility validation. */
+export function quickModelSwitch(current: AiQuickGenerationOptions, modelName: string,
+  attachments: readonly Pick<AiAttachment, "kind">[]): AiQuickGenerationOptions {
+  const next = modelProfile(modelName);
+  if (!next || next.name === current.modelName || (current.mode === "video" ? next.outputKind === "image" : next.outputKind !== "image")) return current;
+  const mode = current.mode === "video" ? quickVideoMode(next, attachments) : "image-generation";
+  const ratios = modelAspectRatios(next, mode, (mode === "image-to-video" || mode === "first-last-frame") && attachments.some(item => item.kind === "image")) ?? [];
+  const defaults = modelGenerationControlDefaults(next.name);
+  const common = { modelName: next.name,
+    aspectRatio: next.parameterSupport?.aspect === false || ratios.includes(current.aspectRatio) ? current.aspectRatio : ratios[0] ?? current.aspectRatio,
+    resolution: next.parameterSupport?.resolution === false || next.resolutions.includes(current.resolution) ? current.resolution : next.resolutions.at(-1) ?? current.resolution,
+    networkEnabled: defaults.networkEnabled };
+  return current.mode === "video" ? { ...current, ...common, audioEnabled: defaults.audioEnabled, draftMode: defaults.draftMode,
+    videoFormat: next.videoFormats.includes(current.videoFormat) ? current.videoFormat : next.videoFormats[0] }
+    : { ...current, ...common, imageBackground: current.imageBackground === "default" || next.imageBackgrounds?.includes(current.imageBackground) ? current.imageBackground : "default" };
+}
+
 export function quickOptionsIssue(value: AiQuickGenerationOptions, attachments?: readonly AiAttachment[]): string | null {
   if (!value || !["text-image", "reference-image", "video"].includes(value.mode) || typeof value.networkEnabled !== "boolean") return "快捷设置无效，请重新选择";
   const profile = modelProfile(value.modelName);
@@ -57,10 +78,10 @@ export function quickOptionsIssue(value: AiQuickGenerationOptions, attachments?:
   const ratios = mode ? modelAspectRatios(profile, mode, attachments ? (mode === "image-to-video" || mode === "first-last-frame") && attachments.some(item => item.kind === "image") : undefined) ?? [] : [...profile.aspectRatios, ...(profile.imageAspectRatios ?? [])];
   if (profile.parameterSupport?.aspect !== false && !ratios.includes(value.aspectRatio) || profile.parameterSupport?.resolution !== false && !profile.resolutions.includes(value.resolution)) return "模型不支持所选比例或分辨率，请重新选择";
   if (!Number.isInteger(value.count) || value.count < 1 || value.count > 20) return "生成数量应为 1–20 个独立任务";
-  const controls = { smartBalance: false, promptOptimizer: false, audioEnabled: value.mode === "video" && value.audioEnabled,
-    autoPortraitAudit: nativeImageAuditEnabled({ modelName: value.modelName }) };
+  const controls = { ...modelGenerationControlDefaults(value.modelName),
+    ...(value.mode === "video" ? { audioEnabled: value.audioEnabled } : {}) };
   const labels = { smartBalance: "智能均衡", promptOptimizer: "提示词优化", audioEnabled: "生成声音", autoPortraitAudit: "自动图片人像审核" };
-  for (const key of Object.keys(controls) as Array<keyof typeof controls>) {
+  for (const key of Object.keys(labels) as Array<keyof typeof labels>) {
     const declared = profile.controlDefaults?.[key];
     if (profile.controlSupport?.[key] === false && typeof declared === "boolean" && controls[key] !== declared) return `${labels[key]}当前通道仅支持官方默认（${declared ? "开启" : "关闭"}）；快捷生成不会自动更改，请到生成方案点击“采用模型默认”`;
   }
@@ -96,13 +117,16 @@ export function quickPlanInput(text: string, options: AiQuickGenerationOptions, 
   if (!selectedMode || !profile.modes.includes(selectedMode)) throw Error("当前模型不支持此次快捷生成模式，请保留素材并明确选择对应模式");
   if (attachments.length > profile.materialLimits.maxTotal || (["image", "video", "audio"] as const).some(kind => attachments.filter(item => item.kind === kind).length > profile.materialLimits[kind])) throw Error("附件数量超过所选模型限制，请减少素材");
   if (personChecks.some(item => !attachments.some(file => file.id === item.attachmentId && file.kind === "video")) || new Set(personChecks.map(item => item.attachmentId)).size !== personChecks.length) throw Error("视频人物检查与当前附件不一致，请重新检查");
-  if (attachments.some(item => item.kind === "video" && !personChecks.some(check => check.attachmentId === item.id))) throw Error("请先检查每段视频的人物情况；含人物视频保留独立授权，不以自动图片审核代替");
+  if (!modelUsesNativeReferenceModeration(options.modelName)
+    && attachments.some(item => item.kind === "video" && !personChecks.some(check => check.attachmentId === item.id))) throw Error("请先检查每段视频的人物情况；含人物视频保留独立授权，不以自动图片审核代替");
   return { prompt: text, count: options.count,
-    materials: attachments.map(item => ({ kind: "file", path: item.path,
-      ...(item.kind === "video" ? { containsPerson: personChecks.find(check => check.attachmentId === item.id)!.containsPerson } : {}) })),
-    settings: { modelName: options.modelName, mode: selectedMode,
+    materials: attachments.map(item => {
+      const check = item.kind === "video" ? personChecks.find(check => check.attachmentId === item.id) : undefined;
+      return { kind: "file", path: item.path, ...(check ? { containsPerson: check.containsPerson } : {}) };
+    }),
+    settings: { ...modelGenerationControlDefaults(options.modelName), modelName: options.modelName, mode: selectedMode,
       aspectRatio: options.aspectRatio, resolution: options.resolution, networkEnabled: options.networkEnabled,
-      autoPortraitAudit: nativeImageAuditEnabled({ modelName: options.modelName }), promptOptimizer: false, smartBalance: false, inspiration: {},
+      inspiration: {},
       ...(options.mode === "video" ? { duration: options.duration, audioEnabled: options.audioEnabled, videoFormat: options.videoFormat, draftMode: options.draftMode }
         : { imageBackground: options.imageBackground, imageOutputFormat: options.imageOutputFormat ?? "default", draftMode: false }) } };
 }

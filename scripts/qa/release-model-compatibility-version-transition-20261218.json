@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-model-compatibility-release-version-transition",
+  "reviewedOn": "2026-12-18",
+  "authorization": "After the complete HappyWan and official-model compatibility repair, live verification and regression validation, the user explicitly requested local replacement and publication. This separate release authorization approves only version 1.0.12, the frozen 544-file model-compatibility repair, the three root version tokens, and the enumerated unchanged-policy proof/probe routing for Windows and both native macOS architectures. It does not inherit prior permissions, change dependencies, weaken security or signing/native gates, authorize further paid generation or uploads, change identity/project/context, or rewrite historical proof bytes.",
+  "fromVersion": "1.0.11",
+  "releaseVersion": "1.0.12",
+  "authorizedTokens": {
+    "package.json": [
+      [
+        "version"
+      ]
+    ],
+    "package-lock.json": [
+      [
+        "version"
+      ],
+      [
+        "packages",
+        "",
+        "version"
+      ]
+    ]
+  },
+  "previous": {
+    "manifestPath": "scripts/qa/release-video-reference-version-transition-20261218.json",
+    "manifestSha256": "c818fe45b03f59bf69b92f6b25b39fc37d01e61f4333569f2b4ddbc164c5279c",
+    "verifierPath": "scripts/qa/release-video-reference-version-transition-20261218.mjs",
+    "verifierSha256": "71937ab084bf35609f082b977333a5eab2afafe79571437f3f086811ee95e70b",
+    "packages": {
+      "package.json": "8c49897bf7efaff6362dbf3b9786b5fde2e386ab8f484e8a961804007e5ac0e5",
+      "package-lock.json": "4b7de6f3d7200ed36e2f5ab492d80a3350e3375c2ef2365449877054c1a3077a"
+    },
+    "publicationPermissionInherited": false
+  },
+  "sourceRepair": {
+    "manifestPath": "scripts/qa/model-compatibility-transition-20261218.json",
+    "manifestSha256": "89e0e98c57462778ec679cd64a4fae16ff80d942184dc69a43b2cb5ff1a5569a",
+    "verifierPath": "scripts/qa/model-compatibility-transition-20261218.mjs",
+    "verifierSha256": "6d554b676fd14fe9668102214c3a5b3815e322f4f1deac76293279c5e3df0611",
+    "beforeFixturePath": "tests/fixtures/model-compatibility-before-20261218.json",
+    "beforeFixtureSha256": "94031fab7b28135b28095f84192841c09522cd9070d49405a93ecdb71b4ea71c",
+    "sourceInventorySha256": "b27c776ad2c9d7e8c7a14943cf9d415182c861663a2013a49ed6645a55565339",
+    "sourceFileCount": 544,
+    "historicalRepairStagePublicationAuthorized": false,
+    "historicalRepairStageLocalReplacementAuthorized": false
+  },
+  "security": {
+    "existingSemverPatchPreserved": true,
+    "dependencyBytesUnchanged": true,
+    "toolchainUnchanged": true,
+    "historicalRiskPolicyUnchanged": true,
+    "fullActualLiveAuditRequired": true,
+    "advisoryWaived": false,
+    "newSecurityPolicyAuthorized": false
+  },
+  "releaseRouting": {
+    "previousGuard": {
+      "path": "scripts/qa/release-video-reference-security-guard-20261218.mjs",
+      "sha256": "81a71d527f0381c77ad93f17d90870990ed5f4ac540d516c7a1e42097bab0743"
+    },
+    "adapterGuard": {
+      "path": "scripts/qa/release-model-compatibility-security-guard-20261218.mjs",
+      "sha256": "d1c67e15f9b3dd580cd817bd111fd258499e5e9734cd8ab8078f4f34cda1e130",
+      "onlyChange": "Replace exactly one proof import with the separately authorized 1.0.12 release proof; every other security guard byte, fresh actual audit rule and signing/runtime policy is unchanged."
+    },
+    "hooks": {
+      "scripts/packaging/before-pack.cjs": {
+        "beforeSha256": "f5fb86f2a0c6d0db923bb3eea78b9a87cd0d4b17e3c8ce8b0c15848bc33973c0",
+        "afterSha256": "6cf00db26b067bbb25cc1e8551fdf35c1e05f0bf1590fa7af4e01a22d3c13289"
+      },
+      "scripts/packaging/after-pack.cjs": {
+        "beforeSha256": "58182fe89610836ec34ff33c8b7a3fb9c1042e3b637b9d6b2a07eff78cd4473e",
+        "afterSha256": "c00a6bbfcd9eb94b9c2b321ae3293fda607f303813de025dc0f8505ee878940f"
+      }
+    },
+    "securityPolicyChangesAuthorized": false,
+    "historicalEvidenceRewritten": false
+  },
+  "workflows": {
+    ".github/workflows/ci.yml": {
+      "beforeSha256": "e9084544df6abe3916353d13b5c2b31934d13646429ddfb1f0205757d5b31e8f",
+      "afterSha256": "807eba1203afe695fdfabf0d9804be9d43b82f927b0b88872073020ad4a28db8",
+      "onlyChanges": "Select the separately authorized release proof, identical security adapter and current native acceptance runner; retain all other verification, signing, platform and publication conditions byte-for-byte."
+    },
+    ".github/workflows/release.yml": {
+      "beforeSha256": "780ac4f065d5f891cfd7834e640b956992f462803f7c1271209fd8f38e0f32ad",
+      "afterSha256": "bf70aafa8b288c866ad80b5ed9c79aabf978d2ff8272bdf05d2d5f9f84be8a97",
+      "onlyChanges": "Select the separately authorized release proof, identical security adapter and current native acceptance runner; retain all other verification, signing, platform and publication conditions byte-for-byte."
+    }
+  },
+  "nativePackageVerification": {
+    "scripts/fixtures/model-compatibility-material-detail-release-20261218.cjs": "b742b28163d3d9b7ac8fc87a8f1282e5dec7c7cd6a33c4d68f9710a3a6c63f9d",
+    "scripts/fixtures/model-compatibility-release-20261218.cjs": "89e4c9113c1abe2b8f434e8148d018846738f16bc339ff9a2456aed248942bcb",
+    "scripts/fixtures/model-compatibility-video-reference-release-20261218.cjs": "dec2ce1c76a8b4d053af3ff827d8dc37805e8b0365825a7fe756ceb9d36a38a6",
+    "scripts/verify-model-compatibility-release-20261218.mjs": "e36d2659f71c86357c22baac07235e17db23ac78af9c34610de3cdd2ef93a6a5"
+  },
+  "current": {
+    "packages": {
+      "package.json": "1c2fde77201450b6f0999bae8f39cad3f14b64821f63863f3637bf437b34d9cf",
+      "package-lock.json": "4fa284768d9fbc6e351b8633499f3689307bc2546a350792b0efdd010899fcaf"
+    },
+    "publicationAuthorized": true,
+    "localReplacementAuthorized": true,
+    "dependencyOrBuildPolicyChangesAuthorized": false
+  }
+}

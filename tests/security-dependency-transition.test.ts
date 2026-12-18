@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { auditSecurityDependencyTransition, verifySecurityDependencyNodes, verifySecurityDependencyPackageHashes, reviewedSecurityBeforePackageHashes,
   reviewedSecurityOverrideAdditions, reviewedSecurityTransitionManifestSha256, securityDependencyTransitionPath, verifySecurityDependencySnapshot,
   verifySecurityDependencyTransition, verifyReviewedReleasePackageManifest } from "../scripts/qa/security-dependency-transition.mjs";
@@ -78,11 +78,20 @@ const repository = path.resolve(import.meta.dirname, "..");
 // These are tests of the unchanged historical 1.0.6 security stage. First prove
 // the exact 1.0.8 packages and reverse their independently reviewed version step,
 // then reverse the unchanged 1.0.7 step. Never update any historical hashes.
-const currentBytes = () => projectReleasePatchVersionPackages(readReviewed107Packages(repository)).packageBytes;
+let reviewedCurrentBytes: Readonly<Record<string, Buffer>>;
+// Pure byte-mutation cases share only a fully verified, private baseline.
+// Every invocation owns independent buffers; no case can mutate another's
+// inputs or replace the separate on-disk audit at the end of this suite.
+const currentBytes = () => Object.fromEntries(Object.entries(reviewedCurrentBytes).map(([name, bytes]) => [name, Buffer.from(bytes)]));
 const manifestBytes = () => fs.readFileSync(path.join(repository, securityDependencyTransitionPath));
 const bytesSha = (value: Uint8Array) => createHash("sha256").update(value).digest("hex");
 
 describe("pinned third-stage security dependency release approval", () => {
+  beforeAll(() => {
+    const bytes = projectReleasePatchVersionPackages(readReviewed107Packages(repository)).packageBytes;
+    verifySecurityDependencyTransition(bytes, manifestBytes());
+    reviewedCurrentBytes = Object.freeze(Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, Buffer.from(value)])));
+  });
   it("pins the complete manifest and both current files, with only two separately reviewed override additions", () => {
     const bytes = currentBytes(), manifest = manifestBytes();
     expect(bytesSha(manifest)).toBe(reviewedSecurityTransitionManifestSha256);

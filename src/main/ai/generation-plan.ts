@@ -4,7 +4,7 @@ import { directorManifestSchema, parseDirectorManifest } from "../../core/direct
 import type { XinyingService } from "../../core/service";
 import type { AiGenerationContext, AiGenerationMaterialPreview, AiGenerationMaterialPreviewInput, AiGenerationPlan, AiGenerationPlanApplication, AiGenerationTarget } from "../../shared/ai-contracts";
 import type { Project } from "../../shared/contracts";
-import { generationOptions, resolveGenerationOptionsForOutput } from "../../shared/generation-options";
+import { modelGenerationControlDefaults, resolveGenerationOptionsForOutput } from "../../shared/generation-options";
 import { modelAspectRatios, modelProfile, seedance25Edition, generationModelProfiles } from "../../shared/model-profiles";
 import { projectDraft } from "../../shared/project-draft";
 import { assignMediaLabels } from "../../shared/media";
@@ -19,6 +19,7 @@ import { pendingPlanReferenceReview } from "../../shared/ai-plan-references";
 import { assertAiGenerationModel, selectedAiGenerationModel } from "../../shared/ai-generation-models";
 import type { VideoReferenceAuthorization } from "../../shared/video-reference-authorization";
 import { AppError } from "../../core/errors";
+import { modelReferencePolicyKey, modelUsesNativeReferenceModeration } from "../../shared/generation-reference-policy";
 
 export const aiGenerationMaterialPreviewSchema = z.object({ requestId: z.string().uuid(),
   revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 1), materialIndex: z.number().int().min(0).max(49),
@@ -102,8 +103,12 @@ interface VideoReferenceSelection {
 
 export class AiGenerationPlanService {
   private readonly videoSelections = new Map<string, VideoReferenceSelection>();
-  private videoProjectScope(project: Project): string {
-    return JSON.stringify([project.id, project.platformWorkspaceId, project.platformProjectId, project.platformUrl]);
+  private videoModelName(conversationId: string, project: Project): string {
+    const conversation = this.store.getConversation(conversationId);
+    return conversation.generationModels?.videoModel ?? this.store.generationPlan(conversationId)?.manifest.settings?.modelName ?? project.modelName;
+  }
+  private videoProjectScope(project: Project, modelName = project.modelName): string {
+    return JSON.stringify([project.id, project.platformWorkspaceId, project.platformProjectId, project.platformUrl, modelReferencePolicyKey(modelName)]);
   }
   /** Trusted reference-use action, separate from analysis attachments. Reads
    * never start an upload, and a model cannot manufacture a platform grant. */
@@ -111,7 +116,9 @@ export class AiGenerationPlanService {
     assertSourceSelection?.();
     const project = this.project(conversationId), conversation = this.store.getConversation(conversationId);
     const grant = JSON.stringify(conversation.workspace), target = JSON.stringify(conversation.generationTarget);
-    const projectScope = this.videoProjectScope(project), targetRevision = conversation.targetRevision ?? 0;
+    const modelName = this.videoModelName(conversationId, project);
+    const modelRevision = conversation.generationModelsRevision ?? 0;
+    const projectScope = this.videoProjectScope(project, modelName), targetRevision = conversation.targetRevision ?? 0;
     // Record even an empty/invalid fresh choice before reading sources. A
     // later permission grant may not resurrect an older saved selection.
     const selection: VideoReferenceSelection | null = start ? { projectId: project.id, projectScope, target, targetRevision, sources: null } : null;
@@ -122,7 +129,9 @@ export class AiGenerationPlanService {
       assertSourceSelection?.();
       const current = this.store.getConversation(conversationId);
       if (JSON.stringify(current.workspace) !== grant || JSON.stringify(current.generationTarget) !== target || current.projectId !== project.id
-        || (current.targetRevision ?? 0) !== targetRevision || this.videoProjectScope(this.core.getProject(project.id)) !== projectScope
+        || (current.generationModelsRevision ?? 0) !== modelRevision
+        || (current.targetRevision ?? 0) !== targetRevision
+        || this.videoProjectScope(this.core.getProject(project.id), this.videoModelName(conversationId, this.core.getProject(project.id))) !== projectScope
         || selection && this.videoSelections.get(conversationId) !== selection) {
         throw new AppError("VIDEO_AUTHORIZATION_SELECTION_CHANGED", "视频读取权限或生成目标已变化，已停止准备");
       }
@@ -137,15 +146,17 @@ export class AiGenerationPlanService {
     await this.core.prepareMedia(sources.map(source => source.path), 0, () => undefined, readGuard);
     readGuard();
     const fresh = start && conversation.workspace?.platformUpload && this.core.videoAuthorizations.isEnabled
-      ? sources.filter(source => this.core.videoAuthorizations.state(project.id, source.path).status === "idle") : [];
+      ? sources.filter(source => this.core.videoAuthorizations.state(project.id, source.path, modelName).status === "idle") : [];
     return this.core.prepareMedia(fresh.map(source => source.path), 2, () => { readGuard(); return Object.fromEntries(sources.map(source => {
       const check = () => {
         assertSourceSelection?.();
         const current = this.store.getConversation(conversationId);
         const selected = this.videoSelections.get(conversationId);
         if (!current.workspace?.platformUpload || JSON.stringify(current.workspace) !== grant
+          || (current.generationModelsRevision ?? 0) !== modelRevision
           || JSON.stringify(current.generationTarget) !== target || current.projectId !== project.id
           || (current.targetRevision ?? 0) !== targetRevision || selected?.projectId !== project.id || selected.projectScope !== projectScope
+          || this.videoProjectScope(this.core.getProject(project.id), this.videoModelName(conversationId, this.core.getProject(project.id))) !== projectScope
           || selected.target !== target || selected.targetRevision !== targetRevision
           || !selected.sources?.some(item => item.path === source.path && item.stamp === source.stamp)
           || this.workspace.generationSource(conversationId, source.path).path !== source.path
@@ -155,9 +166,9 @@ export class AiGenerationPlanService {
       const waitingPermission: VideoReferenceAuthorization = { status: "idle", message: "尚未开启向心影上传素材权限；未上传视频", jobId: null };
       if (start && !conversation.workspace?.platformUpload) return [source.requestedPath, waitingPermission];
       try {
-        const state = start ? this.core.videoAuthorizations.start(project.id, source.path, check) : this.core.videoAuthorizations.state(project.id, source.path);
+        const state = start ? this.core.videoAuthorizations.start(project.id, source.path, check, modelName) : this.core.videoAuthorizations.state(project.id, source.path, modelName);
         return [source.requestedPath, state.status === "idle" && !conversation.workspace?.platformUpload ? waitingPermission : state];
-      } catch (error) { return [source.requestedPath, this.core.videoAuthorizations.failed(project.id, source.path, error)]; }
+      } catch (error) { return [source.requestedPath, this.core.videoAuthorizations.failed(project.id, source.path, error, modelName)]; }
     })); }, readGuard);
   }
   /** Called only after the trusted host has explicitly obtained a new upload
@@ -167,7 +178,7 @@ export class AiGenerationPlanService {
     assertOwner();
     const project = this.project(conversationId), conversation = this.store.getConversation(conversationId);
     if (!conversation.workspace?.platformUpload) return {};
-    const target = JSON.stringify(conversation.generationTarget), projectScope = this.videoProjectScope(project), targetRevision = conversation.targetRevision ?? 0;
+    const target = JSON.stringify(conversation.generationTarget), projectScope = this.videoProjectScope(project, this.videoModelName(conversationId, project)), targetRevision = conversation.targetRevision ?? 0;
     const live = this.videoSelections.get(conversationId);
     let sources: Array<{ path: string; stamp: string; requestedPath: string }>;
     if (live) {
@@ -187,7 +198,7 @@ export class AiGenerationPlanService {
       const current = this.store.getConversation(conversationId);
       if (!current.workspace?.platformUpload || JSON.stringify(current.workspace) !== grant || current.projectId !== project.id
         || JSON.stringify(current.generationTarget) !== target || (current.targetRevision ?? 0) !== targetRevision
-        || this.videoProjectScope(this.core.getProject(project.id)) !== projectScope) {
+        || this.videoProjectScope(this.core.getProject(project.id), this.videoModelName(conversationId, this.core.getProject(project.id))) !== projectScope) {
         throw new AppError("VIDEO_AUTHORIZATION_SELECTION_CHANGED", "视频上传权限或生成目标已变化，自动送审已暂停");
       }
       for (const source of sources) {
@@ -308,6 +319,32 @@ export class AiGenerationPlanService {
       return { planId: plan.id, revision: plan.revision, materialIndex: input.materialIndex, label, path: source.path, sourceVersion, kind, ...(input.draft ? { draft: true as const } : {}), ...content };
     }, signal);
   }
+  /** Prompt-only/partial saves edit this proposal, not an unrelated workbench.
+   * Saved settings are reusable only inside the same human-selected target
+   * revision. An explicit model change resets only model-owned controls;
+   * retained incompatible creative parameters still fail core validation. */
+  private effectiveSaveSettings(project: Project, existing: AiGenerationPlan | null, explicit: AiGenerationPlan["manifest"]["settings"],
+    expectedRevision: number, targetRevision: number): NonNullable<AiGenerationPlan["manifest"]["settings"]> {
+    z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1).parse(expectedRevision);
+    if ((existing?.revision ?? 0) !== expectedRevision) throw new Error("生成方案已被修改，请重新加载后再保存，未覆盖新版本");
+    const base = projectDraft(project);
+    const { name: _name, description: _description, platformUrl: _url, platformWorkspaceId: _space, platformProjectId: _remote,
+      portraitIds: _portraits, materialOrder: _order, historySource: _history, prompt: _prompt, ...workbenchSettings } = base;
+    const saved = existing && sameGenerationTarget(existing.target, this.target(project)) && (existing.targetRevision ?? 0) === targetRevision
+      ? existing.manifest.settings : undefined;
+    const defined = (value: object | undefined) => Object.fromEntries(Object.entries(value ?? {}).filter(([, item]) => item !== undefined));
+    const inherited = { ...workbenchSettings, ...defined(saved) };
+    if (saved?.modelName) {
+      // Legacy plans may predate one of these controls. An absent control on
+      // that plan's model is not permission to inherit another model's flag.
+      for (const [field, fallback] of Object.entries(modelGenerationControlDefaults(saved.modelName))) {
+        if (saved[field as keyof typeof saved] === undefined) Object.assign(inherited, { [field]: fallback });
+      }
+    }
+    const output = resolveGenerationOptionsForOutput(inherited, explicit);
+    if (!output.supported) throw new AppError("IMAGE_VIDEO_OPTION_UNSUPPORTED", output.reason, { field: output.field });
+    return { ...inherited, ...defined(explicit), ...output.options };
+  }
   save(conversationId: string, value: unknown, expectedRevision: number, cloud = false): AiGenerationPlan {
     z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1).parse(expectedRevision);
     const input = aiGenerationPlanInputSchema.parse(value);
@@ -315,7 +352,8 @@ export class AiGenerationPlanService {
     const existing = this.store.generationPlan(conversationId);
     if ((existing?.revision ?? 0) !== expectedRevision) throw new Error("生成方案已被修改，请重新加载后再保存，未覆盖新版本");
     const conversation = this.store.getConversation(conversationId);
-    if (conversation.generationModels) assertAiGenerationModel(conversation.generationModels, input.settings?.mode ?? project.mode, input.settings?.modelName ?? project.modelName);
+    const settings = this.effectiveSaveSettings(project, existing, input.settings, expectedRevision, conversation.targetRevision ?? 0);
+    if (conversation.generationModels) assertAiGenerationModel(conversation.generationModels, settings.mode ?? project.mode, settings.modelName ?? project.modelName);
     // Resolve all files through the conversation grant BEFORE core validation
     // can hash them. Cloud analysis and platform upload are separate grants.
     const sources: AiGenerationPlan["sources"] = [];
@@ -323,14 +361,12 @@ export class AiGenerationPlanService {
       if (material.kind !== "file") return material;
       const source = this.workspace.generationSource(conversationId, material.path, cloud);
       sources.push(source); return { ...material, path: source.path,
-        ...(referenceMediaKindForPath(source.path) === "video" && material.containsPerson !== false ? { authorizeAsPortrait: true } : {}) };
+        ...(referenceMediaKindForPath(source.path) === "video" && material.containsPerson !== false
+          && !modelUsesNativeReferenceModeration(settings.modelName ?? project.modelName) ? { authorizeAsPortrait: true } : {}) };
     });
-    const base = projectDraft(project); const { name: _name, description: _description, platformUrl: _url, platformWorkspaceId: _space, platformProjectId: _remote, portraitIds: _portraits, materialOrder: _order, historySource: _history, prompt: _prompt, ...settings } = base;
-    const outputOptions = resolveGenerationOptionsForOutput(project, input.settings);
-    if (!outputOptions.supported) throw new AppError("IMAGE_VIDEO_OPTION_UNSUPPORTED", outputOptions.reason, { field: outputOptions.field });
     const manifest = parseDirectorManifest({ version: 1, projectId: project.id, prompt: input.prompt, count: input.count, replaceMaterials: true,
       execution: { conversationScope: "pro-local", webCompatibility: "new-owned-session" },
-      settings: { ...settings, ...generationOptions(project), ...input.settings, ...outputOptions.options },
+      settings,
       materials });
     const validation = this.core.validateDirectorRun(manifest);
     for (const source of sources) {
@@ -358,10 +394,17 @@ export class AiGenerationPlanService {
   async saveAsync(conversationId: string, value: unknown, expectedRevision: number, cloud = false, beforeSave: () => void = () => undefined): Promise<AiGenerationPlan> {
     const input = aiGenerationPlanInputSchema.parse(value);
     const conversation = this.store.getConversation(conversationId), project = this.project(conversationId);
-    if (conversation.generationModels) assertAiGenerationModel(conversation.generationModels, input.settings?.mode ?? project.mode, input.settings?.modelName ?? project.modelName);
-    const guard = () => { beforeSave(); if (this.store.getConversation(conversationId).generationModelsRevision !== conversation.generationModelsRevision) throw Error("准备期间模型选择已变化，未保存或生成，请重新读取方案"); };
+    const settings = this.effectiveSaveSettings(project, this.store.generationPlan(conversationId), input.settings, expectedRevision, conversation.targetRevision ?? 0);
+    if (conversation.generationModels) assertAiGenerationModel(conversation.generationModels, settings.mode ?? project.mode, settings.modelName ?? project.modelName);
+    const target = this.target(project);
+    const guard = () => {
+      beforeSave(); const current = this.store.getConversation(conversationId);
+      if (current.generationModelsRevision !== conversation.generationModelsRevision) throw Error("准备期间模型选择已变化，未保存或生成，请重新读取方案");
+      if ((current.targetRevision ?? 0) !== (conversation.targetRevision ?? 0) || !sameGenerationTarget(current.generationTarget ?? null, target)
+        || !sameGenerationTarget(this.target(this.project(conversationId)), target)) throw Error("准备期间生成目标已变化，未沿用旧目标方案设置，请重新读取方案");
+    };
     const sources = input.materials.flatMap(item => item.kind === "file" ? [this.workspace.generationSource(conversationId, item.path, cloud)] : []);
-    const plan = await this.core.prepareMedia(sources.map(item => item.path), 0, () => { guard(); return this.save(conversationId, input, expectedRevision, cloud); }, () => {
+    const plan = await this.core.prepareMedia(sources.map(item => item.path), 0, () => { guard(); return this.save(conversationId, { ...input, settings }, expectedRevision, cloud); }, () => {
       guard();
       for (const source of sources) if (this.workspace.generationSource(conversationId, source.path, cloud).stamp !== source.stamp) throw new Error("准备期间素材或工作区权限已变化，未保存方案");
     });

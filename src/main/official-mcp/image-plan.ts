@@ -11,6 +11,7 @@ import { officialRequestTarget } from "./request-target";
 import { officialSelectedMaterials } from "./history-materials";
 import { setOfficialNetworkOption } from "./network-option";
 import { officialModelAdaptationFailure, officialRequiredModelBodyFailure } from "./model-adaptation-contract";
+import { setOfficialLayerProcessingOptions } from "./processing-options";
 
 /** The image request is deliberately not the video request with a new model.
  * Validate live contracts before uploading, and never pass duration/audio/video
@@ -37,6 +38,8 @@ export function planOfficialImageJob(job: Job, context: OfficialContext, models:
   const promptFailure = officialPromptContractFailure(job.promptSnapshot, properties.prompt, slots);
   if (promptFailure) return decline(promptFailure);
   const body: JsonObject = { ...officialRequestTarget(context, properties), model_variant: model.model_variant, prompt: job.promptSnapshot };
+  const processingFailure = setOfficialLayerProcessingOptions(body, model, p, properties);
+  if (processingFailure) return decline(processingFailure);
   if (p.imageOutputFormat !== undefined && !validImageOutputFormat(p.imageOutputFormat)) return decline("图片输出格式无效，未替换为模型默认格式");
   const outputFormat = params.output_format;
   if (p.imageOutputFormat !== undefined && p.imageOutputFormat !== "default") {

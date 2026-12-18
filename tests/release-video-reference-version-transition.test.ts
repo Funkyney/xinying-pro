@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { createReviewedVideoReferenceReleaseMirror } from "./helpers/project-entry-historical-snapshot";
 import { auditCurrentReleasePackageTransition, authorizedVideoReferenceReleaseVersion,
   projectReviewedVideoReferenceReleasePackages, projectReviewedVideoReferenceReleaseSnapshot,
   projectVideoReferenceReleaseVersionPackages, readVideoReferenceReleaseSnapshot,
@@ -21,7 +22,10 @@ import { releasePatchVersionTransitionPath } from "../scripts/qa/release-patch-v
 import { securityDependencyTransitionPath } from "../scripts/qa/security-dependency-transition.mjs";
 import { materialDetailSecurityTransitionPath, materialDetailSecurityBeforePath } from "../scripts/qa/material-detail-security-transition-20261217.mjs";
 
-const repository = path.resolve(import.meta.dirname, "..");
+const currentRepository = path.resolve(import.meta.dirname, "..");
+const history = createReviewedVideoReferenceReleaseMirror(currentRepository);
+const repository = history.root;
+afterAll(() => history.cleanup());
 const original = readVideoReferenceReleaseSnapshot(repository);
 const manifest = JSON.parse(original.manifestBytes.toString());
 const sha = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
@@ -37,6 +41,9 @@ const priorEvidencePaths = [releaseMaterialDetailVersionTransitionPath, releaseP
   materialDetailSecurityTransitionPath, materialDetailSecurityBeforePath];
 
 describe("independently authorized exact 1.0.11 video-reference publication", () => {
+  it("keeps the exact old release approval historical rather than approving the current model-compatibility repair", () => {
+    expect(() => auditCurrentReleasePackageTransition(currentRepository)).toThrow(/Release hook differs from the exact video-reference routing/);
+  });
   it("pins a new permission without rewriting or inheriting old release and repair rights", () => {
     expect(authorizedVideoReferenceReleaseVersion).toBe("1.0.11");
     expect(sha(original.manifestBytes)).toBe(reviewedReleaseVideoReferenceManifestSha256);

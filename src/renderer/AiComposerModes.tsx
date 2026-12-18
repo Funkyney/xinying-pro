@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import type { AiAttachment } from "../shared/ai-contracts";
-import { AI_COMPOSER_MODES, defaultQuickOptions, quickAttachmentsIssue, quickOptionsIssue, quickVideoMode, type AiComposerMode, type AiQuickGenerationOptions } from "../shared/ai-quick-generation";
+import { AI_COMPOSER_MODES, defaultQuickOptions, quickAttachmentsIssue, quickModelSwitch, quickOptionsIssue, quickVideoMode, type AiComposerMode, type AiQuickGenerationOptions } from "../shared/ai-quick-generation";
 import { modelAspectRatios, modelDurationLabel, modelDurationValues, modelProfile, resolutionLabel } from "../shared/model-profiles";
 import { generationModelDisabled, generationModelSuffix, useGenerationModelProfiles } from "./generation-model-store";
 import { validImageOutputFormat } from "../shared/image-output-format";
@@ -19,7 +19,7 @@ function savedOptions(value: unknown, mode: "text-image" | "video"): value is Ai
   const item = value as AiQuickGenerationOptions;
   if (item.mode !== mode || ![item.modelName, item.aspectRatio, item.resolution].every(field => typeof field === "string" && field.length > 0 && field.length <= 256)
     || !Number.isInteger(item.count) || item.count < 1 || item.count > 20 || typeof item.networkEnabled !== "boolean") return false;
-  return item.mode === "video" ? Number.isInteger(item.duration) && item.duration >= -1 && item.duration <= 45 && typeof item.audioEnabled === "boolean" && typeof item.draftMode === "boolean" && ["mp4", "mov"].includes(item.videoFormat)
+  return item.mode === "video" ? Number.isInteger(item.duration) && item.duration >= -1 && item.duration <= 60 && typeof item.audioEnabled === "boolean" && typeof item.draftMode === "boolean" && ["mp4", "mov"].includes(item.videoFormat)
     : ["default", "opaque", "transparent"].includes(item.imageBackground) && (item.imageOutputFormat === undefined || validImageOutputFormat(item.imageOutputFormat));
 }
 export function readComposerMode(id?: string): AiComposerModeState {
@@ -68,10 +68,8 @@ export function AiComposerModes({ value, attachments, disabled, onChange }: { va
       <label className="ai-quick-mode"><span className="sr-only">创作模式</span><select aria-label="创作模式" title={options ? "快捷模式：原提示词直接提交官方 MCP" : "Agent：分析素材、调用 Skill、整理生成方案"} value={value.mode} onChange={event => { if (menu.current) menu.current.open = false; onChange({ ...value, mode: event.target.value as AiComposerMode }); }}>{AI_COMPOSER_MODES.map(mode => <option key={mode.value} value={mode.value}>{mode.label}</option>)}</select></label>
       {options && <>
         <label className="ai-quick-model"><span className="sr-only">生成模型</span><select aria-label="快捷生成模型" title={options.modelName} value={options.modelName} onChange={event => {
-          const next = modelProfile(event.target.value)!;
-          const nextMode = options.mode === "video" ? quickVideoMode(next, attachments) : "image-generation", nextRatios = modelAspectRatios(next, nextMode, (nextMode === "image-to-video" || nextMode === "first-last-frame") && attachments.some(item => item.kind === "image")) ?? [];
-          update({ modelName: next.name, aspectRatio: next.parameterSupport?.aspect === false || nextRatios.includes(options.aspectRatio) ? options.aspectRatio : nextRatios[0] ?? options.aspectRatio, resolution: next.parameterSupport?.resolution === false || next.resolutions.includes(options.resolution) ? options.resolution : next.resolutions.at(-1) ?? options.resolution, networkEnabled: options.networkEnabled && next.networkSearchSupported,
-            ...(options.mode !== "video" ? { imageBackground: options.imageBackground === "default" || next.imageBackgrounds?.includes(options.imageBackground) ? options.imageBackground : "default" } : {}) });
+          if (event.target.value === options.modelName) return;
+          update(quickModelSwitch(options, event.target.value, attachments));
         }}>{!choices.some(item => item.name === options.modelName) && <option value={options.modelName} disabled>{options.modelName} · 原选择保留</option>}{choices.map(item => <option key={item.name} value={item.name} disabled={generationModelDisabled(item.name)}>{item.name}{generationModelSuffix(item.name)}</option>)}</select></label>
         <details ref={menu} className="ai-quick-more"><summary aria-label="更多快捷生成参数" aria-disabled={disabled} data-needs-review={Boolean(issue || needsPersonCheck)} onClick={event => { if (disabled) event.preventDefault(); }} title={`${options.aspectRatio} · ${resolutionLabel(options.resolution)}${options.mode === "video" ? ` · ${modelDurationLabel(options.duration)}` : ""} · ${options.count}个任务${needsPersonCheck ? " · 请先检查视频人物情况" : ""}`}><SlidersHorizontal size={15} /></summary><div className="ai-quick-menu">
           <label>画面比例<select aria-label="快捷画面比例" disabled={profile?.parameterSupport?.aspect === false} value={options.aspectRatio} onChange={event => update({ aspectRatio: event.target.value })}>{!ratios?.includes(options.aspectRatio) && <option value={options.aspectRatio} disabled>{options.aspectRatio} · 原参数保留</option>}{ratios?.map(ratio => <option key={ratio}>{ratio}</option>)}</select></label>

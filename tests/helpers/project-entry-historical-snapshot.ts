@@ -5,7 +5,9 @@ import { projectProjectEntryWorkspaceToMaterialSnapshot, projectEntryWorkspaceBe
 import { projectReviewedProjectEntryReleasePackages, releaseProjectEntryVersionTransitionPath, verifyReleaseProjectEntryVersionTransition } from "../../scripts/qa/release-project-entry-version-transition-20261216.mjs";
 import { materialDetailBeforePath, materialDetailTransitionPath, projectMaterialDetailToProjectEntrySnapshot } from "../../scripts/qa/material-detail-transition-20261217.mjs";
 import { videoReferencePermissionBeforePath, videoReferencePermissionTransitionPath, projectVideoReferencePermissionToMaterialDetailSnapshot } from "../../scripts/qa/video-reference-permission-transition-20261218.mjs";
-import { readVideoReferenceReleaseSnapshot, projectReviewedVideoReferenceReleaseSnapshot } from "../../scripts/qa/release-video-reference-version-transition-20261218.mjs";
+import { projectReviewedVideoReferenceReleaseSnapshot, releaseVideoReferenceVersionTransitionPath } from "../../scripts/qa/release-video-reference-version-transition-20261218.mjs";
+import { modelCompatibilityTransitionPath, modelCompatibilityBeforePath, projectModelCompatibilityToVideoReferenceReleaseSnapshot } from "../../scripts/qa/model-compatibility-transition-20261218.mjs";
+import { readModelCompatibilityReleaseSnapshot, projectReviewedModelCompatibilityReleaseSnapshot } from "../../scripts/qa/release-model-compatibility-version-transition-20261218.mjs";
 import { materialLibraryBeforePath, materialLibraryTransitionPath } from "../../scripts/qa/material-library-transition-20261216.mjs";
 import { releaseLibraryVersionTransitionPath } from "../../scripts/qa/release-library-version-transition-20261216.mjs";
 import { releasePatchVersionTransitionPath } from "../../scripts/qa/release-patch-version-transition.mjs";
@@ -20,10 +22,39 @@ export function readReviewedMaterialSnapshot(repository: string) {
   return projectProjectEntryWorkspaceToMaterialSnapshot(readReviewedProjectEntrySnapshot(repository));
 }
 
+/** Full 544-source successor validation precedes this exact 542-source
+ * historical release view. No old release grant authorizes today's repair. */
+export function readReviewedVideoReferenceReleaseSnapshot(repository: string) {
+  return projectModelCompatibilityToVideoReferenceReleaseSnapshot(readReviewedModelCompatibilitySourceSnapshot(repository));
+}
+
+/** Only after explicit 1.0.12 source/package/routing/native-probe approval do
+ * historical tests get the exact repair-only 1.0.11 metadata and hooks. */
+export function readReviewedModelCompatibilitySourceSnapshot(repository: string) {
+  return projectReviewedModelCompatibilityReleaseSnapshot(readModelCompatibilityReleaseSnapshot(repository)).compatibilitySnapshot;
+}
+
+export function createReviewedModelCompatibilityMirror(repository: string) {
+  const current = readReviewedModelCompatibilitySourceSnapshot(repository), release = current.releaseSnapshot, repair = release.repairSnapshot;
+  return mirror({ ...repair.sourceBytes, ...repair.evidenceBytes, ...release.packageBytes, ...release.routingBytes, ...current.declarationBytes,
+    [modelCompatibilityTransitionPath]: current.manifestBytes, [modelCompatibilityBeforePath]: current.beforeBytes,
+    [videoReferencePermissionTransitionPath]: repair.manifestBytes, [videoReferencePermissionBeforePath]: repair.beforeBytes,
+    [releaseVideoReferenceVersionTransitionPath]: release.manifestBytes,
+    "scripts/qa/video-reference-permission-transition-20261218.mjs": release.repairVerifierBytes }, "xinying-model-compatibility-repair-history-");
+}
+
+export function createReviewedVideoReferenceReleaseMirror(repository: string) {
+  const release = readReviewedVideoReferenceReleaseSnapshot(repository), repair = release.repairSnapshot;
+  return mirror({ ...repair.sourceBytes, ...repair.evidenceBytes, ...release.packageBytes, ...release.routingBytes,
+    [videoReferencePermissionTransitionPath]: repair.manifestBytes, [videoReferencePermissionBeforePath]: repair.beforeBytes,
+    [releaseVideoReferenceVersionTransitionPath]: release.manifestBytes,
+    "scripts/qa/video-reference-permission-transition-20261218.mjs": release.repairVerifierBytes }, "xinying-model-compatibility-release-history-");
+}
+
 /** Full current source, package and new routing approval precedes this exact
  * inverse to the still repair-only stage. No old verifier accepts live hooks. */
 export function readReviewedVideoReferencePermissionSnapshot(repository: string) {
-  return projectReviewedVideoReferenceReleaseSnapshot(readVideoReferenceReleaseSnapshot(repository)).repairSnapshot;
+  return projectReviewedVideoReferenceReleaseSnapshot(readReviewedVideoReferenceReleaseSnapshot(repository)).repairSnapshot;
 }
 
 /** Only an owned historical tree receives the former exact hooks. The actual
@@ -58,7 +89,7 @@ export function createReviewedMaterialDetailMirror(repository: string) {
  * and packages in an owned mirror AFTER the complete 1.0.11 release proof.
  * This old approval is never returned as authorization for today's source. */
 export function createReviewed110ReleaseMirror(repository: string) {
-  const current = projectReviewedVideoReferenceReleaseSnapshot(readVideoReferenceReleaseSnapshot(repository));
+  const current = projectReviewedVideoReferenceReleaseSnapshot(readReviewedVideoReferenceReleaseSnapshot(repository));
   const repair = current.repairSnapshot;
   const source = projectVideoReferencePermissionToMaterialDetailSnapshot(repair);
   const packages = current.packageBytes;

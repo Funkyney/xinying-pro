@@ -1,0 +1,301 @@
+{
+  "api_code": "material_upload",
+  "api_name": "素材上传",
+  "api_type": "exec",
+  "http_method": "POST",
+  "operation": "create",
+  "description": "上传素材到项目素材库，支持三种方式：① JSON 批量 items（source=url 或 base64）：**行为只由来源决定，与素材类型无关**，结果与 items 一一对应，material_type 必须显式传 image / video / audio；source=url（图片 / 音频 / 视频一律）异步，返回 task_id，用 task_status_query 轮询，SUCCESS 后产物里给 material_id；source=base64（解码后上限 100MB）同步，直接返回 material_id（已入库，无需轮询）。② Multipart 单文件流直传（file 字段，如通过 __call_platform_api_file:<相对路径> 触发，上限 500MB）：同步上传 VOD 并入库，直接返回 items=[{material_id}]。",
+  "request_schema": {
+    "$defs": {
+      "MaterialUploadItem": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "description": "来源：url（服务端下载，**异步**，返回 task_id 需轮询）/ base64（内联内容，解码后上限 100MB，**同步**，直接返回 material_id）",
+            "type": "string"
+          },
+          "material_type": {
+            "description": "素材类型：image / video / audio（必须显式传）",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "source=url 时的下载地址（http/https）"
+          },
+          "base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "source=base64 时的内容，可带 data: 前缀"
+          },
+          "file_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "文件名（决定扩展名；不传按类型给默认名）"
+          },
+          "material_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "素材名称"
+          },
+          "material_sub_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "素材子类型"
+          },
+          "custom_tag_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "自定义标签ID列表"
+          },
+          "material_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "素材来源标记，默认 user_upload"
+          },
+          "file_extension": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "扩展名提示（source=url 的音视频导入）"
+          }
+        },
+        "required": [
+          "source",
+          "material_type"
+        ],
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "properties": {
+      "project_id": {
+        "description": "项目ID（素材所属 space）",
+        "minLength": 1,
+        "type": "string"
+      },
+      "items": {
+        "anyOf": [
+          {
+            "items": {
+              "$ref": "#/$defs/MaterialUploadItem"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "JSON 批量上传项列表（1~20 项，每项支持 source=url 或 base64；与单文件 file 互斥）"
+      },
+      "file": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Multipart 单文件流直传（≤500MB，同步入库直接返回 material_id）：传 __call_platform_api_file:<本地会话相对路径> 或 multipart 文件流（与 items 互斥）"
+      },
+      "material_type": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "单文件上传（file）时的素材类型：image / video / audio（可从文件后缀自动推断）"
+      },
+      "file_name": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "单文件上传（file）时的文件名（缺省取上传文件名）"
+      },
+      "material_name": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "单文件上传（file）时的素材展示名称（缺省取文件名）"
+      },
+      "material_sub_type": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "单文件上传（file）时的素材子类型"
+      },
+      "custom_tag_ids": {
+        "anyOf": [
+          {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "单文件上传（file）时的自定义标签ID列表"
+      },
+      "material_source": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "单文件上传（file）时的素材来源标记，默认 user_upload"
+      }
+    },
+    "required": [
+      "project_id"
+    ],
+    "type": "object"
+  },
+  "response_schema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "source": {
+              "type": "string"
+            },
+            "material_type": {
+              "type": "string"
+            },
+            "material_id": {
+              "type": "integer",
+              "description": "同步入库的素材ID（仅 source=base64 或 multipart file）；有它说明已入库，无需轮询"
+            },
+            "task_id": {
+              "type": "integer",
+              "description": "异步导入任务ID（source=url，任意素材类型），用 task_status_query 轮询，SUCCESS 后产物里给 material_id"
+            },
+            "download_url": {
+              "type": "string"
+            },
+            "error": {
+              "type": "string",
+              "description": "该项失败原因；成功时不返回"
+            }
+          }
+        },
+        "description": "与请求 items 一一对应、顺序一致（multipart file 单文件上传时为单元素数组）"
+      }
+    },
+    "required": [
+      "items"
+    ]
+  },
+  "depends_on": [],
+  "poll_query_api": "task_status_query",
+  "success_condition": null,
+  "async_mode": "wait_result",
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true
+  },
+  "spec_version": "capabilities-v1",
+  "status": "active",
+  "callback_enabled": false,
+  "wait_result_hint": {
+    "query_api_code": "task_status_query",
+    "completion_config": {},
+    "message": "异步结果用 blue_exec_api 调 query_api_code 反复查询，按 completion_config 判断是否完成；同批任务可一次传多个 calls。任务提交成功不代表任务已完成，平台不会主动唤醒当前宿主。宿主自带本地等待器时可直接使用，不改变上述查询方式。未提供查询 API 或完成条件时可查接口文档及 Skill。"
+  }
+}

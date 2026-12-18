@@ -37,10 +37,10 @@ const routingPaths = [manifest.releaseRouting.previousGuard.path, manifest.relea
 const routing = (): Record<string, Buffer> => Object.fromEntries(routingPaths.map(name => [name, read(name)]));
 
 describe("separately authorized exact 1.0.10 material-detail publication", () => {
-  it("does not lend its historical publication rights to the new permission repair", () => {
+  it("does not lend its historical publication rights to the model-compatibility successor", () => {
     expect(verifyVideoReferencePermissionBusinessSnapshot(readReviewedVideoReferencePermissionSnapshot(currentRepository))).toMatchObject({ repairOnly: true,
       installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
-    expect(() => auditCurrentReleasePackageTransition(currentRepository)).toThrow(/Source differs from the exact authorized material-detail repair/);
+    expect(() => auditCurrentReleasePackageTransition(currentRepository)).toThrow(/Complete material-detail src inventory differs/);
   });
   it("pins both new stages without rewriting any source-only or historical approval", () => {
     expect(sha(manifestBytes)).toBe(reviewedReleaseMaterialDetailManifestSha256);

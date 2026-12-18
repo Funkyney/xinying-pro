@@ -110,7 +110,9 @@ describe("durable chat generation results → shared result library (no network)
     expect(await cards.quickEdit(conversationId, submission.id, resultId, input, confirm, () => {})).toMatchObject({ submitted: true, deliveryId: input.requestId });
     const task = core.listJobs().find(item => item.parameters.reuseResultId === resultId)!;
     expect(task.references).toHaveLength(1); expect(fs.readFileSync(task.references[0].filePath)).toEqual(png);
-    expect(task.promptSnapshot).toBe(input.prompt); expect(task.parameters).toMatchObject({ modelName: input.modelName, mode: "image-generation", autoPortraitAudit: true, networkEnabled: false });
+    // GPT image references use that image model's own moderation; selecting
+    // it must not inherit the original Seedance workbench's portrait toggle.
+    expect(task.promptSnapshot).toBe(input.prompt); expect(task.parameters).toMatchObject({ modelName: input.modelName, mode: "image-generation", autoPortraitAudit: false, networkEnabled: false });
     expect(task.parameters).not.toHaveProperty("officialReceipt"); expect(store.submissionsForJob(task.id)).toEqual([]);
     expect(inspect).toHaveBeenCalledOnce(); expect(confirm).toHaveBeenCalledOnce(); expect(fetch).not.toHaveBeenCalled();
     expect(core.getProject(projectId)).toEqual(before.project); expect(store.getConversation(conversationId)).toEqual(before.conversation);

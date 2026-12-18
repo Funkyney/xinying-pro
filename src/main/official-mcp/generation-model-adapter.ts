@@ -1,6 +1,7 @@
 import type { GenerationModelCatalogEntry } from "../../shared/generation-model-catalog";
 import type { Job, ProjectMode, ReferenceAsset } from "../../shared/contracts";
 import { validDynamicModelProfile, type XinyingModelProfile } from "../../shared/model-profiles";
+import { officialNativeReferenceVariant } from "../../shared/generation-reference-policy";
 import { officialCreatePlanningContract } from "./documented-history";
 import { officialImageConstraints } from "./image-constraints";
 import { officialModelAdaptationFailure } from "./model-adaptation-contract";
@@ -10,6 +11,7 @@ import { planOfficialJob, type OfficialContext } from "./plan";
 import { preflightOfficialRequest } from "./request-contract";
 import type { JsonObject } from "./transport";
 import { verifiedOfficialOptionProperty } from "./verified-generation-options";
+import { officialLayerProcessingContract } from "./processing-options";
 
 const record = (value: unknown): value is JsonObject => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const strings = (value: unknown): string[] | null => Array.isArray(value) && value.length > 0 && value.length <= 128
@@ -47,12 +49,16 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
     const failure = officialModelAdaptationFailure(model, true);
     if (failure) return decline(failure);
     if (!fn || !record(fn.inputConfig) || !record(fn.outputConfig)) return decline("模型输入或输出契约未唯一确认");
+    const nativeAuditSupported = fn.outputConfig.auto_portrait_audit?.supported === true
+      && Boolean(verifiedOfficialOptionProperty(properties, model, "auto_portrait_audit", fn.outputConfig.auto_portrait_audit));
     if (image && fn.outputConfig.auto_portrait_audit?.supported === true && !properties.auto_portrait_audit) {
       return decline("图片模型声明了人像审核，但当前请求契约不能明确传递，未关闭审核换取兼容");
     }
     const params = model.agent_schema.params, slots = model.agent_schema.input_slots;
     const documentSlot = slots.find((slot: JsonObject) => slot.slot === "document");
     const limitations: string[] = [];
+    const layer = officialLayerProcessingContract(model);
+    if (layer.declared && !("failure" in layer)) limitations.push(`图层拆分专用参数当前使用已确认的官方默认值：max_output_images=${layer.maxOutputImages.default}、layer_text_recognition=${layer.textRecognitionDefault}；当前界面未提供这两个专用控件`);
     if (model.model_variant === "happywan-prime:reference2video") limitations.push("视频编辑或延长需在提示词明确操作，并选择自适应比例与官方时长值 -1；未生成实测编辑或延长效果");
     if (documentSlot?.required || documentSlot?.min_count > 0) return decline("该型号要求文档参考，当前素材上传流程尚未接入文档，未冒充图片上传");
     if (documentSlot) limitations.push("文档参考尚未接入；当前仅使用已适配的图片、视频、音频槽位");
@@ -60,8 +66,10 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
       return decline("模型包含尚未接入的素材槽位（如文档参考），未将其当作图片或静默丢弃");
     }
     if (!image && slots.some((slot: JsonObject) => ["image", "video", "firstFrame", "tailFrame"].includes(slot.slot) && slot.max_count > 0)
-      && !["doubao-seedance-2-5-260628:reference2video", "dreamina-seedance-2-5-260628:reference2video"].includes(model.model_variant)) {
-      limitations.push("当前型号尚未核实角色库人像编号的授权范围；人物素材仍须通过现有官方审核，否则停止，未改作普通无人素材");
+      && !nativeAuditSupported) {
+      limitations.push(officialNativeReferenceVariant(model.model_variant)
+        ? "人像等参考素材由该型号的官方服务端审核；不套用 Seedance 专用自动图片审核参数或角色库编号，官方审核拒绝时仍停止并说明"
+        : "该型号的人像专用流程及角色库人像编号授权范围仍须按官方要求核实，未套用其他型号编号或把未审核人物当作无人素材");
     }
     if (new Set(slots.map((slot: JsonObject) => slot.slot)).size !== slots.length) return decline("素材槽位重复，未推断素材上限");
     if (slots.some((slot: JsonObject) => ["image", "firstFrame", "tailFrame"].includes(slot.slot)
@@ -137,8 +145,7 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
       promptRequired: slots.find((slot: JsonObject) => slot.slot === "prompt")?.required === true,
       parameterSupport: { aspect: params.aspect !== undefined, resolution: params.resolution !== undefined,
         duration: !image && params.duration !== undefined, videoFormat: formatChoice },
-      autoPortraitAuditSupported: fn.outputConfig.auto_portrait_audit?.supported === true
-        && Boolean(verifiedOfficialOptionProperty(properties, model, "auto_portrait_audit", fn.outputConfig.auto_portrait_audit)),
+      autoPortraitAuditSupported: nativeAuditSupported,
       ...(frameRatios ? { imageAspectRatios: frameRatios } : {}), ...(localReferenceIssue ? { localReferenceIssue } : {}),
     };
     if (counts.image + counts.video + counts.audio > 50) limitations.push("当前每条任务合计最多 50 项参考素材，各类型仍遵守官方上限");
@@ -152,10 +159,15 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
     const context: OfficialContext = { context_ref: "catalog-read-only", project_id: "catalog-project", avp_session_id: "catalog-session", mode: "capability" };
     const referencesFor = (mode: ProjectMode, forceSlots: readonly string[] = []): ReferenceAsset[] => {
       const refs: ReferenceAsset[] = [];
+      // V7 explicitly requires at least one image or video. Its individual
+      // slots are optional alternatives, not permission for text/audio-only.
+      // Keep every positive catalog probe within that documented combination.
+      const requiredSlots = model.model_variant === "pixverseV7:reference2video" && mode === "reference-to-video"
+        && !forceSlots.some(slot => slot === "image" || slot === "video") ? [...forceSlots, "image"] : forceSlots;
       for (const slot of slots) {
         if (slot.slot === "prompt" || slot.slot === "document") continue;
         let required = slot.required === true ? Math.max(1, slot.min_count ?? 0) : slot.min_count ?? 0;
-        if (forceSlots.includes(slot.slot)) required = Math.max(1, required);
+        if (requiredSlots.includes(slot.slot)) required = Math.max(1, required);
         if (mode === "image-to-video" && slot.slot === "firstFrame" || mode === "first-last-frame" && ["firstFrame", "tailFrame"].includes(slot.slot)) required = Math.max(1, required);
         if (!count(required) || required > slot.max_count) throw Error("素材必填数量无效");
         for (let i = 0; i < required; i++) {

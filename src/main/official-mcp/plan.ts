@@ -17,6 +17,7 @@ import type { ConversationHistorySource } from "../../shared/contracts";
 import { officialModelAdaptationFailure, officialRequiredModelBodyFailure } from "./model-adaptation-contract";
 import { officialDeclaredFunction, officialEffectiveParameters } from "./model-declaration";
 import { mapOfficialDuration } from "./duration-options";
+import { officialNativeReferenceVariant } from "../../shared/generation-reference-policy";
 
 export interface OfficialContext extends JsonObject {
   context_ref: string;
@@ -87,6 +88,10 @@ export function planOfficialJob(job: Job, context: OfficialContext | null, model
   if (!fn) return decline("官方模型未唯一说明当前模式的输入和输出契约");
   if (!fn?.inputConfig || !fn.outputConfig) return decline("官方模型未说明输入校验和输出默认值");
   const output = fn.outputConfig;
+  // Ordinary references on reviewed non-Seedance models are moderated by the
+  // selected model's official service. Do not turn a person into a no-person
+  // claim or register that file into an unrelated Seedance asset library.
+  const nativeReferences = officialNativeReferenceVariant(model.model_variant);
   const hasOrdinaryImage = selected.some(item => item.kind === "image" && !item.portrait && !item.cloud?.officialPortraitId);
   const auditProperty = Object.hasOwn(properties, "auto_portrait_audit") || hasOrdinaryImage
     ? verifiedOfficialOptionProperty(properties, model, "auto_portrait_audit", output.auto_portrait_audit) : undefined;
@@ -156,6 +161,9 @@ export function planOfficialJob(job: Job, context: OfficialContext | null, model
   }
   const materialFailure = officialMaterialContractFailure(slots, materials);
   if (materialFailure) return decline(materialFailure);
+  if (model.model_variant === "pixverseV7:reference2video" && !materials.some(item => item.kind === "image" || item.kind === "video")) {
+    return decline("PixVerse V7 全能参考至少需要一张图片或一段视频；不能仅使用文字或音频");
+  }
   const audit = nativeImageAuditEnabled({ modelName: String(p.modelName), autoPortraitAudit: typeof p.autoPortraitAudit === "boolean" ? p.autoPortraitAudit : undefined });
   const auditName = auditProperty && output.auto_portrait_audit?.supported === true ? "auto_portrait_audit" : undefined;
   if (auditName) body[auditName] = audit;
@@ -166,13 +174,13 @@ export function planOfficialJob(job: Job, context: OfficialContext | null, model
   if (p.mode === "text-to-video" && materials.length) return decline("文生视频任务不能静默带入参考素材");
   if (!job.promptSnapshot.trim() && slots.find((slot: JsonObject) => slot.slot === "prompt")?.required !== false) return decline("官方通道需要非空提示词");
   for (const item of materials) {
-    if (item.value?.material_id && (item.kind === "video" || item.kind === "image" && !audit)
+    if (!nativeReferences && item.value?.material_id && (item.kind === "video" || item.kind === "image" && !audit)
       && !personFreeMaterialIds.has(item.value.material_id)) return decline("历史图片/视频尚无可靠的无人检查记录，请替换为已授权人像或完成官方审核；未把旧任务成功当作授权");
     if (!item.reference) continue;
     const reference = item.reference;
     const kind = reference.mimeType.split("/")[0];
     if (!["image", "video", "audio"].includes(kind)) return decline("官方通道未适配此文件类型");
-    if ((kind === "video" || kind === "image" && !audit) && !personFreeHashes.has(reference.sha256)) return decline("本地图片/视频尚未确认无人，继续使用现有审核/授权链路");
+    if (!nativeReferences && (kind === "video" || kind === "image" && !audit) && !personFreeHashes.has(reference.sha256)) return decline("本地图片/视频尚未确认无人，继续使用现有审核/授权链路");
     const uploadFailure = officialMaterialUploadFailure(reference, fn.inputConfig[`${item.slot}Validation`]);
     if (uploadFailure) return decline(uploadFailure);
   }

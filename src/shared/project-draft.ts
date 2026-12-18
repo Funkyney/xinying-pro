@@ -1,5 +1,5 @@
 import type { Project, ProjectInput } from "./contracts";
-import { generationOptions } from "./generation-options";
+import { generationOptions, modelGenerationControlDefaults } from "./generation-options";
 import { modelAspectRatios, modelProfile } from "./model-profiles";
 
 export type ProjectDraft = Partial<ProjectInput>;
@@ -14,28 +14,24 @@ export function resolveProjectDraft(project: Project, value: ProjectDraft): Proj
 export function projectModelSwitch(current: Project, modelName: string): ProjectDraft {
   const next = modelProfile(modelName);
   if (!next || current.modelName === modelName) return { modelName };
-  const previous = modelProfile(current.modelName);
   const image = next.outputKind === "image";
-  const wasImage = previous?.outputKind === "image";
   const mode = next.modes.includes(current.mode) ? current.mode : next.modes[0];
   const ratios = modelAspectRatios(next, mode) ?? [];
   const aspectRatio = next.parameterSupport?.aspect === false || ratios.includes(current.aspectRatio) ? current.aspectRatio
     : ratios.includes("auto") ? "auto" : ratios.includes("16:9") ? "16:9" : ratios[0] ?? current.aspectRatio;
   const resolution = next.parameterSupport?.resolution === false || next.resolutions.includes(current.resolution) ? current.resolution
     : !image && next.resolutions.includes("1080p") ? "1080p" : next.resolutions[0] ?? current.resolution;
-  const draftMode = !image && !wasImage && current.draftMode === true && /^Seedance 2\.5\s/.test(modelName);
   const imageBackground = image && current.imageBackground && current.imageBackground !== "default"
     && next.imageBackgrounds?.includes(current.imageBackground) ? current.imageBackground : "default";
   return {
     modelName, mode, aspectRatio,
-    resolution: draftMode ? "480p" : resolution,
+    resolution,
     // A model switch must not reinterpret a signed official value or discard
     // a saved duration. The menu preserves an incompatible choice for review.
     duration: current.duration,
-    videoFormat: !draftMode && next.videoFormats.includes(current.videoFormat) ? current.videoFormat : next.videoFormats[0],
-    audioEnabled: next.audioSupported && (wasImage || current.audioEnabled),
-    networkEnabled: !image && next.networkSearchSupported && !wasImage && current.networkEnabled,
-    ...generationOptions({ modelName, draftMode, autoPortraitAudit: !image && !wasImage ? current.autoPortraitAudit : undefined }),
+    videoFormat: next.videoFormats.includes(current.videoFormat) ? current.videoFormat : next.videoFormats[0],
+    ...generationOptions({ modelName }),
+    ...modelGenerationControlDefaults(modelName),
     imageBackground,
     imageOutputFormat: current.imageOutputFormat ?? "default",
   };

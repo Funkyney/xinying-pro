@@ -1,0 +1,1339 @@
+[
+  {
+    "model": "gemini-nano-banana-2.1:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1000,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_NANOBANANA",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-0-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "happywan-prime:reference2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1001,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_HAPPYWAN",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 2.0420000553131104,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-1-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "doubao-seedance-2-5-260628:reference2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1002,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_SEEDANCE_V2_5",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 4.041999816894531,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-2-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "doubao-seedream-5-5-261028:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1003,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_SEEDREAM",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-3-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "dola-seedream-5-5-261028:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1004,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_SEEDREAM_OVERSEAS",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-4-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "doubao-seedream-5-0-pro-260628:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1005,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_SEEDREAM",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0.03999999910593033,
+              "format": "IMAGE2",
+              "url": "https://media.example.test/audit-5-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "dola-seedream-5-0-pro-260628:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1006,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_SEEDREAM_OVERSEAS",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0.03999999910593033,
+              "format": "IMAGE2",
+              "url": "https://media.example.test/audit-6-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "gemini-3-pro-image:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1007,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_NANOBANANA",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-7-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "gemini-3-pro-image_is_ai_studio:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1008,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_NANOBANANA",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0.03999999910593033,
+              "format": "IMAGE2",
+              "url": "https://media.example.test/audit-8-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "gemini-nano-banana-2.1_is_ai_studio:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1009,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_NANOBANANA",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0.03999999910593033,
+              "format": "IMAGE2",
+              "url": "https://media.example.test/audit-9-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "MiniMax-H3-Image:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1010,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_MINIMAX_IMAGE",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-10-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "gpt-image-2.6-flare:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1011,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_GPT_IMAGE",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 2048,
+              "height": 2048,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-11-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "gpt-image-2.6-sunburst:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1012,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_GPT_IMAGE",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 2048,
+              "height": 2048,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-12-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "gpt-image-2.5-flare:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1013,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_GPT_IMAGE",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 2048,
+              "height": 2048,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-13-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "gpt-image-2.5-sunburst:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1014,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_GPT_IMAGE",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 2048,
+              "height": 2048,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-14-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "gpt-image-2:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1015,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_GPT_IMAGE",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 2048,
+              "height": 2048,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-15-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "gpt-image-2_is_bmc:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1016,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_GPT_IMAGE",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 2048,
+              "height": 2048,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-16-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "v81:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1017,
+          "status": "SUCCESS",
+          "task_type": "TASK_MJ_TXT2IMG",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-17-0.png"
+            },
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-17-1.png"
+            },
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-17-2.png"
+            },
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-17-3.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "v70:txt2img",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1018,
+          "status": "SUCCESS",
+          "task_type": "TASK_MJ_TXT2IMG",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-18-0.png"
+            },
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-18-1.png"
+            },
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-18-2.png"
+            },
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-18-3.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "pixverseV7:reference2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1019,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_PIXVERSE",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 3.0420000553131104,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-19-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "pixverseV7:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1020,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_PIXVERSE",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 3.0420000553131104,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-20-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "doubao-seedance-2-5-flash-261115:reference2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1021,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_SEEDANCE_V2_5_FLASH",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 4.041999816894531,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-21-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "dreamina-seedance-2-5-260628:reference2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1022,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_SEEDANCE_V2_5_OVERSEAS",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 4.041999816894531,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-22-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "doubao-seedance-2-0-260128:reference2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1023,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_SEEDANCE_V2",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 4.041999816894531,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-23-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "dreamina-seedance-2-0-260128:reference2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1024,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_SEEDANCE_V2_OVERSEAS",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 4.041999816894531,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-24-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "doubao-seedance-2-5-260628:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1025,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_SEEDANCE_V2_5",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 4.041999816894531,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-25-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "doubao-seedance-2-5-flash-261115:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1026,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_SEEDANCE_V2_5_FLASH",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 4.041999816894531,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-26-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "kling-v2-1:video-to-audio",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1027,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 4.063000202178955,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-27-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "dreamina-seedance-2-5-260628:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1028,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_SEEDANCE_V2_5_OVERSEAS",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 4.041999816894531,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-28-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "doubao-seedance-2-0-260128:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1029,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_SEEDANCE_V2",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 4.041999816894531,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-29-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "dreamina-seedance-2-0-260128:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1030,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_SEEDANCE_V2_OVERSEAS",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 4.041999816894531,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-30-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "MiniMax-H3:reference2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1031,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_MINIMAX",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 768,
+              "height": 768,
+              "duration": 4.458000183105469,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-31-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "MiniMax-H3:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1032,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_MINIMAX",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 768,
+              "height": 768,
+              "duration": 4.458000183105469,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-32-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "wan3.0-video:reference2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1033,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_WAN",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 2,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-33-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "wan3.0-video:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1034,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_WAN",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 2,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-34-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "happywan-prime:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1035,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_HAPPYWAN",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 640,
+              "height": 640,
+              "duration": 2.0420000553131104,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-35-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "veo-3.1-generate-001:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1036,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_VEO",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 1280,
+              "height": 720,
+              "duration": 4,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-36-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "veo-3.1-generate-001:reference2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1037,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_VEO",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 1280,
+              "height": 720,
+              "duration": 8,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-37-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "kling-v4:reference2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1038,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 940,
+              "height": 940,
+              "duration": 3.0420000553131104,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-38-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "kling-v4:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1039,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 940,
+              "height": 940,
+              "duration": 3.0420000553131104,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-39-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "viduq4-preview:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1040,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_VIDU",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 720,
+              "height": 720,
+              "duration": 3.0420000553131104,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-40-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "viduq4-preview:reference2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1041,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_VIDU",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 720,
+              "height": 720,
+              "duration": 3.0420000553131104,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-41-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "viduq3-pro:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1042,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_VIDU",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 720,
+              "height": 720,
+              "duration": 4.041999816894531,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-42-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "viduq3:reference2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1043,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_VIDU",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 1440,
+              "height": 1440,
+              "duration": 4.041999816894531,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-43-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "adobe_remove_bg:remove_bg",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1044,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_ADOBE_REMOVE_BG",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-44-0.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "vlc_enhance_video_hd:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1045,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_VLC_ENHANCE_HD",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 720,
+              "height": 720,
+              "duration": 4.041999816894531,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-45-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "doubao-seedream-5-5-261028:img2layer",
+    "mode": "image-generation",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1046,
+          "status": "SUCCESS",
+          "task_type": "TASK_TXT2IMG_SEEDREAM",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1024,
+              "height": 1024,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-46-0.png"
+            },
+            {
+              "state": "ready",
+              "media_type": "image",
+              "width": 1013,
+              "height": 1035,
+              "duration": 0,
+              "format": "PNG_PIPE",
+              "url": "https://media.example.test/audit-46-1.png"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "omnihuman-2.0:img2video",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1047,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO_OMNIHUMAN",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 960,
+              "height": 960,
+              "duration": 4,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-47-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "model": "kling-v4:video-edit",
+    "mode": "reference-to-video",
+    "detail": {
+      "code": 0,
+      "status": "success",
+      "data": [
+        {
+          "task_id": 1048,
+          "status": "SUCCESS",
+          "task_type": "TASK_IMG2VIDEO",
+          "artifacts": [
+            {
+              "state": "ready",
+              "media_type": "video",
+              "width": 940,
+              "height": 940,
+              "duration": 3.0420000553131104,
+              "format": "MP4",
+              "url": "https://media.example.test/audit-48-0.mp4"
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

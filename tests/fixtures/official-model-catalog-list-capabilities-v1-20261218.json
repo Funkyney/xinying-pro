@@ -1,0 +1,294 @@
+{
+  "api_code": "model_catalog_list",
+  "api_name": "Agent模型目录",
+  "api_type": "query",
+  "http_method": "GET",
+  "operation": "query",
+  "description": "查询 Agent 可用的模型目录：一步拿到某个范围内（或某个模型）有哪些、去哪个接口调用、怎么填、多少积分。按用途分类：对话 chat、图像/视频生成与处理 generation、音频 audio。**category / id / capability 至少传一个；id 与其余互斥**：category 查一个范围（大类如 generation，或子类如 generation/video），id 查单个模型（模型id:用法，取自此前返回的 items[].id，不存在返回 404）。每条的 id 是唯一模型标识；capabilities 是这条模型**具备的能力码（可多个）**，category / use 只是主用途（决定提交入口），一个模型可以同时具备多种能力；按 category 查会一并带出「主用途不在此、但具备该分类能力」的模型（例如 Seed Audio 也具备 music / sound_effect）；access 是接入端点列表——调用其 api_code 对应的接口，把 model_value 填进入参 model_param，fixed_args 里的入参须同时传，mode 标明同步还是异步；model_param 缺省表示模型由其它入参隐式决定。credit_cost 是积分消耗（折后默认价，unit 为计量单位），缺省表示该模型未接入计价，不代表免费。默认返回摘要；传 detail=true 则每条一并带上参数说明（生成类的 input_slots 与各参数合法值/默认值、chat 的能力范围、音频的输出格式与时长区间）与完整积分档位，体积较大：查范围时建议配合子类、use 或 capability 缩小，查单个模型时（id + detail=true）通常就该传 true。",
+  "request_schema": {
+    "type": "object",
+    "properties": {
+      "category": {
+        "type": "string",
+        "enum": [
+          "chat",
+          "generation",
+          "audio",
+          "chat/llm",
+          "generation/image",
+          "generation/video",
+          "generation/image_process",
+          "generation/video_process",
+          "audio/tts",
+          "audio/reference2audio",
+          "audio/music",
+          "audio/sound_effect"
+        ],
+        "description": "与 id 互斥；category / id / capability 至少传一个。查一个范围：大类（chat / generation / audio）或子类（如 generation/video）。chat=对话 / 大语言模型；generation=内容生成与处理（图像 / 视频）；audio=音频（语音合成 / 音乐 / 音效）；chat/llm=对话大模型（用 chat_submit 异步调用）；generation/image=图像生成；generation/video=视频生成；generation/image_process=图像处理（去背景、图层拆分等）；generation/video_process=视频处理（超分、编辑、延长、视频生音效等）；audio/tts=语音合成（音色设计等）；audio/reference2audio=音频全能参考（Seed Audio：按提示词与参考素材产出语音 / 音乐 / 音效，无画面）；audio/music=音乐生成；audio/sound_effect=音效生成。会同时带出「主用途不在此、但 capabilities 里具备该分类能力」的模型（如 Seed Audio 的 music）"
+      },
+      "id": {
+        "type": "string",
+        "description": "与 category / capability 互斥；category / id / capability 至少传一个。查单个模型：模型条目 id（模型id:用法），取自此前返回的 items[].id；不存在或未对外开放返回 404。传 id 时 use / capability / region 不可再传"
+      },
+      "use": {
+        "type": "string",
+        "description": "可选。进一步按用途过滤，必须属于所选 category，如 generation/video 下的 reference2video / img2video，audio/music 下的 music；写错会 400 并列出合法值"
+      },
+      "capability": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "image_understanding",
+            "video_understanding",
+            "audio_understanding",
+            "text2image",
+            "image2video",
+            "reference2video",
+            "video_extend",
+            "video_edit",
+            "video_to_audio",
+            "remove_background",
+            "image_layer",
+            "tts",
+            "voice_design",
+            "voice_clone",
+            "music",
+            "sound_effect"
+          ]
+        },
+        "description": "可选。按能力码过滤（可重复或逗号分隔，多个取 AND）。合法取值：chat=对话 / 文本生成；image_understanding=图片理解（多模态读图）；video_understanding=视频理解（多模态读视频）；audio_understanding=音频理解（多模态听音频）；text2image=文生图；image2video=图生视频；reference2video=参考生视频；video_extend=视频延长；video_edit=视频编辑；video_to_audio=视频生音频（音画同出）；remove_background=去背景；image_layer=图像分层；tts=语音合成；voice_design=音色设计（自然语言描述音色）；voice_clone=声音复刻 / 参考音色；music=音乐生成；sound_effect=音效生成。与 use 的区别：use 是主用途（决定提交入口），capability 覆盖「这个模型还会什么」（如 Seed Audio 1.0 主用途 tts，capabilities 里另有 music / sound_effect）。可单独使用（不必先知道 category），也可与 category 组合缩小范围；写错或该分类下没有具备该能力的模型会 400 并列出可选值。传 id 时不可再传"
+      },
+      "region": {
+        "type": "string",
+        "enum": [
+          "cn",
+          "overseas"
+        ],
+        "description": "可选。按区域过滤：cn 国内 / overseas 海外"
+      },
+      "detail": {
+        "type": "boolean",
+        "description": "可选，默认 false。true=每条一并带上参数说明（params）、来源与完整积分档位（credit_cost.tiers），一步拿全；体积较大，查范围时建议配合子类、use 或 capability 缩小范围，查单个模型（id）时通常就该传 true"
+      },
+      "project_id": {
+        "type": "string",
+        "description": "可选。项目 ID，用于按项目所属团队/组织解析配额包剩余积分（quota）"
+      },
+      "team_id": {
+        "type": "string",
+        "description": "可选。团队 ID（优先级高于 project_id），用于解析团队配额包剩余积分（quota）"
+      }
+    }
+  },
+  "response_schema": {
+    "type": "object",
+    "properties": {
+      "code": {
+        "type": "integer"
+      },
+      "status": {
+        "type": "string"
+      },
+      "message": {
+        "type": "string"
+      },
+      "data": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "仅按 category 查询时返回"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "category": {
+                  "type": "string"
+                },
+                "use": {
+                  "type": "string"
+                },
+                "model_id": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "provider": {
+                  "type": "string"
+                },
+                "region": {
+                  "type": "string"
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "来源自带的展示标签（可能是中文 UI 文案），不用于检索"
+                },
+                "capabilities": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "chat",
+                      "image_understanding",
+                      "video_understanding",
+                      "audio_understanding",
+                      "text2image",
+                      "image2video",
+                      "reference2video",
+                      "video_extend",
+                      "video_edit",
+                      "video_to_audio",
+                      "remove_background",
+                      "image_layer",
+                      "tts",
+                      "voice_design",
+                      "voice_clone",
+                      "music",
+                      "sound_effect"
+                    ]
+                  },
+                  "description": "归一后的能力码（可多个）：use 推导 + 来源能力码 + 条目显式声明；capability 参数按它过滤"
+                },
+                "access": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "description": "一个接入端点：调用 api_code 对应的接口，把 model_value 填进入参 model_param，fixed_args 须同时传",
+                    "properties": {
+                      "api_code": {
+                        "type": "string"
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "sync",
+                          "async"
+                        ]
+                      },
+                      "model_param": {
+                        "type": "string",
+                        "description": "缺省=模型由其它入参隐式决定（如 TTS 由 voice_id 决定引擎）"
+                      },
+                      "model_value": {
+                        "type": "string"
+                      },
+                      "fixed_args": {
+                        "type": "object"
+                      },
+                      "note": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "api_code",
+                      "mode"
+                    ]
+                  }
+                },
+                "credit_cost": {
+                  "type": "object",
+                  "description": "积分消耗（折后默认价）。缺省=该模型未接入计价，不代表免费",
+                  "properties": {
+                    "basis": {
+                      "type": "string",
+                      "description": "计价基准：per_second/per_image/per_invocation/per_million_token/per_second_with_input/mixed"
+                    },
+                    "unit": {
+                      "type": "string"
+                    },
+                    "min": {
+                      "type": "number"
+                    },
+                    "max": {
+                      "type": "number"
+                    },
+                    "tiers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      },
+                      "description": "仅 detail=true：分辨率 × 音频模式档位"
+                    }
+                  }
+                },
+                "quota": {
+                  "type": "object",
+                  "description": "当前请求空间下命中配额包控制时的剩余积分信息；缺省=不受配额包控制（unlimited 或未接入计价）",
+                  "properties": {
+                    "remaining": {
+                      "type": "number",
+                      "description": "当前生效配额包层的剩余可用积分"
+                    },
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "team",
+                        "group",
+                        "global"
+                      ],
+                      "description": "实际生效的配额包层级"
+                    },
+                    "group_key": {
+                      "type": "string",
+                      "description": "模型所属限额分组（同一分组下的模型共用此剩余积分）"
+                    }
+                  },
+                  "required": [
+                    "remaining",
+                    "scope"
+                  ]
+                },
+                "params": {
+                  "type": "object",
+                  "description": "仅 detail=true：参数说明，随来源不同"
+                },
+                "origin": {
+                  "type": "object",
+                  "description": "仅 detail=true：继承来源 {source, key}"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "category",
+                "use",
+                "model_id",
+                "access"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "depends_on": [],
+  "poll_query_api": null,
+  "success_condition": null,
+  "async_mode": "sync",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  },
+  "spec_version": "capabilities-v1",
+  "status": "active"
+}

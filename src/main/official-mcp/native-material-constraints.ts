@@ -11,6 +11,8 @@ import { assertUploadSnapshot } from "./upload-snapshot";
 import { officialSchemaPropertiesAt } from "./request-contract";
 import type { OfficialMaterial } from "./plan";
 import type { JsonObject } from "./transport";
+import { resolveOfficialMaterialDetail } from "./uploaded-material";
+import { officialPortraitAssetProtocol, verifiedOfficialPortraitAssetKind } from "./portrait-generation";
 
 export interface NativeMaterialMetadata {
   kind?: "image" | "video" | "audio";
@@ -24,6 +26,13 @@ export interface NativeMaterialMetadata {
   pages?: number;
 }
 export type NativeMaterialReader = Pick<AiMediaReader, "probe">;
+type DeferredCloudField = "fileSize" | "frameRate";
+interface VerifiedCloudMetadata { materialId: number; kind: "image" | "video" | "audio"; deferred: DeferredCloudField[] }
+const verifiedCloudMetadata = new WeakMap<NativeMaterialMetadata, VerifiedCloudMetadata>();
+export interface NativeMaterialConstraintReport {
+  deferredCloudChecks: Array<{ materialId: number; slot: OfficialMaterial["slot"]; fields: DeferredCloudField[] }>;
+  deferredAssetChecks: Array<{ slot: OfficialMaterial["slot"]; kind: "image" | "video" }>;
+}
 const media = new AiMediaProcessor();
 const record = (value: unknown): value is JsonObject => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const finitePositive = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
@@ -132,6 +141,35 @@ export function fromOfficialMaterialDetailPayloadMetadata(payload: JsonObject, e
   return result;
 }
 
+/** The normalized official cloud-detail contract intentionally does not expose
+ * byte size or frame rate. Only this identity-verifying factory may mark those
+ * two absent fields for server-side validation. No generic metadata flag,
+ * guessed value, no-person claim or persisted token can grant this exception.
+ * A future size/fps declaration must be explicitly adapted, not ignored. */
+export function fromVerifiedOfficialCloudMaterialDetail(document: JsonObject, result: JsonObject, materialId: number,
+  expectedKind: "image" | "video" | "audio"): NativeMaterialMetadata {
+  const payload = resolveOfficialMaterialDetail(document, result, materialId, `${expectedKind}/x-official-material`);
+  const metadata = fromOfficialMaterialDetailPayloadMetadata(payload, expectedKind, document);
+  const root = officialSchemaPropertiesAt(document.response_schema, []);
+  const properties = root && Object.hasOwn(root, "material_id") ? root : officialSchemaPropertiesAt(document.response_schema, ["data"]);
+  const invalid = () => new AppError("OFFICIAL_MATERIAL_DETAIL_INVALID", "官方云素材字节数或帧率规格声明尚未适配，未忽略已返回字段或伪造规格");
+  if (!properties) throw invalid();
+  const hiddenFields = ["fileSize", "file_size", "size", "bytes", "frameRate", "frame_rate", "fps"];
+  if (hiddenFields.some(field => Object.hasOwn(payload, field) || Object.hasOwn(properties, field))) throw invalid();
+  const normalized = !Object.hasOwn(properties, "source_info")
+    && properties.material_id?.type === "integer" && properties.material_type?.type === "string"
+    && properties.width?.type === "integer" && properties.height?.type === "integer"
+    && properties.duration?.type === "number" && properties.format?.type === "string";
+  if (normalized) {
+    const deferred: DeferredCloudField[] = [];
+    if (metadata.fileSize === undefined) deferred.push("fileSize");
+    if (expectedKind === "video" && metadata.frameRate === undefined) deferred.push("frameRate");
+    Object.freeze(metadata);
+    verifiedCloudMetadata.set(metadata, { materialId, kind: expectedKind, deferred });
+  }
+  return metadata;
+}
+
 /** Pure metadata verification for decoded local originals or trusted,
  * identity-checked official material_detail responses. URLs/thumbnails and
  * filenames are not metadata evidence and must never be decoded remotely here. */
@@ -143,6 +181,7 @@ export function metadataFailure(metadata: NativeMaterialMetadata | undefined, va
   if (!record(validation)) return "官方素材上传限制未完整声明";
   const rule = validation;
   if (!metadata || metadata.kind !== expected) return "无法确认所选素材的真实媒体类型";
+  const deferred = verifiedCloudMetadata.get(metadata)?.deferred ?? [];
   if (!Array.isArray(rule.formats) || !rule.formats.length) return "官方素材上传限制未声明可用格式";
   if (typeof metadata.format !== "string" || !metadata.format.trim() || metadata.format.length > 256) return "无法确认素材的实际容器或图片格式";
   const allowed = rule.formats.map(normalizeFormat);
@@ -156,10 +195,10 @@ export function metadataFailure(metadata: NativeMaterialMetadata | undefined, va
   // proxy's independently declared 500 MiB ceiling remains enforced. Missing
   // maxSize is not the same declaration and is never replaced with 25/30 MiB.
   if (!Object.hasOwn(rule, "maxSize") || rule.maxSize !== null && !finitePositive(rule.maxSize)) return "官方素材上传限制未明确文件大小上限";
-  if (!Number.isSafeInteger(metadata.fileSize) || !finitePositive(metadata.fileSize)) return "无法确认素材的实际文件大小";
+  if ((!Number.isSafeInteger(metadata.fileSize) || !finitePositive(metadata.fileSize)) && !deferred.includes("fileSize")) return "无法确认素材的实际文件大小";
   const maxBytes = (rule.maxSize === null ? 500 : Math.min(rule.maxSize, 500)) * 1024 * 1024;
-  if (metadata.fileSize > maxBytes) return "素材超过官方单文件上传限制";
-  if (rule.minSize != null && metadata.fileSize < rule.minSize * 1024 * 1024) return "素材小于官方单文件上传限制";
+  if (metadata.fileSize !== undefined && metadata.fileSize > maxBytes) return "素材超过官方单文件上传限制";
+  if (metadata.fileSize !== undefined && rule.minSize != null && metadata.fileSize < rule.minSize * 1024 * 1024) return "素材小于官方单文件上传限制";
   if (expected === "image" && metadata.pages !== undefined && metadata.pages !== 1) return "参考图片包含多帧，未当作普通静态参考图提交";
 
   if (expected !== "audio") {
@@ -181,8 +220,8 @@ export function metadataFailure(metadata: NativeMaterialMetadata | undefined, va
     if (!finitePositive(metadata.durationSeconds)) return "无法确认音视频实际时长，不能校验官方时长限制";
     if (rule.minDuration != null && metadata.durationSeconds < rule.minDuration || rule.maxDuration != null && metadata.durationSeconds > rule.maxDuration) return `素材实际时长 ${metadata.durationSeconds} 秒不符合官方 ${rule.minDuration ?? "不限"}–${rule.maxDuration ?? "不限"} 秒限制`;
     if (expected === "video" && (rule.minFrame > 0 || rule.maxFrame > 0)) {
-      if (!finitePositive(metadata.frameRate)) return "无法确认视频帧率，不能校验官方限制";
-      if (rule.minFrame > 0 && metadata.frameRate < rule.minFrame || rule.maxFrame > 0 && metadata.frameRate > rule.maxFrame) return "视频帧率不符合官方限制";
+      if (!finitePositive(metadata.frameRate) && !deferred.includes("frameRate")) return "无法确认视频帧率，不能校验官方限制";
+      if (metadata.frameRate !== undefined && (rule.minFrame > 0 && metadata.frameRate < rule.minFrame || rule.maxFrame > 0 && metadata.frameRate > rule.maxFrame)) return "视频帧率不符合官方限制";
     }
   }
   return undefined;
@@ -193,7 +232,7 @@ export function metadataFailure(metadata: NativeMaterialMetadata | undefined, va
  * Remote material values require trusted metadata supplied by the service; this
  * layer never fabricates dimensions from filenames, URLs or request defaults. */
 export async function assertNativeMaterialConstraints(materials: OfficialMaterial[], model: JsonObject | undefined, guard: () => void,
-  reader: NativeMaterialReader = media, cloudMetadata?: ReadonlyMap<OfficialMaterial, NativeMaterialMetadata>): Promise<void> {
+  reader: NativeMaterialReader = media, cloudMetadata?: ReadonlyMap<OfficialMaterial, NativeMaterialMetadata>): Promise<NativeMaterialConstraintReport> {
   guard();
   if (!model) throw bad("官方模型素材契约未确认");
   const adaptationFailure = officialModelAdaptationFailure(model, true);
@@ -213,6 +252,8 @@ export async function assertNativeMaterialConstraints(materials: OfficialMateria
     if (slot === "tailFrame" && quantity && rule?.is_required_first_frame === true && !counts.get("firstFrame")) throw bad("官方尾帧素材需要同时提供首帧");
   }
   const collected: Array<{ material: OfficialMaterial; metadata: NativeMaterialMetadata; rule: JsonObject }> = [];
+  const deferredCloudChecks: NativeMaterialConstraintReport["deferredCloudChecks"] = [];
+  const deferredAssetChecks: NativeMaterialConstraintReport["deferredAssetChecks"] = [];
   for (const material of materials) {
     guard();
     const expected = slotKind(material.slot), rule = input[`${material.slot}Validation`];
@@ -220,9 +261,23 @@ export async function assertNativeMaterialConstraints(materials: OfficialMateria
     let metadata: NativeMaterialMetadata;
     const reference = material.reference;
     if (!reference) {
+      const assetKind = verifiedOfficialPortraitAssetKind(material.value);
+      if (assetKind && officialPortraitAssetProtocol(model.model_variant, assetKind)) {
+        if (assetKind !== expected) throw bad("官方人像资产媒体类型与所选素材槽位不一致");
+        // Active exact-ID/library authorization was freshly checked by the
+        // executor. An asset is not a new raw-file upload; unavailable asset
+        // byte/duration/fps specs remain a server check, never invented here.
+        deferredAssetChecks.push({ slot: material.slot, kind: assetKind });
+        continue;
+      }
       const trusted = cloudMetadata?.get(material);
       if (!trusted) throw bad(`官方 ${material.slot} 云素材缺少已核实的规格，不能跳过当前模型限制`);
-      metadata = { ...trusted };
+      const provenance = verifiedCloudMetadata.get(trusted);
+      if (provenance) {
+        if (material.value?.material_id !== provenance.materialId || expected !== provenance.kind) throw bad("官方云素材规格凭据与原素材编号或槽位不一致");
+        if (provenance.deferred.length) deferredCloudChecks.push({ materialId: provenance.materialId, slot: material.slot, fields: [...provenance.deferred] });
+      }
+      metadata = trusted;
     } else {
       await assertUploadSnapshot(reference); guard();
       const uploadFailure = officialMaterialUploadFailure(reference, rule);
@@ -266,4 +321,5 @@ export async function assertNativeMaterialConstraints(materials: OfficialMateria
     }
   }
   guard();
+  return { deferredCloudChecks, deferredAssetChecks };
 }

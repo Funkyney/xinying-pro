@@ -5,7 +5,7 @@ describe("composed packaging integrity gates", () => {
   for (const stage of ["before", "after"]) {
     const file = "scripts/packaging/" + stage + "-pack.cjs";
     const media = "../media/" + stage + "-pack.cjs", python = "../python/" + stage + "-pack.cjs", engine = "../ai-engine/" + stage + "-pack.cjs", mobile = "../dsh-mobile/" + stage + "-pack.cjs";
-    const security = "../qa/release-video-reference-security-guard-20261218.mjs";
+    const security = "../qa/release-model-compatibility-security-guard-20261218.mjs";
     const load = (fail?: string) => {
       const calls: string[] = [], context = { fixture: true }, module = { exports: undefined as unknown };
       const hook = (name: string) => async (received: unknown) => {

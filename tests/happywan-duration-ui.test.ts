@@ -10,6 +10,8 @@ import { defaultQuickOptions } from "../src/shared/ai-quick-generation";
 import { replaceDynamicModelProfiles } from "../src/shared/model-profiles";
 import observedModels from "./fixtures/official-generation-models-20261215.json";
 import observedCreate from "./fixtures/official-generation-create-20261215.json";
+import currentModels from "./fixtures/official-generation-models-20261218.json";
+import currentCreate from "./fixtures/official-generation-create-20261218.json";
 
 const models = observedModels.models as JsonObject[];
 const create = observedCreate as JsonObject;
@@ -35,7 +37,7 @@ describe("HappyWan duration selection and saved chat settings", () => {
     expect(readComposerMode("happywan-duration")).toEqual(settings);
     expect(fetch).not.toHaveBeenCalled();
   });
-  it.each([-2, 46, 2.5])("rejects invalid numeric UI-cache duration %s without retaining corrupt settings", duration => {
+  it.each([-2, 61, 2.5])("rejects invalid numeric UI-cache duration %s without retaining corrupt settings", duration => {
     saveComposerMode("invalid-happywan-duration", original(duration));
     expect(readComposerMode("invalid-happywan-duration").video).toEqual(defaultQuickOptions("video"));
   });
@@ -52,6 +54,21 @@ describe("HappyWan duration selection and saved chat settings", () => {
     expect(changed).not.toHaveBeenCalled();
     await act(async () => { select.value = "45"; select.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(changed).toHaveBeenCalledWith(45);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("preserves PixVerse V7's 60-second selection before catalog load and exposes only its exact menu", async () => {
+    const state = original(60); state.video.modelName = "PixVerse V7 首帧";
+    saveComposerMode("pixverse-v7-duration", state);
+    expect(readComposerMode("pixverse-v7-duration")).toEqual(state);
+    const declarations = Object.values((currentModels as JsonObject).data.model_config_list).flat() as JsonObject[];
+    const selected = declarations.find(model => model.model_variant === "pixverseV7:img2video")!;
+    const entry = inspectGenerationModelCatalog([selected], currentCreate as JsonObject)[0];
+    expect(entry.status, entry.reason).toBe("compatible");
+    const changed = vi.fn();
+    await act(async () => root.render(h(GenerationDurationControl, { profile: entry.profile!, value: 60, onChange: changed })));
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="时长（秒）"]')!;
+    expect([...select.options].map(option => Number(option.value))).toEqual(Array.from({ length: 58 }, (_, index) => index + 3));
+    expect(select.value).toBe("60"); expect(changed).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
 });

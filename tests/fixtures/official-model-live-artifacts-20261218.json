@@ -1,0 +1,70 @@
+{
+  "code": 0,
+  "status": "success",
+  "data": [
+    {
+      "task_id": 1001,
+      "status": "SUCCESS",
+      "task_type": "TASK_IMG2VIDEO",
+      "artifacts": [
+        {
+          "state": "ready",
+          "media_type": "video",
+          "url": "https://media.example.test/original-0-0.mp4",
+          "width": 640,
+          "height": 640,
+          "duration": 4.063000202178955,
+          "format": "MP4"
+        }
+      ]
+    },
+    {
+      "task_id": 1002,
+      "status": "SUCCESS",
+      "task_type": "TASK_IMG2VIDEO_HAPPYWAN",
+      "artifacts": [
+        {
+          "state": "ready",
+          "media_type": "video",
+          "url": "https://media.example.test/original-1-0.mp4",
+          "width": 640,
+          "height": 640,
+          "duration": 2.0420000553131104,
+          "format": "MP4"
+        }
+      ]
+    },
+    {
+      "task_id": 1003,
+      "status": "SUCCESS",
+      "task_type": "TASK_IMG2VIDEO_SEEDANCE_V2_5",
+      "artifacts": [
+        {
+          "state": "ready",
+          "media_type": "video",
+          "url": "https://media.example.test/original-2-0.mp4",
+          "width": 640,
+          "height": 640,
+          "duration": 4.041999816894531,
+          "format": "MP4"
+        }
+      ]
+    },
+    {
+      "task_id": 1004,
+      "status": "SUCCESS",
+      "task_type": "TASK_TXT2IMG_NANOBANANA",
+      "artifacts": [
+        {
+          "state": "ready",
+          "media_type": "image",
+          "url": "https://media.example.test/original-3-0.png",
+          "width": 1024,
+          "height": 1024,
+          "duration": 0,
+          "format": "PNG_PIPE"
+        }
+      ]
+    }
+  ]
+}

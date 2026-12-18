@@ -22,6 +22,10 @@ export function officialDeclaredModes(model: JsonObject): ProjectMode[] {
       && slots.every((slot: JsonObject) => slot.slot === "prompt" || !slot.required && !(slot.min_count > 0)) ? ["text-to-video" as const] : []), "reference-to-video"];
   }
   if (type === "video-edit" || type === "videoextend" || type === "video-enhance-hd") return ["reference-to-video"];
+  // Reviewed official capability: video sound generation is audio+picture,
+  // and task_detail normalizes this exact model's deliverable as video. Do
+  // not infer an output contract for other providers from the suffix alone.
+  if (model.model_variant === "kling-v2-1:video-to-audio" && type === "video-to-audio") return ["reference-to-video"];
   if (type !== "img2video" && type !== "text2video" && type !== "start-end2video") return [];
   if (!names.has("firstFrame") && (names.has("image") || names.has("audio"))) return ["reference-to-video"];
   const modes: ProjectMode[] = [];

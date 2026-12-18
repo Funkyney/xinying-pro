@@ -214,9 +214,13 @@ export async function resolveDirectorMaterialRouting(
     .map((material, index) => ({ material, index }))
     .filter((entry): entry is { material: DirectorFileMaterialInput; index: number } => entry.material.kind === "file");
   const nativeImageAudit = service.directorUsesDirectImageReferences(manifest);
-  const officialImages = nativeImageAudit
-    ? fileMaterials.filter(({ material }) => referenceMediaKindForPath(material.path) === "image") : [];
-  const officialPaths = new Set(officialImages.map(({ material }) => path.resolve(material.path).toLowerCase()));
+  const directVideoReferences = service.directorUsesDirectVideoReferences(manifest);
+  const officialReferences = fileMaterials.filter(({ material }) => {
+    const kind = referenceMediaKindForPath(material.path);
+    return kind === "image" && nativeImageAudit || kind === "video" && directVideoReferences;
+  });
+  const officialImages = officialReferences.filter(({ material }) => referenceMediaKindForPath(material.path) === "image");
+  const officialPaths = new Set(officialReferences.map(({ material }) => path.resolve(material.path).toLowerCase()));
   // Review routing needs neither image analysis nor audio hashes. Import still
   // validates every file and hashes it for identity/order and immutable snapshots.
   const routingFiles = fileMaterials.filter(({ material }) => !officialPaths.has(path.resolve(material.path).toLowerCase())
@@ -225,7 +229,7 @@ export async function resolveDirectorMaterialRouting(
   const cacheByPath = new Map(cacheEntries.map((entry) => [path.resolve(entry.path).toLowerCase(), entry]));
   const materials = [...manifest.materials];
   const summary: DirectorMaterialRoutingSummary = {
-    nonAudio: cacheEntries.length + officialImages.length,
+    nonAudio: cacheEntries.length + officialReferences.length,
     officialImages: officialImages.length,
     explicit: 0,
     cacheHits: 0,

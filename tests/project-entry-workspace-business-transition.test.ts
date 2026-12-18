@@ -26,8 +26,8 @@ const make = () => ({ manifestBytes: snapshot.manifestBytes, beforeBytes: snapsh
 const verify = (value = make()) => verifyProjectEntryWorkspaceBusinessSnapshot(value);
 
 describe("independent project-entry and colleague workspace-upgrade source repair proof", () => {
-  it("still refuses to treat the new material-detail repair as the exact old source", () => {
-    expect(() => auditProjectEntryWorkspaceBusinessTransition(currentRepository)).toThrow(/Source differs from the exact authorized project-entry repair/);
+  it("still refuses to treat the model-compatibility successor as the exact old source", () => {
+    expect(() => auditProjectEntryWorkspaceBusinessTransition(currentRepository)).toThrow(/Complete project-entry src inventory differs/);
   });
   it("pins the released 1.0.8 source and exactly nine changed plus two added files", () => {
     expect(reviewedProjectEntryWorkspaceBeforeCommit).toBe("fb8d5001af209d894f69d8b1ca9c0f02fb54a9ae");

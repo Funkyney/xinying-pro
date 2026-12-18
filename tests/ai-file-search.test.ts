@@ -30,18 +30,22 @@ describe("bounded resumable filename discovery", () => {
     }
     return pages;
   };
-  it("can reach matches after the old 5000-entry boundary without restarting earlier directory pages", async () => {
-    for (let index = 0; index < 5_301; index++) write(`reference-${String(index).padStart(5, "0")}.png`);
-    const pageRead = vi.spyOn(workspace, "page");
-    const first = await workspace.searchPage(id, { query: "not-present" });
-    expect(first).toMatchObject({ path: root, files: [], truncated: true, scannedEntries: 5_000, totalScannedEntries: 5_000 }); expect(first.nextCursor).toBeTruthy();
-    const pages = await finish("not-present", first);
-    expect(pages.at(-1)).toMatchObject({ totalScannedEntries: 5_301, nextCursor: null, truncated: false });
-    expect(pageRead).toHaveBeenCalledTimes(22); expect(pageRead.mock.calls.filter(call => call[3] === undefined)).toHaveLength(1);
-    const all = await finish("reference-", await workspace.searchPage(id, { query: "reference-" }));
-    expect(all.every(page => page.files.length <= 100 && page.scannedEntries <= 5_000)).toBe(true);
-    expect(new Set(all.flatMap(page => page.files.map(file => file.name))).size).toBe(5_301);
-    expect(all.flatMap(page => page.files).some(file => file.name === "reference-05300.png")).toBe(true);
+  describe("with a directory beyond the old entry boundary", () => {
+    beforeEach(() => {
+      for (let index = 0; index < 5_301; index++) write(`reference-${String(index).padStart(5, "0")}.png`);
+    });
+    it("can reach matches after the old 5000-entry boundary without restarting earlier directory pages", async () => {
+      const pageRead = vi.spyOn(workspace, "page");
+      const first = await workspace.searchPage(id, { query: "not-present" });
+      expect(first).toMatchObject({ path: root, files: [], truncated: true, scannedEntries: 5_000, totalScannedEntries: 5_000 }); expect(first.nextCursor).toBeTruthy();
+      const pages = await finish("not-present", first);
+      expect(pages.at(-1)).toMatchObject({ totalScannedEntries: 5_301, nextCursor: null, truncated: false });
+      expect(pageRead).toHaveBeenCalledTimes(22); expect(pageRead.mock.calls.filter(call => call[3] === undefined)).toHaveLength(1);
+      const all = await finish("reference-", await workspace.searchPage(id, { query: "reference-" }));
+      expect(all.every(page => page.files.length <= 100 && page.scannedEntries <= 5_000)).toBe(true);
+      expect(new Set(all.flatMap(page => page.files.map(file => file.name))).size).toBe(5_301);
+      expect(all.flatMap(page => page.files).some(file => file.name === "reference-05300.png")).toBe(true);
+    });
   });
   it("uses an explicit subdirectory and a literal query, leaving original contents and conversation unchanged", async () => {
     fs.mkdirSync(path.join(root, "selected")); fs.mkdirSync(path.join(root, "other"));

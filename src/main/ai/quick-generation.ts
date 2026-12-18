@@ -18,7 +18,7 @@ export const aiQuickGenerationSchema = z.object({
     z.object({ ...common, mode: z.enum(["text-image", "reference-image"]), imageBackground: z.enum(["default", "opaque", "transparent"]), imageOutputFormat: z.enum(["default", "png", "gif"]).optional() }).strict(),
     // Shape validation only. quickPlanInput still checks the exact selected
     // model profile; -1 is never an alias of the existing adaptive 0 choice.
-    z.object({ ...common, mode: z.literal("video"), duration: z.union([z.literal(-1), z.literal(0), z.number().int().min(2).max(45)]), audioEnabled: z.boolean(), draftMode: z.boolean(), videoFormat: z.enum(["mp4", "mov"]) }).strict(),
+    z.object({ ...common, mode: z.literal("video"), duration: z.union([z.literal(-1), z.literal(0), z.number().int().min(2).max(60)]), audioEnabled: z.boolean(), draftMode: z.boolean(), videoFormat: z.enum(["mp4", "mov"]) }).strict(),
   ]), personChecks: z.array(z.object({ attachmentId: z.string().uuid(), containsPerson: z.boolean() }).strict()).max(10).optional(),
 }).strict();
 

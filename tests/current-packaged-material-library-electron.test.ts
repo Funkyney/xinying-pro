@@ -25,8 +25,8 @@ describe("new material-detail repair cannot inherit historical release permissio
   it("keeps source-only repair and old publication approval separate", () => {
     expect(verifyVideoReferencePermissionBusinessSnapshot(readReviewedVideoReferencePermissionSnapshot(root))).toMatchObject({ repairOnly: true,
       installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
-    expect(() => auditMaterialDetailBusinessTransition(root)).toThrow(/Source differs from the exact authorized material-detail repair/);
-    expect(() => auditCurrentReleasePackageTransition(root)).toThrow(/Source differs from the exact authorized project-entry repair/);
+    expect(() => auditMaterialDetailBusinessTransition(root)).toThrow(/Complete material-detail src inventory differs/);
+    expect(() => auditCurrentReleasePackageTransition(root)).toThrow(/Complete project-entry src inventory differs/);
   });
 });
 

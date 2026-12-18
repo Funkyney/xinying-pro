@@ -28,8 +28,8 @@ describe("current approved packaged material-library verification", () => {
   it("does not grant the new source repair historical package or publication approval", () => {
     expect(verifyVideoReferencePermissionBusinessSnapshot(readReviewedVideoReferencePermissionSnapshot(root))).toMatchObject({ repairOnly: true,
       installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
-    expect(() => auditMaterialDetailBusinessTransition(root)).toThrow(/Source differs from the exact authorized material-detail repair/);
-    expect(() => auditCurrentReleasePackageTransition(root)).toThrow(/Source differs from the exact authorized project-entry repair/);
+    expect(() => auditMaterialDetailBusinessTransition(root)).toThrow(/Complete material-detail src inventory differs/);
+    expect(() => auditCurrentReleasePackageTransition(root)).toThrow(/Complete project-entry src inventory differs/);
   });
   it("leaves both frozen 1.0.8 verifier files byte-for-byte unchanged", () => {
     expect(sha("scripts/verify-packaged-material-library.mjs")).toBe("b28e7203de9c3e623ebf6ba9de4ad58676d5c58d25e71148460db6ba1775b8d6");

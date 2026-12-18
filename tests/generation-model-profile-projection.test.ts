@@ -105,13 +105,15 @@ describe("Agent and quick requests use the same explicit declaration", () => {
     expect(quickPlanInput("Original", options(profile.name, -1), []).settings?.duration).toBe(-1);
   });
 
-  it("does not silently enable fixed official defaults on a quick request or relax existing flags", () => {
+  it("uses target defaults for unexposed quick controls without changing an explicit displayed audio choice", () => {
     const profile = video({ controlDefaults: { smartBalance: true, promptOptimizer: true, audioEnabled: true }, controlSupport: { smartBalance: false, promptOptimizer: false, audioEnabled: false } });
     expect(validDynamicModelProfile(profile)).toBe(true); activate(profile);
     const current = options(profile.name), before = structuredClone(current);
     expect(quickOptionsIssue(current)).toContain("生成方案点击“采用模型默认”");
-    expect(() => quickPlanInput("Do not change flags", current, [])).toThrow("智能均衡");
+    expect(() => quickPlanInput("Do not change flags", current, [])).toThrow("生成声音");
     expect(current).toEqual(before);
+    expect(quickPlanInput("Use displayed compatible audio", { ...current, audioEnabled: true }, []).settings)
+      .toMatchObject({ smartBalance: true, promptOptimizer: true, audioEnabled: true });
     expect(validDynamicModelProfile(video({ controlDefaults: { hiddenFlag: true } as any }))).toBe(false);
     expect(validDynamicModelProfile(video({ controlSupport: { smartBalance: "false" } as any }))).toBe(false);
   });

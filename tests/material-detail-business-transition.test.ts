@@ -26,10 +26,10 @@ const make = () => ({ manifestBytes: snapshot.manifestBytes, beforeBytes: snapsh
   sourceBytes: { ...snapshot.sourceBytes } as Record<string, Buffer>, evidenceBytes: { ...snapshot.evidenceBytes } as Record<string, Buffer> });
 
 describe("independent historical material-detail repair source proof, not successor publication approval", () => {
-  it("does not accept the new permission repair as the frozen material-detail source", () => {
+  it("does not accept the model-compatibility successor as the frozen material-detail source", () => {
     expect(verifyVideoReferencePermissionBusinessSnapshot(readReviewedVideoReferencePermissionSnapshot(currentRepository))).toMatchObject({ repairOnly: true,
       installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
-    expect(() => auditMaterialDetailBusinessTransition(currentRepository)).toThrow(/Source differs from the exact authorized material-detail repair/);
+    expect(() => auditMaterialDetailBusinessTransition(currentRepository)).toThrow(/Complete material-detail src inventory differs/);
   });
   it("pins released 1.0.9 and allows precisely five authorized source changes with no added or removed production files", () => {
     expect(reviewedMaterialDetailBeforeCommit).toBe("9182ddcef8dc7c5d1733cdc27edc62bae9397a74");
