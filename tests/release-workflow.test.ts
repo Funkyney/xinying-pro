@@ -34,6 +34,19 @@ describe("Verified dual-platform release", () => {
     expect(commands.some((command: string) => command.includes("node scripts/qa/release-model-compatibility-security-guard-20261218.mjs --audit-file"))).toBe(true);
   });
 
+  it("fetches fixed Git-before test history only for verify jobs, without changing any packaging checkout", () => {
+    const ci = load(fs.readFileSync(".github/workflows/ci.yml", "utf8"));
+    for (const document of [ci, workflow]) {
+      for (const [name, job] of Object.entries(document.jobs) as Array<[string, any]>) {
+        const checkouts = job.steps.filter((step: any) => step.uses === "actions/checkout@v6");
+        expect(checkouts).toHaveLength(1);
+        expect(checkouts[0]).toEqual(name === "verify"
+          ? { uses: "actions/checkout@v6", with: { "fetch-depth": 0 } }
+          : { uses: "actions/checkout@v6" });
+      }
+    }
+  });
+
   it("executes clean-profile bundled skills and actual official Runtime setup on all released architectures", () => {
     expect(workflow.jobs.windows.steps.some((step: any) => step.run === "node scripts/verify-first-run.mjs release/win-unpacked")).toBe(true);
     expect(workflow.jobs.macos.steps.find((step: any) => step.name === "Execute actual packaged Intel components").run).toContain("node scripts/verify-first-run.mjs");

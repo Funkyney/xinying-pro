@@ -153,6 +153,21 @@ describe("new release cannot overwrite disagreeing actual inputs before projecti
     expect(() => verifyModelCompatibilityReleaseWorkflows(value.workflowBytes, value.manifestBytes)).toThrow();
     expect(() => projectModelCompatibilityReleaseWorkflowBytes(value.workflowBytes)).toThrow();
   });
+  it.each(modelCompatibilityReleaseWorkflowPaths)("requires full fixed-before Git history in the exact verify job: %s", name => {
+    for (const history of ["", "        with:\n          fetch-depth: 1\n"]) {
+      const value = clone(); value.workflowBytes[name] = Buffer.from(value.workflowBytes[name].toString().replace("        with:\n          fetch-depth: 0\n", history));
+      expect(() => projectModelCompatibilityReleaseWorkflowBytes(value.workflowBytes)).toThrow(/Only the verify job must receive complete fixed Git history/);
+    }
+  });
+  it.each(["prepare", "windows", "macos", "macos-apple-silicon", "release"])("does not allow the verify-only history exception to move to %s", job => {
+    const value = clone(), name = ".github/workflows/release.yml", checkout = "      - uses: actions/checkout@v6";
+    const text = value.workflowBytes[name].toString().replace("        with:\n          fetch-depth: 0\n", "");
+    const jobStart = text.indexOf(`  ${job}:\n`), checkoutStart = text.indexOf(checkout, jobStart);
+    expect(jobStart).toBeGreaterThan(0); expect(checkoutStart).toBeGreaterThan(jobStart);
+    const end = checkoutStart + checkout.length;
+    value.workflowBytes[name] = Buffer.from(text.slice(0, end) + "\n        with:\n          fetch-depth: 0" + text.slice(end));
+    expect(() => projectModelCompatibilityReleaseWorkflowBytes(value.workflowBytes)).toThrow(/Only the verify job must receive complete fixed Git history/);
+  });
   it.each(modelCompatibilityReleaseVerificationPaths)("pins each current actual-package native verifier: %s", name => {
     const value = clone(); value.verificationBytes[name] = changed(value.verificationBytes[name]);
     expect(() => verifyModelCompatibilityReleaseSnapshot(value)).toThrow(/Native package verifier changed/);

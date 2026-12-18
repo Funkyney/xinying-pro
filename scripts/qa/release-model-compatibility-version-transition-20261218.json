@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "kind": "reviewed-model-compatibility-release-version-transition",
   "reviewedOn": "2026-12-18",
-  "authorization": "After the complete HappyWan and official-model compatibility repair, live verification and regression validation, the user explicitly requested local replacement and publication. This separate release authorization approves only version 1.0.12, the frozen 544-file model-compatibility repair, the three root version tokens, and the enumerated unchanged-policy proof/probe routing for Windows and both native macOS architectures. It does not inherit prior permissions, change dependencies, weaken security or signing/native gates, authorize further paid generation or uploads, change identity/project/context, or rewrite historical proof bytes.",
+  "authorization": "After the complete HappyWan and official-model compatibility repair, live verification and regression validation, the user explicitly requested local replacement and publication. This separate release authorization approves only version 1.0.12, the frozen 544-file model-compatibility repair, the three root version tokens, and the enumerated unchanged-policy proof/probe routing for Windows and both native macOS architectures. The verify job alone receives complete Git history for tests of the fixed immutable Git-before input; packaging jobs, signing and native gates remain unchanged. It does not inherit prior permissions, change dependencies, weaken security or signing/native gates, authorize further paid generation or uploads, change identity/project/context, or rewrite historical proof bytes.",
   "fromVersion": "1.0.11",
   "releaseVersion": "1.0.12",
   "authorizedTokens": {
@@ -80,13 +80,13 @@
   "workflows": {
     ".github/workflows/ci.yml": {
       "beforeSha256": "e9084544df6abe3916353d13b5c2b31934d13646429ddfb1f0205757d5b31e8f",
-      "afterSha256": "807eba1203afe695fdfabf0d9804be9d43b82f927b0b88872073020ad4a28db8",
-      "onlyChanges": "Select the separately authorized release proof, identical security adapter and current native acceptance runner; retain all other verification, signing, platform and publication conditions byte-for-byte."
+      "afterSha256": "eeb43cce58dd88147c11ac547ecada42ede6dce0d97441cc683264daf450d833",
+      "onlyChanges": "Select the separately authorized release proof, identical security adapter and current native acceptance runner; provide complete immutable Git history only to the verify job for fixed-before tests; retain all packaging jobs and other verification, signing, platform and publication conditions byte-for-byte."
     },
     ".github/workflows/release.yml": {
       "beforeSha256": "780ac4f065d5f891cfd7834e640b956992f462803f7c1271209fd8f38e0f32ad",
-      "afterSha256": "bf70aafa8b288c866ad80b5ed9c79aabf978d2ff8272bdf05d2d5f9f84be8a97",
-      "onlyChanges": "Select the separately authorized release proof, identical security adapter and current native acceptance runner; retain all other verification, signing, platform and publication conditions byte-for-byte."
+      "afterSha256": "c3749f8135bf3f41776337047456c15ce2331910e2b7feee9d6607984149c136",
+      "onlyChanges": "Select the separately authorized release proof, identical security adapter and current native acceptance runner; provide complete immutable Git history only to the verify job for fixed-before tests; retain all packaging jobs and other verification, signing, platform and publication conditions byte-for-byte."
     }
   },
   "nativePackageVerification": {

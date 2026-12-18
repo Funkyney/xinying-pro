@@ -12,7 +12,7 @@ import { modelCompatibilityTransitionPath, modelCompatibilityBeforePath, reviewe
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const releaseModelCompatibilityVersionTransitionPath = "scripts/qa/release-model-compatibility-version-transition-20261218.json";
-export const reviewedReleaseModelCompatibilityManifestSha256 = "aa0e04d149450e8dd6e14444aa6751580396f65f65c2a2bf494748b1a6c5f9eb";
+export const reviewedReleaseModelCompatibilityManifestSha256 = "1462d1ad24b6300d40bf23b1eb684638ec5de4241f51c7161d28c0acdea4fd43";
 export const reviewedModelCompatibilityFromVersion = "1.0.11";
 export const authorizedModelCompatibilityReleaseVersion = "1.0.12";
 const previousPackages = Object.freeze({ "package.json": "8c49897bf7efaff6362dbf3b9786b5fde2e386ab8f484e8a961804007e5ac0e5",
@@ -168,6 +168,12 @@ export function projectModelCompatibilityReleaseWorkflowBytes(files) {
   const projected = {};
   for (const name of modelCompatibilityReleaseWorkflowPaths) {
     let text = Buffer.from(files[name]).toString("utf8");
+    // Only the test job needs the immutable Git-before input. A global
+    // checkout replacement could silently move this exception to packaging.
+    const verifyCheckout = `  verify:\n${name.endsWith("release.yml") ? "    needs: prepare\n" : ""}    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v6`;
+    const verifyHistoryCheckout = `${verifyCheckout}\n        with:\n          fetch-depth: 0`;
+    assert.equal(text.split(verifyHistoryCheckout).length - 1, 1, "Only the verify job must receive complete fixed Git history");
+    text = text.replace(verifyHistoryCheckout, verifyCheckout);
     const changes = [
       ["release-model-compatibility-security-guard-20261218.mjs", "release-video-reference-security-guard-20261218.mjs", 1],
       ["release-model-compatibility-version-transition-20261218.mjs", "release-video-reference-version-transition-20261218.mjs", 1],
@@ -176,7 +182,7 @@ export function projectModelCompatibilityReleaseWorkflowBytes(files) {
         : [["Verify the current model-compatibility repair and immutable historical release chain", "Verify the current video-reference repair and immutable historical release chain", 1]]),
     ];
     for (const [after, before, count] of changes) { assert.equal(text.split(after).length - 1, count); assert(!text.includes(before)); text = text.replaceAll(after, before); }
-    assert.equal(sha(Buffer.from(text)), historicalWorkflowHashes[name], `Workflow changed beyond approved proof/probe targets: ${name}`);
+    assert.equal(sha(Buffer.from(text)), historicalWorkflowHashes[name], `Workflow changed beyond approved proof/probe targets and verify-only historical checkout: ${name}`);
     projected[name] = Buffer.from(text);
   }
   return projected;
