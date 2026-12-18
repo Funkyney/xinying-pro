@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { XinyingDatabase } from "../src/core/database";
 import { XinyingService } from "../src/core/service";
 import { createAppPaths } from "../src/core/paths";
@@ -12,6 +12,7 @@ import type { PlatformPortrait } from "../src/shared/contracts";
 import { JobWorker } from "../src/main/job-worker";
 import { runDirectorManifest } from "../src/cli/director-run";
 import { OfficialHistoryBindings } from "../src/core/official-history-bindings";
+import { projectGenerationTarget } from "../src/main/ai/generation-target";
 
 // Synthetic bytes test queue identity and authority only, never video decoding
 // or official moderation. Real MCP video registration was verified separately.
@@ -25,6 +26,7 @@ describe("product-wide early video reference authorization", () => {
     video = path.join(root, "video.mp4"); fs.writeFileSync(video, "synthetic video A");
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     db.close();
     if (path.dirname(root) !== os.tmpdir() || !path.basename(root).startsWith("xinying-video-preauth-")) throw Error("Invalid cleanup target");
     fs.rmSync(root, { recursive: true, force: true });
@@ -141,6 +143,96 @@ describe("product-wide early video reference authorization", () => {
     enable(); const { id, plans } = ai(false);
     expect((await plans.videoReferences(id, [video], true))[video]).toMatchObject({ status: "idle", message: expect.stringContaining("权限") });
     expect(reviews()).toHaveLength(0);
+  });
+  it("resumes a saved generation reference only after a new explicit upload grant", async () => {
+    enable(); const { id, plans, workspace, store } = ai(false);
+    const plan = await plans.saveAsync(id, { prompt: "@视频1 参考动作", materials: [{ kind: "file", path: video }] }, 0);
+    expect(reviews()).toHaveLength(0);
+    expect((await plans.videoReferences(id, [video]))[video].status).toBe("idle");
+    workspace.grant(id, { root, mode: "read-only", cloudAnalysis: true, platformUpload: true });
+    const states = await plans.resumeVideoReferencesAfterUploadGrant(id, () => undefined);
+    expect(states[video].status).toBe("authorizing"); expect(reviews()).toHaveLength(1);
+    expect(core.videoAuthorizations.assertAllowed(reviews()[0])).toBe(true);
+    expect(store.generationPlan(id)).toEqual(plan);
+    expect(core.listReferences(projectId)).toHaveLength(0); expect(core.listJobsByKind("generation")).toHaveLength(0);
+    await plans.resumeVideoReferencesAfterUploadGrant(id, () => undefined); expect(reviews()).toHaveLength(1);
+    expect(core.videoAuthorizations.assertAllowed(reviews()[0])).toBe(true);
+  });
+  it("prefers the latest unsaved reference choice and preserves the saved plan", async () => {
+    enable(); const { id, plans, workspace, store } = ai(false);
+    const plan = await plans.saveAsync(id, { prompt: "@视频1 原方案", materials: [{ kind: "file", path: video }] }, 0);
+    const other = path.join(root, "unsaved.mp4"); fs.writeFileSync(other, "synthetic unsaved current reference");
+    await plans.videoReferences(id, [other], true);
+    workspace.grant(id, { root, mode: "read-only", cloudAnalysis: true, platformUpload: true });
+    const result = await plans.resumeVideoReferencesAfterUploadGrant(id, () => undefined);
+    expect(Object.keys(result)).toEqual([other]); expect(reviews()).toHaveLength(1);
+    expect(reviews()[0].references[0].sha256).toBe(core.mediaAnalysisCache([other])[0].sha256);
+    expect(store.generationPlan(id)).toEqual(plan); expect(core.listJobsByKind("generation")).toHaveLength(0);
+  });
+  it("does not resurrect saved references after the live editor removed every video", async () => {
+    enable(); const { id, plans, workspace, store } = ai(false);
+    await plans.saveAsync(id, { prompt: "@视频1 原方案", materials: [{ kind: "file", path: video }] }, 0);
+    await plans.videoReferences(id, [], true);
+    workspace.grant(id, { root, mode: "read-only", cloudAnalysis: true, platformUpload: true });
+    expect(await plans.resumeVideoReferencesAfterUploadGrant(id, () => undefined)).toEqual({});
+    expect(store.generationPlan(id)?.sources).toHaveLength(1); expect(reviews()).toHaveLength(0);
+  });
+  it("never includes ordinary analysis attachments in an upload-grant continuation", async () => {
+    enable(); const { id, plans, workspace, store } = ai(false);
+    store.update(id, { draftAttachments: [{ id: "analysis-only", name: "analysis.mp4", path: video, kind: "video", size: fs.statSync(video).size,
+      sourceVersion: workspace.generationSource(id, video).stamp }] });
+    workspace.grant(id, { root, mode: "read-only", cloudAnalysis: true, platformUpload: true });
+    expect(await plans.resumeVideoReferencesAfterUploadGrant(id, () => undefined)).toEqual({});
+    expect(reviews()).toHaveLength(0); expect(core.listJobsByKind("generation")).toHaveLength(0);
+    expect(store.getConversation(id).draftAttachments).toHaveLength(1);
+  });
+  it("may use an exact saved plan after restart only on the explicit host grant action", async () => {
+    enable(); const { id, plans, workspace, store } = ai(false);
+    await plans.saveAsync(id, { prompt: "@视频1 已保存参考", materials: [{ kind: "file", path: video }] }, 0);
+    const reopened = new AiGenerationPlanService(store, workspace, core);
+    await reopened.videoReferences(id, [video]); expect(reviews()).toHaveLength(0);
+    workspace.grant(id, { root, mode: "read-only", cloudAnalysis: true, platformUpload: true });
+    await reopened.resumeVideoReferencesAfterUploadGrant(id, () => undefined);
+    expect(reviews()).toHaveLength(1); expect(core.videoAuthorizations.assertAllowed(reviews()[0])).toBe(true);
+  });
+  it.each(["live", "saved"] as const)("does not transfer %s reference authority to a different target", async kind => {
+    enable(); const { id, plans, workspace, store } = ai(false);
+    await plans.saveAsync(id, { prompt: "@视频1 旧目标", materials: [{ kind: "file", path: video }] }, 0);
+    const changed = core.updateProject(projectId, { platformUrl: "https://blueaivideo.com/agentlab?projectId=remote&sessionId=different" });
+    store.update(id, { generationTarget: projectGenerationTarget(changed), targetRevision: 1 });
+    workspace.grant(id, { root, mode: "read-only", cloudAnalysis: true, platformUpload: true });
+    if (kind === "live") await expect(plans.resumeVideoReferencesAfterUploadGrant(id, () => undefined)).rejects.toThrow("目标已变化");
+    else expect(await new AiGenerationPlanService(store, workspace, core).resumeVideoReferencesAfterUploadGrant(id, () => undefined)).toEqual({});
+    expect(reviews()).toHaveLength(0);
+  });
+  it.each(["grant", "target", "bytes", "owner", "selection"] as const)("rechecks %s during upload-grant preparation before queuing a review", async change => {
+    enable(); const { id, plans, workspace } = ai(false);
+    await plans.videoReferences(id, [video], true);
+    workspace.grant(id, { root, mode: "read-only", cloudAnalysis: true, platformUpload: true });
+    let ownerValid = true; const prepare = core.prepareMedia.bind(core);
+    vi.spyOn(core, "prepareMedia").mockImplementationOnce(async (files, copies, commit, check) => {
+      if (change === "grant") workspace.grant(id, { root, mode: "read-only", cloudAnalysis: true, platformUpload: false });
+      if (change === "target") core.updateProject(projectId, { platformUrl: "https://blueaivideo.com/agentlab?projectId=remote&sessionId=other" });
+      if (change === "bytes") fs.writeFileSync(video, "changed bytes before approval queue");
+      if (change === "owner") ownerValid = false;
+      if (change === "selection") await plans.videoReferences(id, [], true);
+      return prepare(files, copies, commit, check);
+    });
+    await expect(plans.resumeVideoReferencesAfterUploadGrant(id, () => { if (!ownerValid) throw Error("window gone"); })).rejects.toThrow();
+    expect(reviews()).toHaveLength(0); expect(core.listJobsByKind("generation")).toHaveLength(0);
+  });
+  it.each(["failed", "unknown"] as const)("does not replay %s authorization after a fresh permission upgrade", async kind => {
+    enable(); const { id, plans, workspace } = ai();
+    await plans.videoReferences(id, [video], true); const job = reviews()[0];
+    core.updateJob(job.id, kind === "failed" ? { status: "failed", errorCode: "OFFICIAL_PORTRAIT_VIDEO_CONSTRAINT", errorMessage: "synthetic rejection" }
+      : { status: "cancelled", platformTaskId: `official-portrait-pending:${job.id}`, parameters: { ...job.parameters, officialPortraitAttempt: {} } });
+    workspace.grant(id, { root, mode: "read-only", cloudAnalysis: true, platformUpload: false });
+    await plans.videoReferences(id, [video], true);
+    workspace.grant(id, { root, mode: "read-only", cloudAnalysis: true, platformUpload: true });
+    const result = await plans.resumeVideoReferencesAfterUploadGrant(id, () => undefined);
+    expect(["failed", "needs-human"]).toContain(result[video].status);
+    expect(reviews()).toHaveLength(1); expect(reviews()[0].id).toBe(job.id);
+    expect(core.listJobsByKind("generation")).toHaveLength(0);
   });
   it("does not invalidate plan/workbench fingerprints merely because authorization progressed", async () => {
     enable(); core.addReferences(projectId, [video]); const { id, plans } = ai(); const version = plans.workbenchVersion(core.getProject(projectId));

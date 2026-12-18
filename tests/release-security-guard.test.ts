@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { finished } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import * as asar from "@electron/asar";
 import { afterEach, describe, expect, it } from "vitest";
@@ -148,7 +149,7 @@ async function packageFixture(extra?: (source: string, resources: string) => voi
   json(path.join(source, "node_modules/runtime/lib/package.json"), { type: "module" });
   json(path.join(resources, "dsh-mobile/package.json"), { name: "dsh-mobile", version: "0.9.13-xinying.1" });
   json(path.join(resources, "dsh-mobile/node_modules/runtime/package.json"), { name: "safe-runtime", version: "1.0.0" });
-  extra?.(source, resources); await asar.createPackage(source, path.join(resources, "app.asar")); return resources;
+  extra?.(source, resources); await finished(await asar.createPackage(source, path.join(resources, "app.asar"))); return resources;
 }
 describe("actual ASAR/resources/mobile distribution proof", () => {
   it("inventories actual manifests and anonymous module scopes without executing the app", async () => {

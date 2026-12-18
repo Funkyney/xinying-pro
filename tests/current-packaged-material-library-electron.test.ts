@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { finished } from "node:stream/promises";
 import { createRequire, isBuiltin } from "node:module";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -8,7 +9,8 @@ import * as asar from "@electron/asar";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditCurrentReleasePackageTransition } from "../scripts/qa/release-project-entry-version-transition-20261216.mjs";
 import { auditMaterialDetailBusinessTransition } from "../scripts/qa/material-detail-transition-20261217.mjs";
-import { createReviewed109ReleaseMirror } from "./helpers/project-entry-historical-snapshot";
+import { verifyVideoReferencePermissionBusinessSnapshot } from "../scripts/qa/video-reference-permission-transition-20261218.mjs";
+import { createReviewed109ReleaseMirror, readReviewedVideoReferencePermissionSnapshot } from "./helpers/project-entry-historical-snapshot";
 
 const root = path.resolve(import.meta.dirname, ".."), require = createRequire(import.meta.url);
 const execute = promisify(execFile);
@@ -21,8 +23,9 @@ afterAll(() => history.cleanup());
 
 describe("new material-detail repair cannot inherit historical release permission", () => {
   it("keeps source-only repair and old publication approval separate", () => {
-    expect(auditMaterialDetailBusinessTransition(root)).toMatchObject({ repairOnly: true,
+    expect(verifyVideoReferencePermissionBusinessSnapshot(readReviewedVideoReferencePermissionSnapshot(root))).toMatchObject({ repairOnly: true,
       installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
+    expect(() => auditMaterialDetailBusinessTransition(root)).toThrow(/Source differs from the exact authorized material-detail repair/);
     expect(() => auditCurrentReleasePackageTransition(root)).toThrow(/Source differs from the exact authorized project-entry repair/);
   });
 });
@@ -85,7 +88,7 @@ describe.skipIf(process.platform !== "win32")("real ElectronRunAsNode with an ow
   async function run(version: string) {
     const directory = path.join(temporary, `owned-${version}`); fs.mkdirSync(directory);
     fs.writeFileSync(path.join(source, "package.json"), JSON.stringify({ name: "xinying-director", version, main: "dist-electron/main/main.js" }));
-    const archive = path.join(directory, "app.asar"); await asar.createPackage(source, archive);
+    const archive = path.join(directory, "app.asar"); await finished(await asar.createPackage(source, archive));
     const env: Record<string, string> = { ELECTRON_RUN_AS_NODE: "1", PATH: "" };
     for (const name of ["SystemRoot", "WINDIR", "TEMP", "TMP"]) if (process.env[name]) env[name] = process.env[name]!;
     return execute(electron, [fixture, archive, material, session, temporary, approvedVersion],

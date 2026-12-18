@@ -7,7 +7,7 @@ export function VideoAuthorizationStatus({ state }: { state?: VideoReferenceAuth
   const status = state?.status ?? "idle";
   const label = status === "authorizing" ? "正在授权" : status === "authorized" ? "视频已授权"
     : status === "not-required" ? "无需人像授权" : status === "failed" ? "授权失败"
-      : status === "needs-human" ? "授权待处理" : "等待授权";
+      : status === "needs-human" ? "授权待处理" : "尚未送审";
   const Icon = status === "authorizing" ? LoaderCircle : status === "authorized" || status === "not-required" ? CheckCircle2 : ShieldAlert;
   return <details className={`video-authorization-status video-authorization-${status}`}>
     <summary aria-label={label} title={state?.message}><Icon size={12} /><span>{label}</span></summary>

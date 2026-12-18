@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { finished } from "node:stream/promises";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
 import * as asar from "@electron/asar";
@@ -115,7 +116,7 @@ describe("release ASAR compilation equivalence", () => {
   });
   const archive = async (inventory = files) => {
     const directory = path.join(temporary, `owned-asar-${serial++}`), source = path.join(directory, "source"), result = path.join(directory, "app.asar");
-    fs.mkdirSync(source, { recursive: true }); write(source, inventory); await asar.createPackage(source, result); return result;
+    fs.mkdirSync(source, { recursive: true }); write(source, inventory); await finished(await asar.createPackage(source, result)); return result;
   };
   it("matches all eight backend JS/maps and the entire renderer without machine-specific paths", async () => {
     const result = verifyReleaseCompiledFiles(await archive(), compiled);

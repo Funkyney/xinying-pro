@@ -3,11 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { projectProjectEntryWorkspaceToMaterialSnapshot, projectEntryWorkspaceBeforePath, projectEntryWorkspaceTransitionPath } from "../../scripts/qa/project-entry-workspace-transition-20261216.mjs";
 import { projectReviewedProjectEntryReleasePackages, releaseProjectEntryVersionTransitionPath, verifyReleaseProjectEntryVersionTransition } from "../../scripts/qa/release-project-entry-version-transition-20261216.mjs";
-import { readMaterialDetailBusinessSnapshot, projectMaterialDetailToProjectEntrySnapshot } from "../../scripts/qa/material-detail-transition-20261217.mjs";
+import { materialDetailBeforePath, materialDetailTransitionPath, projectMaterialDetailToProjectEntrySnapshot } from "../../scripts/qa/material-detail-transition-20261217.mjs";
+import { videoReferencePermissionBeforePath, videoReferencePermissionTransitionPath, projectVideoReferencePermissionToMaterialDetailSnapshot } from "../../scripts/qa/video-reference-permission-transition-20261218.mjs";
+import { readVideoReferenceReleaseSnapshot, projectReviewedVideoReferenceReleaseSnapshot } from "../../scripts/qa/release-video-reference-version-transition-20261218.mjs";
 import { materialLibraryBeforePath, materialLibraryTransitionPath } from "../../scripts/qa/material-library-transition-20261216.mjs";
 import { releaseLibraryVersionTransitionPath } from "../../scripts/qa/release-library-version-transition-20261216.mjs";
 import { releasePatchVersionTransitionPath } from "../../scripts/qa/release-patch-version-transition.mjs";
 import { securityDependencyTransitionPath } from "../../scripts/qa/security-dependency-transition.mjs";
+import { materialDetailSecurityBeforePath, materialDetailSecurityTransitionPath } from "../../scripts/qa/material-detail-security-transition-20261217.mjs";
 import { auditCurrentReleasePackageTransition as auditMaterialDetailRelease, projectReviewedMaterialDetailReleasePackages,
   releaseMaterialDetailVersionTransitionPath } from "../../scripts/qa/release-material-detail-version-transition-20261217.mjs";
 
@@ -17,23 +20,70 @@ export function readReviewedMaterialSnapshot(repository: string) {
   return projectProjectEntryWorkspaceToMaterialSnapshot(readReviewedProjectEntrySnapshot(repository));
 }
 
-/** The current repair must pass its complete independent source-only proof
- * before old tests receive exact fixed 1.0.9 bytes. Never fall back on failure. */
-export function readReviewedProjectEntrySnapshot(repository: string) {
-  return projectMaterialDetailToProjectEntrySnapshot(readMaterialDetailBusinessSnapshot(repository));
+/** Full current source, package and new routing approval precedes this exact
+ * inverse to the still repair-only stage. No old verifier accepts live hooks. */
+export function readReviewedVideoReferencePermissionSnapshot(repository: string) {
+  return projectReviewedVideoReferenceReleaseSnapshot(readVideoReferenceReleaseSnapshot(repository)).repairSnapshot;
 }
 
-/** Historical metadata is projected only AFTER the independent complete
- * 1.0.10 release proof accepts current source, evidence, packages and hooks.
- * There is no version sniffing, fallback or permission inherited from 1.0.9. */
+/** Only an owned historical tree receives the former exact hooks. The actual
+ * checkout and all historical proof bytes remain untouched. */
+export function createReviewedVideoReferencePermissionMirror(repository: string) {
+  const repair = readReviewedVideoReferencePermissionSnapshot(repository);
+  return mirror({ ...repair.sourceBytes, ...repair.evidenceBytes,
+    [videoReferencePermissionTransitionPath]: repair.manifestBytes, [videoReferencePermissionBeforePath]: repair.beforeBytes },
+  "xinying-video-reference-permission-history-");
+}
+
+/** Validate the complete separately authorized release before projecting only
+ * the exact six fixed Git bytes to the prior material stage. */
+export function readReviewedMaterialDetailSnapshot(repository: string) {
+  return projectVideoReferencePermissionToMaterialDetailSnapshot(readReviewedVideoReferencePermissionSnapshot(repository));
+}
+
+/** Every successor is validated before the next exact in-memory inverse.
+ * Old material-detail and project-entry gates never accept current source. */
+export function readReviewedProjectEntrySnapshot(repository: string) {
+  return projectMaterialDetailToProjectEntrySnapshot(readReviewedMaterialDetailSnapshot(repository));
+}
+
+/** Historical material source, not permission to package today's repair. */
+export function createReviewedMaterialDetailMirror(repository: string) {
+  const source = readReviewedMaterialDetailSnapshot(repository);
+  return mirror({ ...source.sourceBytes, ...source.evidenceBytes,
+    [materialDetailTransitionPath]: source.manifestBytes, [materialDetailBeforePath]: source.beforeBytes }, "xinying-video-permission-material-history-");
+}
+
+/** The frozen 1.0.10 release audit is exercised only on its exact source, hooks
+ * and packages in an owned mirror AFTER the complete 1.0.11 release proof.
+ * This old approval is never returned as authorization for today's source. */
+export function createReviewed110ReleaseMirror(repository: string) {
+  const current = projectReviewedVideoReferenceReleaseSnapshot(readVideoReferenceReleaseSnapshot(repository));
+  const repair = current.repairSnapshot;
+  const source = projectVideoReferencePermissionToMaterialDetailSnapshot(repair);
+  const packages = current.packageBytes;
+  const history = mirror({ ...source.sourceBytes, ...repair.evidenceBytes,
+    [materialDetailTransitionPath]: source.manifestBytes, [materialDetailBeforePath]: source.beforeBytes,
+    ...packages }, "xinying-video-permission-release-110-history-");
+  try {
+    const approval = auditMaterialDetailRelease(history.root);
+    if (approval.version !== "1.0.10" || approval.formalReleaseApproved !== true) throw Error("Complete historical 1.0.10 release approval required");
+    return { ...history, approval };
+  } catch (error) { history.cleanup(); throw error; }
+}
+
+/** The complete current repair precedes an owned historical 1.0.10 release
+ * audit, and only that exact predecessor metadata can be projected further.
+ * No old publication right is inherited by current permission-repair source. */
 export function readReviewed109Packages(repository: string): Record<string, Buffer> {
-  const approved = auditMaterialDetailRelease(repository);
-  if (approved.version !== "1.0.10" || approved.formalReleaseApproved !== true) throw Error("Complete current material-detail release approval required before historical package projection");
-  const read = (name: string) => fs.readFileSync(path.join(repository, name));
-  const current = Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, read(name)]));
-  return projectReviewedMaterialDetailReleasePackages(current, read(releaseMaterialDetailVersionTransitionPath),
-    read(releaseProjectEntryVersionTransitionPath), read(releaseLibraryVersionTransitionPath), read(releasePatchVersionTransitionPath),
-    read(securityDependencyTransitionPath)).packageBytes;
+  const history = createReviewed110ReleaseMirror(repository);
+  try {
+    const read = (name: string) => fs.readFileSync(path.join(history.root, name));
+    const current = Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, read(name)]));
+    return projectReviewedMaterialDetailReleasePackages(current, read(releaseMaterialDetailVersionTransitionPath),
+      read(releaseProjectEntryVersionTransitionPath), read(releaseLibraryVersionTransitionPath), read(releasePatchVersionTransitionPath),
+      read(securityDependencyTransitionPath), read(materialDetailSecurityTransitionPath), read(materialDetailSecurityBeforePath)).packageBytes;
+  } finally { history.cleanup(); }
 }
 
 /** Exact current approval and the unchanged 1.0.9 gate both precede every
@@ -59,7 +109,7 @@ export function createReviewedProjectEntryMirror(repository: string) {
  * independently checked by the frozen old version verifier. */
 export function createReviewed109ReleaseMirror(repository: string) {
   const packageBytes = readReviewed109Packages(repository);
-  const repair = readMaterialDetailBusinessSnapshot(repository), source = projectMaterialDetailToProjectEntrySnapshot(repair);
+  const repair = readReviewedMaterialDetailSnapshot(repository), source = projectMaterialDetailToProjectEntrySnapshot(repair);
   const manifestBytes = repair.evidenceBytes[releaseProjectEntryVersionTransitionPath];
   verifyReleaseProjectEntryVersionTransition(packageBytes, manifestBytes, repair.evidenceBytes[releaseLibraryVersionTransitionPath],
     repair.evidenceBytes[releasePatchVersionTransitionPath], repair.evidenceBytes[securityDependencyTransitionPath]);

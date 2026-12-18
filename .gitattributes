@@ -27,3 +27,4 @@ bundled-skills/** -text -whitespace
 /tests/fixtures/official-material-detail-20261217.json -text
 /tests/fixtures/official-portrait-delete-20261217.json -text
 /tests/fixtures/material-detail-semver-security-before-20261217.json -text
+/tests/fixtures/video-reference-permission-before-20261218.json -text

@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-video-reference-release-version-transition",
+  "reviewedOn": "2026-12-18",
+  "authorization": "After the reference-video permission repair and regression checks, the user explicitly requested pushing and updating. This separately authorized release stage approves publication of only version 1.0.11 with the exact verified six-file video-reference permission source repair, three root package-version tokens, and enumerated release-proof adapter routing. It does not inherit or rewrite the repair-only permission or the old 1.0.10 publication permission. It does not authorize local replacement, other source/dependency/toolchain/build-policy changes, weaker audit policy, paid generation, real uploads or portrait submissions, identity changes, data migration, user-profile access, or alterations of historical evidence.",
+  "fromVersion": "1.0.10",
+  "releaseVersion": "1.0.11",
+  "authorizedTokens": {
+    "package.json": [["version"]],
+    "package-lock.json": [["version"], ["packages", "", "version"]]
+  },
+  "previous": {
+    "manifestPath": "scripts/qa/release-material-detail-version-transition-20261217.json",
+    "manifestSha256": "08f51fb4afec80f53b28423313ebc681def5e2ac95bf50f8d62ff1d49f067e77",
+    "verifierPath": "scripts/qa/release-material-detail-version-transition-20261217.mjs",
+    "verifierSha256": "bbf24548aee80580e597b9eaf0ea0daa5a3be93b76c96b2c86cb479929ceb96f",
+    "packages": {
+      "package.json": "68944c020bced36031c03a68d18448fb702011194ff652d5066d1b34e90e79fe",
+      "package-lock.json": "7935749dc4c64d7e1ff687b0a300b6b7bdb1569b5c45767782fa2745fb4168d2"
+    },
+    "publicationPermissionInherited": false
+  },
+  "sourceRepair": {
+    "manifestPath": "scripts/qa/video-reference-permission-transition-20261218.json",
+    "manifestSha256": "b88c64ffb29e2ab26f0a41e15a704b5eede0007934a1f04427d4954a8e865257",
+    "verifierPath": "scripts/qa/video-reference-permission-transition-20261218.mjs",
+    "verifierSha256": "475ef28e20ba683e3b96db74ad8ef165fa8e8300616424acb0637d1ad5f9df53",
+    "beforeFixturePath": "tests/fixtures/video-reference-permission-before-20261218.json",
+    "beforeFixtureSha256": "3693cef8afde039610dfff6bfb55eaba081e1773dccc20cf412cbf6a1d90c685",
+    "sourceInventorySha256": "a3a5bc00337bc3bb4fa94ac08e27800edb10d0051b54f8edf5c512c1e62e03cd",
+    "sourceFileCount": 542,
+    "historicalRepairStagePublicationAuthorized": false
+  },
+  "security": {
+    "existingSemverPatchPreserved": true,
+    "dependencyBytesUnchanged": true,
+    "toolchainUnchanged": true,
+    "historicalRiskPolicyUnchanged": true,
+    "fullActualLiveAuditRequired": true,
+    "advisoryWaived": false,
+    "newSecurityPolicyAuthorized": false
+  },
+  "releaseRouting": {
+    "previousGuard": {
+      "path": "scripts/qa/release-material-detail-security-guard-20261217.mjs",
+      "sha256": "a4a057a7fff3df058ad18228af8fadafc04e964d305e42cd0374695020682fa1"
+    },
+    "adapterGuard": {
+      "path": "scripts/qa/release-video-reference-security-guard-20261218.mjs",
+      "sha256": "81a71d527f0381c77ad93f17d90870990ed5f4ac540d516c7a1e42097bab0743",
+      "onlyChange": "Replace exactly one import of the unchanged 1.0.10 release proof with the separately authorized 1.0.11 proof; every other byte, security risk rule and actual live-audit requirement remains identical."
+    },
+    "hooks": {
+      "scripts/packaging/before-pack.cjs": {
+        "beforeSha256": "c9c6731eeb1c96477495328c0a31ae373e40564ed112a750bfa4bff1a040ddd3",
+        "afterSha256": "f5fb86f2a0c6d0db923bb3eea78b9a87cd0d4b17e3c8ce8b0c15848bc33973c0"
+      },
+      "scripts/packaging/after-pack.cjs": {
+        "beforeSha256": "12e7043364363d5d3a7fc0f1d32363d389128eb437d0840de9dc86f0244d3bf0",
+        "afterSha256": "58182fe89610836ec34ff33c8b7a3fb9c1042e3b637b9d6b2a07eff78cd4473e"
+      }
+    },
+    "securityPolicyChangesAuthorized": false,
+    "historicalEvidenceRewritten": false
+  },
+  "current": {
+    "packages": {
+      "package.json": "8c49897bf7efaff6362dbf3b9786b5fde2e386ab8f484e8a961804007e5ac0e5",
+      "package-lock.json": "4b7de6f3d7200ed36e2f5ab492d80a3350e3375c2ef2365449877054c1a3077a"
+    },
+    "publicationAuthorized": true,
+    "localReplacementAuthorized": false,
+    "dependencyOrBuildPolicyChangesAuthorized": false
+  }
+}

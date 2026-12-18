@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { finished } from "node:stream/promises";
 import ts from "typescript";
 import * as asar from "@electron/asar";
 import { liquiLicenseSha256, liquiRegistryHashes } from "../scripts/qa/opensource-ui-audit.mjs";
@@ -225,10 +226,10 @@ describe("original MIT licenses in source, public, dist and the actual asar arch
 
   it("compares both real archive license entries and rejects altered packaged Liqui text", async () => {
     const { root, app, archive } = fixture();
-    await asar.createPackage(app, archive);
+    await finished(await asar.createPackage(app, archive));
     expect(verifyPackagedLicenses(archive, root)).toHaveLength(2);
     fs.writeFileSync(path.join(app, "dist/third-party/liqui-design-LICENSE.txt"), "wrong packaged text");
-    const changed = path.join(root, "changed.asar"); await asar.createPackage(app, changed);
+    const changed = path.join(root, "changed.asar"); await finished(await asar.createPackage(app, changed));
     expect(() => verifyPackagedLicenses(changed, root)).toThrow(/Packaged MIT license differs: Liqui Design/);
   });
 });

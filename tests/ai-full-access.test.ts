@@ -26,7 +26,7 @@ describe("composer full-access consent", () => {
     expect(hasAiFullAccess(store.getConversation(id).workspace)).toBe(false);
     const page = vi.spyOn(workspace, "page"), read = vi.spyOn(workspace, "readContent");
     const grant = await controller.set(id, true);
-    expect(grant).toEqual({ root: fs.realpathSync(base), mode: "full-access", cloudAnalysis: true, automaticAnalysis: true, platformUpload: false });
+    expect(grant).toEqual({ root: fs.realpathSync(base), mode: "full-access", cloudAnalysis: true, automaticAnalysis: true, platformUpload: true });
     expect(page).not.toHaveBeenCalled(); expect(read).not.toHaveBeenCalled(); expect(confirm).toHaveBeenCalledOnce();
     expect(workspace.read(id, path.join(external, "歌词.txt"), true).text).toBe("synthetic song words");
     expect(workspace.page(id, external, true).entries[0].name).toBe("歌词.txt");
@@ -46,6 +46,23 @@ describe("composer full-access consent", () => {
   it("cancellation leaves the previous grant intact and never creates a directory", async () => {
     confirm.mockResolvedValue(false); expect(await controller.set(id, true)).toBeNull();
     expect(store.getConversation(id).workspace).toBeNull(); expect(workspace.audit(id)).toEqual([]);
+  });
+  it("requires separate explicit reference-upload consent for an existing analysis-only full-access grant", async () => {
+    const previous = workspace.grant(id, { root: base, mode: "full-access", cloudAnalysis: true, automaticAnalysis: true, platformUpload: false });
+    expect(hasAiFullAccess(previous)).toBe(true);
+    confirm.mockResolvedValue(false);
+    expect(await controller.set(id, true)).toEqual(previous);
+    expect(confirm.mock.calls[0][1]).toBe("reference-upload");
+    expect(store.getConversation(id).workspace?.platformUpload).toBe(false);
+    confirm.mockResolvedValue(true);
+    const next = await controller.set(id, true);
+    expect(next).toMatchObject({ root: fs.realpathSync(base), mode: "full-access", automaticAnalysis: true, platformUpload: true });
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(await controller.set(id, true)).toEqual(next); expect(confirm).toHaveBeenCalledTimes(2);
+  });
+  it("distinguishes a new full-access confirmation from the one-time reference-upload upgrade", async () => {
+    await controller.set(id, true);
+    expect(confirm.mock.calls[0][1]).toBe("full-access");
   });
   it("does not upgrade legacy full-access grants to audio consent automatically", async () => {
     const legacy = workspace.grant(id, { root: base, mode: "full-access", cloudAnalysis: true, platformUpload: false });
@@ -82,6 +99,19 @@ describe("composer full-access consent", () => {
     if (action === "busy") busy = true;
     if (action === "owner") owner.mockImplementation(() => { throw Error("window gone"); });
     resolve(true); await expect(pending).rejects.toThrow(); expect(store.getConversation(id).workspace).toBeNull();
+  });
+  it("does not accept a late reference-upload upgrade after a concurrent permission change", async () => {
+    workspace.grant(id, { root: base, mode: "full-access", cloudAnalysis: true, automaticAnalysis: true, platformUpload: false });
+    let resolve!: (value: boolean) => void; confirm.mockImplementation(() => new Promise<boolean>(yes => { resolve = yes; }));
+    const pending = controller.set(id, true);
+    workspace.grant(id, { root: base, mode: "read-only", cloudAnalysis: false, platformUpload: false });
+    resolve(true); await expect(pending).rejects.toThrow("权限已变化");
+    expect(store.getConversation(id).workspace).toMatchObject({ mode: "read-only", platformUpload: false });
+  });
+  it("revokes an analysis-only legacy grant immediately without opening the upgrade dialog", async () => {
+    workspace.grant(id, { root: base, mode: "full-access", cloudAnalysis: true, automaticAnalysis: true, platformUpload: false });
+    busy = true;
+    expect(await controller.set(id, false)).toBeNull(); expect(confirm).not.toHaveBeenCalled();
   });
   it("sends current permission instructions without asking for another folder grant", async () => {
     expect(aiWorkspacePrompt(null)).toContain("不要尝试读取");

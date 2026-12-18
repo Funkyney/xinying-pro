@@ -7,7 +7,7 @@ import { aiConversationHistoryInputSchema, aiConversationRemovalInputSchema, aiC
 import { aiVideoStoryboardOptionsSchema } from "./media-schema";
 import { IPC } from "../../shared/ipc";
 import { AiDirectorService } from "./service";
-import type { AiEvent } from "../../shared/ai-contracts";
+import type { AiEvent, AiWorkspaceGrant } from "../../shared/ai-contracts";
 import { redactAiError } from "./security";
 import { expandsWorkspacePermission, isTrustedAiFrame } from "./permissions";
 import { aiGenerationMaterialPreviewSchema, aiGenerationPlanInputSchema } from "./generation-plan";
@@ -52,13 +52,36 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
   };
   const fullAccess = new AiFullAccessController(ai.store, ai.workspace,
     () => ai.status().operationInProgress || ai.workspace.isBusy() || Boolean(ai.generationSubmissions?.isBusy()), assertTranscriptionWindow,
-    async signal => {
+    async (signal, mode) => {
       assertTranscriptionWindow();
-      const response = await dialog.showMessageBox(window, { type: "warning", title: "完全访问", message: "开启本对话的完全访问？",
-        detail: "AI 可按你的聊天指令直接访问本机各磁盘的普通文件和文件夹，不再逐个目录授权。读取的文字、图片及视频抽帧会发送给已配置的模型服务。\n\n需要理解歌曲或台词时，也允许使用已配置 API 的 gpt-transcribe 辅助音轨转写，会单独消耗 API 额度，无需每份音频再确认；这不代表完整理解旋律或音色。请只分析你有权使用的资料。\n\n不会自动扫描全盘。密钥、凭据和浏览器数据仍禁止访问，不绕过操作系统权限。删除、覆盖和执行脚本仍需单独确认。用户明确提出的心影生成请求将直接提交，可能计费，不再弹出二次费用确认。\n\n授权仅保存在当前 AI 对话，关闭输入框下方的开关即撤销后续文件读取与云端分析；已发送的内容无法撤回。",
-        buttons: ["取消", "开启完全访问与素材分析"], defaultId: 0, cancelId: 0, signal });
+      const referenceUpload = mode === "reference-upload";
+      const uploadDisclosure = "仅将你主动加入生成参考、或明确要求导演纳入生成方案的素材上传至心影官方 MCP，可在点击生成前提前申请视频审核，通过后自动回绑。普通聊天分析附件和目录浏览不会仅因此上传。请仅纳入你有权使用、并已取得必要人物授权的素材；开启不替代这些权利，也不会免除官方审核。不代表审核一定通过；提前送审不会提交生成。";
+      const response = await dialog.showMessageBox(window, { type: "warning", title: referenceUpload ? "生成参考自动送审" : "完全访问", message: referenceUpload ? "允许本对话的生成参考自动上传并送审？" : "开启本对话的完全访问与参考自动送审？",
+        detail: referenceUpload
+          ? `${uploadDisclosure}\n\n已有文件访问与云端分析权限保留；本次只新增当前对话的生成参考上传和提前审核许可。关闭完全访问或撤销心影上传许可，会停止后续自动上传；已发出的内容和审核请求无法撤回。`
+          : `AI 可按你的聊天指令直接访问本机各磁盘的普通文件和文件夹，不再逐个目录授权。读取的文字、图片及视频抽帧会发送给已配置的模型服务。\n\n需要理解歌曲或台词时，也允许使用已配置 API 的 gpt-transcribe 辅助音轨转写，会单独消耗 API 额度，无需每份音频再确认；这不代表完整理解旋律或音色。请只分析你有权使用的资料。\n\n${uploadDisclosure}\n\n不会自动扫描全盘。密钥、凭据和浏览器数据仍禁止访问，不绕过操作系统权限。删除、覆盖和执行脚本仍需单独确认。用户明确提出的心影生成请求将直接提交，可能计费，不再弹出二次费用确认。\n\n授权仅保存在当前 AI 对话，关闭输入框下方的开关即撤销后续文件读取、云端分析和参考素材上传；已发送的内容无法撤回。`,
+        buttons: ["取消", referenceUpload ? "开启参考自动送审" : "开启完全访问与参考自动送审"], defaultId: 0, cancelId: 0, signal });
       assertTranscriptionWindow(); return !signal.aborted && response.response === 1;
     });
+  const resumeGrantedVideoReferences = (conversationId: string, previous: AiWorkspaceGrant | null, grant: AiWorkspaceGrant | null, epoch: number) => {
+    if (previous?.platformUpload || !grant?.platformUpload || !ai.generationPlans) return;
+    const expectedGrant = JSON.stringify(grant);
+    const assertOwner = () => {
+      assertTranscriptionWindow();
+      if (quickWindowEpoch !== epoch || JSON.stringify(ai.store.getConversation(conversationId).workspace) !== expectedGrant) {
+        throw Error("原页面或上传权限已变化，参考视频自动送审已暂停");
+      }
+    };
+    // Queue preparation separately from the permission receipt. A bad/stale
+    // reference must not make a successfully stored grant look like failure.
+    void Promise.resolve().then(() => { assertOwner(); return ai.generationPlans!.resumeVideoReferencesAfterUploadGrant(conversationId, assertOwner); })
+      .catch(error => {
+        if (disposed || window.isDestroyed()) return;
+        const event: AiEvent = { type: "error", conversationId,
+          message: `参考视频提前送审未开始：${redactAiError(error)}。权限设置已保留，未因此提交生成。` };
+        window.webContents.send(IPC.aiEvent, event);
+      });
+  };
   const releaseProjectMediaConfirmation = ai.projectMediaTools?.setConfirmation(async (media, signal) => {
     assertTranscriptionWindow(); if (signal.aborted) return false;
     const download = media.action === "download";
@@ -468,14 +491,28 @@ export function registerAiIpc(window: BrowserWindow, ai: AiDirectorService, acti
     const conversationId = id.parse(value);
     const grant = z.object({ root: z.string().min(1).max(2048), mode: z.enum(["read-only", "workspace-write", "full-access"]), cloudAnalysis: z.boolean(), platformUpload: z.boolean() }).strict().parse(input);
     const previous = ai.store.getConversation(conversationId).workspace;
+    const epoch = quickWindowEpoch, previousGrant = JSON.stringify(previous);
+    const assertCurrent = () => {
+      assertTranscriptionWindow();
+      if (quickWindowEpoch !== epoch || JSON.stringify(ai.store.getConversation(conversationId).workspace) !== previousGrant) throw Error("工作区权限已变化，未采用旧的授权确认");
+    };
+    assertCurrent();
     if (expandsWorkspacePermission(previous, grant)) {
       const result = await dialog.showMessageBox(window, { type: "warning", title: "确认工作区权限", message: `工作区：${grant.root}`,
-        detail: `文件权限：${grant.mode === "full-access" ? "完全访问（文件工具可访问项目外普通文件，仍排除凭据）" : grant.mode === "workspace-write" ? "项目内读写" : "只读"}\n云端模型分析：${grant.cloudAnalysis ? "允许：按指令读取的文件内容会发送至已配置的 AI 服务" : "不允许"}\n心影上传：${grant.platformUpload ? "允许在明确生成指令范围内上传" : "不允许"}\n不会自动扫描全盘，覆盖、删除和运行脚本仍需单独处理。脚本执行不是目录或网络沙箱，必须再逐次批准风险。`, buttons: ["取消", "确认授权"], defaultId: 0, cancelId: 0 });
+        detail: `文件权限：${grant.mode === "full-access" ? "完全访问（文件工具可访问项目外普通文件，仍排除凭据）" : grant.mode === "workspace-write" ? "项目内读写" : "只读"}\n云端模型分析：${grant.cloudAnalysis ? "允许：按指令读取的文件内容会发送至已配置的 AI 服务" : "不允许"}\n心影上传：${grant.platformUpload ? "允许将主动加入生成参考、或明确要求纳入生成方案的素材上传心影官方 MCP；可在点击生成前提前申请视频审核并回绑，不自动上传普通聊天分析附件，不代表官方审核通过，也不提交生成。请仅纳入你有权使用、并已取得必要人物授权的素材；开启不替代这些权利，也不会免除官方审核" : "不允许"}\n不会自动扫描全盘，覆盖、删除和运行脚本仍需单独处理。脚本执行不是目录或网络沙箱，必须再逐次批准风险。`, buttons: ["取消", "确认授权"], defaultId: 0, cancelId: 0 });
       if (result.response !== 1) throw new Error("已取消权限变更");
     }
-    return ai.workspace.grant(conversationId, grant);
+    assertCurrent();
+    const saved = ai.workspace.grant(conversationId, grant);
+    resumeGrantedVideoReferences(conversationId, previous, saved, epoch);
+    return saved;
   });
-  handle(IPC.aiFullAccess, (value, enabled) => fullAccess.set(id.parse(value), z.boolean().parse(enabled)));
+  handle(IPC.aiFullAccess, async (value, enabled) => {
+    const conversationId = id.parse(value), previous = ai.store.getConversation(conversationId).workspace, epoch = quickWindowEpoch;
+    const grant = await fullAccess.set(conversationId, z.boolean().parse(enabled));
+    resumeGrantedVideoReferences(conversationId, previous, grant, epoch);
+    return grant;
+  });
   handle(IPC.aiWorkspaceRevoke, (value) => ai.workspace.revoke(id.parse(value)));
   handle(IPC.aiFiles, (value, file, cursor) => ai.workspace.page(id.parse(value), file === undefined ? undefined : z.string().max(2048).parse(file), false, cursor === undefined ? undefined : z.string().max(16_384).parse(cursor)));
   handle(IPC.aiFileSearch, (value, query) => ai.workspace.search(id.parse(value), z.string().min(1).max(120).parse(query)));

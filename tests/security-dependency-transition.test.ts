@@ -144,13 +144,15 @@ describe("pinned third-stage security dependency release approval", () => {
   });
 
   it("keeps semantic declarations and node checks strict even apart from the pinned manifest-byte wrapper", () => {
-    const original = JSON.parse(manifestBytes().toString("utf8"));
+    // All three cases mutate only the supplied manifest. Validate the fixed
+    // package snapshot once, retaining the original timeout and every guard.
+    const original = JSON.parse(manifestBytes().toString("utf8")), bytes = currentBytes();
     for (const field of ["directDeclarationChanges", "existingOverridesChanged"]) {
       const manifest = structuredClone(original); manifest.authorization[field] = true;
-      expect(() => verifySecurityDependencySnapshot({ manifest, packageBytes: currentBytes() })).toThrow();
+      expect(() => verifySecurityDependencySnapshot({ manifest, packageBytes: bytes })).toThrow();
     }
     const manifest = structuredClone(original); manifest.previous.packages["package-lock.json"] = "0".repeat(64);
-    expect(() => verifySecurityDependencySnapshot({ manifest, packageBytes: currentBytes() })).toThrow(/anchors are immutable/);
+    expect(() => verifySecurityDependencySnapshot({ manifest, packageBytes: bytes })).toThrow(/anchors are immutable/);
   });
 
   it("provides the guard one pure exact source-package/build API without reading files when supplied bytes", () => {

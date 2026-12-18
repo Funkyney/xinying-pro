@@ -24,12 +24,16 @@ beforeEach(() => {
 afterEach(async () => { dispose(); await ai.shutdown(); db.close(); vi.restoreAllMocks(); });
 const call = (enabled: unknown = true) => electron.handlers.get(IPC.aiFullAccess)!(event, id, enabled);
 describe("trusted composer access IPC", () => {
-  it("uses one disclosed native consent, with no folder picker, model request or platform grant", async () => {
-    const result = await call(); expect(result).toMatchObject({ mode: "full-access", cloudAnalysis: true, automaticAnalysis: true, platformUpload: false });
+  it("uses one disclosed native consent for analysis and reference upload, without performing an upload or model request", async () => {
+    const result = await call(); expect(result).toMatchObject({ mode: "full-access", cloudAnalysis: true, automaticAnalysis: true, platformUpload: true });
     expect(electron.dialog).toHaveBeenCalledOnce(); const content = electron.dialog.mock.calls[0][1];
     expect(content.detail).toContain("单独消耗 API 额度");
     expect(content.detail).toContain("删除、覆盖和执行脚本仍需单独确认");
     expect(content.detail).toContain("用户明确提出的心影生成请求将直接提交，可能计费，不再弹出二次费用确认");
+    expect(content.detail).toContain("主动加入生成参考");
+    expect(content.detail).toContain("点击生成前提前申请视频审核");
+    expect(content.detail).toContain("普通聊天分析附件和目录浏览不会仅因此上传");
+    expect(content.detail).toContain("提前送审不会提交生成");
     expect(content.signal).toBeInstanceOf(AbortSignal); expect(ai.transcription.status().enabled).toBe(false);
     expect(await call(false)).toBeNull(); expect(ai.store.getConversation(id).workspace).toBeNull(); expect(electron.dialog).toHaveBeenCalledOnce();
   });

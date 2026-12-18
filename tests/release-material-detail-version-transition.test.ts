@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { auditCurrentReleasePackageTransition, authorizedMaterialDetailReleaseVersion,
   projectMaterialDetailReleaseVersionPackages, projectReviewedMaterialDetailReleasePackages,
   releaseMaterialDetailVersionTransitionPath, reviewedReleaseMaterialDetailManifestSha256,
@@ -16,8 +16,13 @@ import { auditCurrentReleasePackageTransition as auditHistoricalRelease, release
 import { releaseLibraryVersionTransitionPath } from "../scripts/qa/release-library-version-transition-20261216.mjs";
 import { releasePatchVersionTransitionPath } from "../scripts/qa/release-patch-version-transition.mjs";
 import { securityDependencyTransitionPath } from "../scripts/qa/security-dependency-transition.mjs";
+import { verifyVideoReferencePermissionBusinessSnapshot } from "../scripts/qa/video-reference-permission-transition-20261218.mjs";
+import { createReviewed110ReleaseMirror, readReviewedVideoReferencePermissionSnapshot } from "./helpers/project-entry-historical-snapshot";
 
-const repository = path.resolve(import.meta.dirname, "..");
+const currentRepository = path.resolve(import.meta.dirname, "..");
+const history = createReviewed110ReleaseMirror(currentRepository);
+const repository = history.root;
+afterAll(() => history.cleanup());
 const read = (name: string) => fs.readFileSync(path.join(repository, name));
 const packages = (): Record<string, Buffer> => Object.fromEntries(["package.json", "package-lock.json"].map(name => [name, read(name)]));
 const manifestBytes = read(releaseMaterialDetailVersionTransitionPath), manifest = JSON.parse(manifestBytes.toString());
@@ -32,6 +37,11 @@ const routingPaths = [manifest.releaseRouting.previousGuard.path, manifest.relea
 const routing = (): Record<string, Buffer> => Object.fromEntries(routingPaths.map(name => [name, read(name)]));
 
 describe("separately authorized exact 1.0.10 material-detail publication", () => {
+  it("does not lend its historical publication rights to the new permission repair", () => {
+    expect(verifyVideoReferencePermissionBusinessSnapshot(readReviewedVideoReferencePermissionSnapshot(currentRepository))).toMatchObject({ repairOnly: true,
+      installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
+    expect(() => auditCurrentReleasePackageTransition(currentRepository)).toThrow(/Source differs from the exact authorized material-detail repair/);
+  });
   it("pins both new stages without rewriting any source-only or historical approval", () => {
     expect(sha(manifestBytes)).toBe(reviewedReleaseMaterialDetailManifestSha256);
     expect(sha(semverBytes)).toBe(reviewedMaterialDetailSecurityManifestSha256);

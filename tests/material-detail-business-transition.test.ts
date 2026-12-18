@@ -11,8 +11,13 @@ import { auditMaterialDetailBusinessTransition, materialDetailBeforePath, materi
 import { modelPatchSourceInventory } from "../scripts/qa/model-patch-business-transition.mjs";
 import { auditProjectEntryWorkspaceBusinessTransition, verifyProjectEntryWorkspaceBusinessSnapshot } from "../scripts/qa/project-entry-workspace-transition-20261216.mjs";
 import { auditCurrentReleasePackageTransition } from "../scripts/qa/release-project-entry-version-transition-20261216.mjs";
+import { verifyVideoReferencePermissionBusinessSnapshot } from "../scripts/qa/video-reference-permission-transition-20261218.mjs";
+import { createReviewedMaterialDetailMirror, readReviewedVideoReferencePermissionSnapshot } from "./helpers/project-entry-historical-snapshot";
 
-const repository = path.resolve(import.meta.dirname, "..");
+const currentRepository = path.resolve(import.meta.dirname, "..");
+const history = createReviewedMaterialDetailMirror(currentRepository);
+const repository = history.root;
+afterAll(() => history.cleanup());
 const snapshot = readMaterialDetailBusinessSnapshot(repository);
 const manifest = JSON.parse(snapshot.manifestBytes.toString("utf8")), fixture = JSON.parse(snapshot.beforeBytes.toString("utf8"));
 const evidenceNames = Object.keys(snapshot.evidenceBytes);
@@ -20,7 +25,12 @@ const sha = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).d
 const make = () => ({ manifestBytes: snapshot.manifestBytes, beforeBytes: snapshot.beforeBytes,
   sourceBytes: { ...snapshot.sourceBytes } as Record<string, Buffer>, evidenceBytes: { ...snapshot.evidenceBytes } as Record<string, Buffer> });
 
-describe("independent current material-detail repair source proof, not publication approval", () => {
+describe("independent historical material-detail repair source proof, not successor publication approval", () => {
+  it("does not accept the new permission repair as the frozen material-detail source", () => {
+    expect(verifyVideoReferencePermissionBusinessSnapshot(readReviewedVideoReferencePermissionSnapshot(currentRepository))).toMatchObject({ repairOnly: true,
+      installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
+    expect(() => auditMaterialDetailBusinessTransition(currentRepository)).toThrow(/Source differs from the exact authorized material-detail repair/);
+  });
   it("pins released 1.0.9 and allows precisely five authorized source changes with no added or removed production files", () => {
     expect(reviewedMaterialDetailBeforeCommit).toBe("9182ddcef8dc7c5d1733cdc27edc62bae9397a74");
     expect(sha(snapshot.manifestBytes)).toBe(reviewedMaterialDetailManifestSha256);

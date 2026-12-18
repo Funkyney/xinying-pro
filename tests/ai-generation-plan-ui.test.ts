@@ -172,7 +172,7 @@ describe("editable generation plan and workbench handoff", () => {
     expect(host.querySelector<HTMLInputElement>('[aria-label="素材1路径"]')!.value).toBe(`C:\\fixture\\replacement.${extension}`);
     expect(host.querySelector<HTMLInputElement>('[aria-label="素材2路径"]')!.value).toBe("C:\\fixture\\first.png");
     expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe(plan.manifest.prompt);
-    if (extension === "mp4") expect(host.textContent).toContain("等待授权");
+    if (extension === "mp4") expect(host.textContent).toContain("尚未送审");
     else expect(host.querySelector('[aria-label="素材1人物检查"]')).toBeNull();
     await act(async () => button("保存方案").click());
     expect(vi.mocked(api.saveGenerationPlan!).mock.calls[0][1].materials).toEqual([
@@ -467,7 +467,7 @@ describe("editable generation plan and workbench handoff", () => {
     plan.materialLabels = ["@视频1", "@图1"]; plan.authorizationCount = 1; await render(plan);
     act(() => input('[aria-label="素材1路径"]', "C:\\fixture\\replacement.mp4"));
     expect(host.querySelector('[aria-label="素材1人物检查"]')).toBeNull();
-    expect(host.textContent).toContain("等待授权");
+    expect(host.textContent).toContain("尚未送审");
     await act(async () => button("保存方案").click());
     const saved = vi.mocked(api.saveGenerationPlan!).mock.calls[0][1].materials[0] as any;
     expect(saved.containsPerson).toBeUndefined(); expect(saved.personCheck).toBeUndefined();

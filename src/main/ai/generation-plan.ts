@@ -92,18 +92,38 @@ export function generationContextForModel(value: AiGenerationContext, choiceMode
       source: "human-composer", automaticModelSwitching: false, note: "图片使用imageModel，视频使用videoModel；保存及提交强制校验。查询其他模型不改变选择；不能从Skill或聊天文字擅自换模型。" } } : {}) };
 }
 
+interface VideoReferenceSelection {
+  projectId: string;
+  projectScope: string;
+  target: string;
+  targetRevision: number;
+  sources: Array<{ path: string; stamp: string; requestedPath: string }> | null;
+}
+
 export class AiGenerationPlanService {
-  private readonly videoSelections = new Map<string, Set<string>>();
+  private readonly videoSelections = new Map<string, VideoReferenceSelection>();
+  private videoProjectScope(project: Project): string {
+    return JSON.stringify([project.id, project.platformWorkspaceId, project.platformProjectId, project.platformUrl]);
+  }
   /** Trusted reference-use action, separate from analysis attachments. Reads
    * never start an upload, and a model cannot manufacture a platform grant. */
-  async videoReferences(conversationId: string, paths: string[], start = false): Promise<Record<string, VideoReferenceAuthorization>> {
+  async videoReferences(conversationId: string, paths: string[], start = false, assertSourceSelection?: () => void): Promise<Record<string, VideoReferenceAuthorization>> {
+    assertSourceSelection?.();
     const project = this.project(conversationId), conversation = this.store.getConversation(conversationId);
-    const sources = paths.filter(file => referenceMediaKindForPath(file) === "video").map(file => ({ ...this.workspace.generationSource(conversationId, file), requestedPath: file }));
     const grant = JSON.stringify(conversation.workspace), target = JSON.stringify(conversation.generationTarget);
-    if (start) this.videoSelections.set(conversationId, new Set(sources.map(source => source.path)));
+    const projectScope = this.videoProjectScope(project), targetRevision = conversation.targetRevision ?? 0;
+    // Record even an empty/invalid fresh choice before reading sources. A
+    // later permission grant may not resurrect an older saved selection.
+    const selection: VideoReferenceSelection | null = start ? { projectId: project.id, projectScope, target, targetRevision, sources: null } : null;
+    if (selection) this.videoSelections.set(conversationId, selection);
+    const sources = paths.filter(file => referenceMediaKindForPath(file) === "video").map(file => ({ ...this.workspace.generationSource(conversationId, file), requestedPath: file }));
+    if (selection) selection.sources = sources;
     const readGuard = () => {
+      assertSourceSelection?.();
       const current = this.store.getConversation(conversationId);
-      if (JSON.stringify(current.workspace) !== grant || JSON.stringify(current.generationTarget) !== target || current.projectId !== project.id) {
+      if (JSON.stringify(current.workspace) !== grant || JSON.stringify(current.generationTarget) !== target || current.projectId !== project.id
+        || (current.targetRevision ?? 0) !== targetRevision || this.videoProjectScope(this.core.getProject(project.id)) !== projectScope
+        || selection && this.videoSelections.get(conversationId) !== selection) {
         throw new AppError("VIDEO_AUTHORIZATION_SELECTION_CHANGED", "视频读取权限或生成目标已变化，已停止准备");
       }
       for (const source of sources) {
@@ -120,10 +140,14 @@ export class AiGenerationPlanService {
       ? sources.filter(source => this.core.videoAuthorizations.state(project.id, source.path).status === "idle") : [];
     return this.core.prepareMedia(fresh.map(source => source.path), 2, () => { readGuard(); return Object.fromEntries(sources.map(source => {
       const check = () => {
+        assertSourceSelection?.();
         const current = this.store.getConversation(conversationId);
+        const selected = this.videoSelections.get(conversationId);
         if (!current.workspace?.platformUpload || JSON.stringify(current.workspace) !== grant
           || JSON.stringify(current.generationTarget) !== target || current.projectId !== project.id
-          || !this.videoSelections.get(conversationId)?.has(source.path)
+          || (current.targetRevision ?? 0) !== targetRevision || selected?.projectId !== project.id || selected.projectScope !== projectScope
+          || selected.target !== target || selected.targetRevision !== targetRevision
+          || !selected.sources?.some(item => item.path === source.path && item.stamp === source.stamp)
           || this.workspace.generationSource(conversationId, source.path).path !== source.path
           || this.workspace.generationSource(conversationId, source.path).stamp !== source.stamp) throw new AppError("VIDEO_AUTHORIZATION_SELECTION_CHANGED", "视频已移除、替换，或文件权限与生成目标已变化，提前授权已暂停");
         this.project(conversationId);
@@ -135,6 +159,44 @@ export class AiGenerationPlanService {
         return [source.requestedPath, state.status === "idle" && !conversation.workspace?.platformUpload ? waitingPermission : state];
       } catch (error) { return [source.requestedPath, this.core.videoAuthorizations.failed(project.id, source.path, error)]; }
     })); }, readGuard);
+  }
+  /** Called only after the trusted host has explicitly obtained a new upload
+   * grant. It resumes current generation references, never chat attachments,
+   * panel reads, app startup, failed reviews or unknown write receipts. */
+  async resumeVideoReferencesAfterUploadGrant(conversationId: string, assertOwner: () => void): Promise<Record<string, VideoReferenceAuthorization>> {
+    assertOwner();
+    const project = this.project(conversationId), conversation = this.store.getConversation(conversationId);
+    if (!conversation.workspace?.platformUpload) return {};
+    const target = JSON.stringify(conversation.generationTarget), projectScope = this.videoProjectScope(project), targetRevision = conversation.targetRevision ?? 0;
+    const live = this.videoSelections.get(conversationId);
+    let sources: Array<{ path: string; stamp: string; requestedPath: string }>;
+    if (live) {
+      if (live.projectId !== project.id || live.projectScope !== projectScope || live.target !== target || live.targetRevision !== targetRevision || !live.sources) {
+        throw new AppError("VIDEO_AUTHORIZATION_SELECTION_CHANGED", "当前视频参考或生成目标已变化，未沿用旧选择自动送审");
+      }
+      sources = live.sources;
+    } else {
+      const plan = this.store.generationPlan(conversationId);
+      if (!plan || !sameGenerationTarget(plan.target, projectGenerationTarget(project)) || (plan.targetRevision ?? 0) !== targetRevision) return {};
+      sources = plan.sources.filter(source => referenceMediaKindForPath(source.path) === "video").map(source => ({ ...source, requestedPath: source.path }));
+    }
+    if (!sources.length) return {};
+    const grant = JSON.stringify(conversation.workspace);
+    const assertCurrent = () => {
+      assertOwner();
+      const current = this.store.getConversation(conversationId);
+      if (!current.workspace?.platformUpload || JSON.stringify(current.workspace) !== grant || current.projectId !== project.id
+        || JSON.stringify(current.generationTarget) !== target || (current.targetRevision ?? 0) !== targetRevision
+        || this.videoProjectScope(this.core.getProject(project.id)) !== projectScope) {
+        throw new AppError("VIDEO_AUTHORIZATION_SELECTION_CHANGED", "视频上传权限或生成目标已变化，自动送审已暂停");
+      }
+      for (const source of sources) {
+        const actual = this.workspace.generationSource(conversationId, source.requestedPath);
+        if (actual.path !== source.path || actual.stamp !== source.stamp) throw new AppError("VIDEO_AUTHORIZATION_SOURCE_CHANGED", "视频在授权前发生变化，请重新加入生成参考");
+      }
+    };
+    assertCurrent();
+    return this.videoReferences(conversationId, sources.map(source => source.requestedPath), true, assertCurrent);
   }
   readonly workbench: AiGenerationWorkbenchService;
   constructor(private readonly store: AiStore, private readonly workspace: AiWorkspaceService, private readonly core: XinyingService, assertIdle?: () => void) {

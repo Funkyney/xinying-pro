@@ -6,7 +6,8 @@ import vm from "node:vm";
 import { afterAll, describe, expect, it } from "vitest";
 import { auditCurrentReleasePackageTransition } from "../scripts/qa/release-project-entry-version-transition-20261216.mjs";
 import { auditMaterialDetailBusinessTransition } from "../scripts/qa/material-detail-transition-20261217.mjs";
-import { createReviewed109ReleaseMirror } from "./helpers/project-entry-historical-snapshot";
+import { verifyVideoReferencePermissionBusinessSnapshot } from "../scripts/qa/video-reference-permission-transition-20261218.mjs";
+import { createReviewed109ReleaseMirror, readReviewedVideoReferencePermissionSnapshot } from "./helpers/project-entry-historical-snapshot";
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (name: string) => fs.readFileSync(path.join(root, name), "utf8");
@@ -25,8 +26,9 @@ const replaceOnce = (source: string, from: string, to: string) => {
 
 describe("current approved packaged material-library verification", () => {
   it("does not grant the new source repair historical package or publication approval", () => {
-    expect(auditMaterialDetailBusinessTransition(root)).toMatchObject({ repairOnly: true,
+    expect(verifyVideoReferencePermissionBusinessSnapshot(readReviewedVideoReferencePermissionSnapshot(root))).toMatchObject({ repairOnly: true,
       installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
+    expect(() => auditMaterialDetailBusinessTransition(root)).toThrow(/Source differs from the exact authorized material-detail repair/);
     expect(() => auditCurrentReleasePackageTransition(root)).toThrow(/Source differs from the exact authorized project-entry repair/);
   });
   it("leaves both frozen 1.0.8 verifier files byte-for-byte unchanged", () => {
