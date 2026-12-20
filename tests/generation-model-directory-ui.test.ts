@@ -79,6 +79,26 @@ describe("one declaration-driven renderer model directory", () => {
     expect(modelProfile(image.name)?.name).toBe(image.name);
   });
 
+  it("retains a pending dynamic profile for the existing draft without advertising it as selectable or compatible", async () => {
+    const next = catalog();
+    next.items[1] = { ...next.items[1], status: "needs-adaptation", reason: "新增声明待适配；原参数保留" };
+    next.error = "本次模型声明未全部通过检查";
+    next.stale = true;
+    publishGenerationModels(next);
+    await render(h(AiGenerationModelPicker, { value: { imageModel: image.name, videoModel: video.name }, disabled: false, onChange: change }));
+    const select = host.querySelector<HTMLSelectElement>('[aria-label="视频模型"]')!;
+    const option = [...select.options].find(item => item.value === video.name)!;
+    expect(select.value).toBe(video.name);
+    expect(option.disabled).toBe(true);
+    expect(option.textContent).toContain("待适配");
+    expect(modelProfile(video.name)?.durations).toEqual([5, 10, 20]);
+    expect(generationModelSnapshot().items[1].status).toBe("needs-adaptation");
+    expect(change).not.toHaveBeenCalled();
+    await act(async () => publishGenerationModels({ ...next, items: [{ ...next.items[1], status: "unavailable" }] }));
+    expect(modelProfile(video.name)).toBeUndefined();
+    expect(change).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("discards an older refresh after a configuration change and clears dynamic profiles at a different scope", async () => {
     let resolve!: (value: GenerationModelCatalogSnapshot) => void;
     refresh.mockReturnValueOnce(new Promise<GenerationModelCatalogSnapshot>(done => { resolve = done; }));

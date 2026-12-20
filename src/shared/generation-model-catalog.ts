@@ -9,6 +9,9 @@ export interface GenerationModelCatalogEntry {
   modes: ProjectMode[];
   status: GenerationModelCatalogState;
   reason?: string;
+  /** Current compatibility only when status is compatible. A same-scope
+   * needs-adaptation entry may retain its last compatible profile solely for
+   * restoring an old selection/draft, never as approval of a live submission. */
   profile?: XinyingModelProfile;
   /** Schema/read-only compatibility is never an actual generation trial. */
   verifiedGeneration: false;

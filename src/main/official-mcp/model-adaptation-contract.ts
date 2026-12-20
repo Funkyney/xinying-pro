@@ -10,7 +10,7 @@ const specKeys = new Set(["type", "options", "default", "supported", "required",
 const validationKeys = new Set(["is_required", "is_required_first_frame", "maxCount", "formats", "minAspectRatio", "maxAspectRatio", "ShortSiderange", "LongSiderange", "maxSize", "minSize",
   "minDuration", "maxDuration", "limitTotalDuration", "maxTotalDuration", "minFrame", "maxFrame", "minPixels", "maxPixels"]);
 const slotKeys = new Set(["slot", "type", "required", "material_type", "max_count", "min_count", "max_length", "min_length", "tips", "requires"]);
-const modelKeys = new Set(["model_name", "model_variant", "agent_schema", "function_list", "code", "url", "model_tags", "generation_flow_task_type"]);
+const modelKeys = new Set(["model_name", "model_display_name", "model_variant", "agent_schema", "function_list", "code", "url", "model_tags", "generation_flow_task_type"]);
 const record = (v: unknown): v is JsonObject => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const primitive = (v: unknown) => v === null || typeof v === "string" || typeof v === "boolean" || typeof v === "number" && Number.isFinite(v);
 const enumParams = new Set(["aspect", "resolution", "duration", "output_format", "image_generation_numbers", "background_color"]);
@@ -87,7 +87,11 @@ function parameterFailure(key: string, value: unknown, parameter: boolean, stric
 export function officialModelAdaptationFailure(model: JsonObject, strict = false): string | null {
   const agent = model.agent_schema;
   if (!record(agent) || !record(agent.params) || !Array.isArray(agent.input_slots)) return "模型输入与参数契约不完整，等待适配";
-  if (Object.keys(model).some(key => !modelKeys.has(key) && (strict || unknownConstraint(key, model[key])))) return "模型包含尚未适配的顶层声明，未忽略语义";
+  const unknownKeys = Object.keys(model).filter(key => !modelKeys.has(key) && (strict || unknownConstraint(key, model[key])));
+  if (unknownKeys.length) return `模型包含尚未适配的顶层声明（${unknownKeys.slice(0, 4).map(key => key.slice(0, 64)).join("、")}），未忽略语义`;
+  // Observed in the official 2026-12-19 model_list response. Presentation only:
+  // never use this label as model identity, a request value or a rule override.
+  if (model.model_display_name !== undefined && !boundedText(model.model_display_name, 256)) return "模型显示名称声明无效";
   for (const field of ["code", "url", "generation_flow_task_type"]) if (model[field] !== undefined && !boundedText(model[field], 4096)) return "模型展示元数据声明无效";
   if (model.model_tags !== undefined && (!Array.isArray(model.model_tags) || model.model_tags.length > 128 || model.model_tags.some((tag: unknown) => !boundedText(tag, 256)))) return "模型分类标签声明无效";
   if (Object.keys(agent).some(key => !["input_slots", "params"].includes(key) && (strict || unknownConstraint(key, agent[key])))) return "模型包含尚未适配的输入结构声明";

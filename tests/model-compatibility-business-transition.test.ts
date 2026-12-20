@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { createReviewedModelCompatibilityMirror, readReviewedModelCompatibilitySourceSnapshot } from "./helpers/project-entry-historical-snapshot";
+import { attachHistoricalGitObjects, createReviewedModelCompatibilityMirror, createReviewedModelCompatibilityReleaseMirror } from "./helpers/project-entry-historical-snapshot";
 import { auditModelCompatibilityBusinessTransition, readModelCompatibilityBusinessSnapshot, verifyModelCompatibilityBusinessSnapshot,
   projectModelCompatibilityToVideoReferenceReleaseSnapshot, modelCompatibilityAddedPaths, modelCompatibilityChangedPaths,
   modelCompatibilityDeclarationPaths, modelCompatibilityPermissions, reviewedModelCompatibilityBeforeCommit,
@@ -15,8 +15,10 @@ import { buildModelCompatibilityReview } from "../scripts/qa/create-model-compat
 
 const currentRepository = path.resolve(import.meta.dirname, "..");
 const history = createReviewedModelCompatibilityMirror(currentRepository);
+const releaseHistory = createReviewedModelCompatibilityReleaseMirror(currentRepository);
+attachHistoricalGitObjects(history.root, currentRepository);
 const repository = history.root;
-afterAll(() => history.cleanup());
+afterAll(() => { history.cleanup(); releaseHistory.cleanup(); });
 const original = readModelCompatibilityBusinessSnapshot(repository);
 const manifest = JSON.parse(original.manifestBytes.toString("utf8"));
 const fixture = JSON.parse(original.beforeBytes.toString("utf8"));
@@ -29,7 +31,7 @@ const clone = () => ({ ...original, declarationBytes: { ...original.declarationB
 
 describe("separate exact model-compatibility successor proof, never historical gate relaxation", () => {
   it("does not lend the repair-only gate the separately authorized release's new hooks or package version", () => {
-    expect(() => auditModelCompatibilityBusinessTransition(currentRepository)).toThrow(/Historical evidence differs/);
+    expect(() => auditModelCompatibilityBusinessTransition(releaseHistory.root)).toThrow(/Historical evidence differs/);
   });
   it("pins complete 542-before and 544-after inventories and only the exact reviewed two additions", () => {
     expect(sha(original.manifestBytes)).toBe(reviewedModelCompatibilityManifestSha256);
@@ -133,7 +135,7 @@ describe("separate exact model-compatibility successor proof, never historical g
   it("generates only a review proposal from fixed Git-before bytes, without changing pins or proof files", () => {
     const writes = vi.spyOn(fs, "writeFileSync");
     try {
-      const proposal = buildModelCompatibilityReview(currentRepository, readReviewedModelCompatibilitySourceSnapshot(currentRepository).releaseSnapshot), value = JSON.parse(proposal.manifestBytes.toString("utf8"));
+      const proposal = buildModelCompatibilityReview(repository, original.releaseSnapshot), value = JSON.parse(proposal.manifestBytes.toString("utf8"));
       expect(value.before.sourceInventory).toEqual(manifest.before.sourceInventory);
       expect(value.after.sourceInventory).toEqual(manifest.after.sourceInventory);
       expect(proposal.sourceInventorySha256).toBe(manifest.after.sourceInventorySha256);

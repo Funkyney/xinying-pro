@@ -8,6 +8,7 @@ import { videoReferencePermissionBeforePath, videoReferencePermissionTransitionP
 import { projectReviewedVideoReferenceReleaseSnapshot, releaseVideoReferenceVersionTransitionPath } from "../../scripts/qa/release-video-reference-version-transition-20261218.mjs";
 import { modelCompatibilityTransitionPath, modelCompatibilityBeforePath, projectModelCompatibilityToVideoReferenceReleaseSnapshot } from "../../scripts/qa/model-compatibility-transition-20261218.mjs";
 import { readModelCompatibilityReleaseSnapshot, projectReviewedModelCompatibilityReleaseSnapshot } from "../../scripts/qa/release-model-compatibility-version-transition-20261218.mjs";
+import { readReviewedModelDisplayNameHistoricalSnapshot } from "../../scripts/qa/release-model-display-name-version-transition-20261220.mjs";
 import { materialLibraryBeforePath, materialLibraryTransitionPath } from "../../scripts/qa/material-library-transition-20261216.mjs";
 import { releaseLibraryVersionTransitionPath } from "../../scripts/qa/release-library-version-transition-20261216.mjs";
 import { releasePatchVersionTransitionPath } from "../../scripts/qa/release-patch-version-transition.mjs";
@@ -31,7 +32,45 @@ export function readReviewedVideoReferenceReleaseSnapshot(repository: string) {
 /** Only after explicit 1.0.12 source/package/routing/native-probe approval do
  * historical tests get the exact repair-only 1.0.11 metadata and hooks. */
 export function readReviewedModelCompatibilitySourceSnapshot(repository: string) {
-  return projectReviewedModelCompatibilityReleaseSnapshot(readModelCompatibilityReleaseSnapshot(repository)).compatibilitySnapshot;
+  return projectReviewedModelCompatibilityReleaseSnapshot(readReviewedModelDisplayNameHistoricalSnapshot(repository)).compatibilitySnapshot;
+}
+
+/** The local five-source successor must pass its complete separately pinned
+ * proof before frozen release tests receive their exact old filesystem view. */
+export function createReviewedModelCompatibilityReleaseMirror(repository: string) {
+  const snapshot = readReviewedModelDisplayNameHistoricalSnapshot(repository), current = snapshot.compatibilitySnapshot;
+  const release = current.releaseSnapshot, repair = release.repairSnapshot;
+  return mirror({ ...repair.sourceBytes, ...repair.evidenceBytes, ...release.packageBytes, ...release.routingBytes,
+    ...snapshot.packageBytes, ...snapshot.routingBytes, ...snapshot.workflowBytes, ...snapshot.verificationBytes, ...current.declarationBytes,
+    [modelCompatibilityTransitionPath]: current.manifestBytes, [modelCompatibilityBeforePath]: current.beforeBytes,
+    [videoReferencePermissionTransitionPath]: repair.manifestBytes, [videoReferencePermissionBeforePath]: repair.beforeBytes,
+    [releaseVideoReferenceVersionTransitionPath]: release.manifestBytes,
+    "scripts/qa/model-compatibility-transition-20261218.mjs": snapshot.compatibilityVerifierBytes,
+    "scripts/qa/release-video-reference-version-transition-20261218.mjs": snapshot.previousVerifierBytes,
+    "scripts/qa/release-model-compatibility-version-transition-20261218.json": snapshot.manifestBytes,
+    "scripts/qa/video-reference-permission-transition-20261218.mjs": release.repairVerifierBytes,
+  }, "xinying-local-display-name-release-history-");
+}
+
+/** Give an owned historical fixture access to local immutable Git objects
+ * only. Never copy a user's Git config/credentials, make a network request,
+ * checkout source, or write into the original repository's metadata. */
+export function attachHistoricalGitObjects(historyRoot: string, repository: string) {
+  const owned = fs.realpathSync(historyRoot), temporary = fs.realpathSync(os.tmpdir());
+  if (path.dirname(owned) !== temporary || !path.basename(owned).startsWith("xinying-model-compatibility-repair-history-")) throw Error("Only the owned repair-history fixture may receive local Git metadata");
+  const git = path.join(repository, ".git"), objects = path.join(git, "objects");
+  for (const item of [git, objects]) {
+    const stat = fs.lstatSync(item);
+    if (!stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync(item).toLowerCase() !== path.resolve(item).toLowerCase()) throw Error("Ordinary local Git objects are required");
+  }
+  const objectPath = fs.realpathSync(objects).split(path.sep).join("/");
+  if (/[\r\n]/.test(objectPath)) throw Error("Ambiguous local Git object path rejected");
+  const fixtureGit = path.join(owned, ".git");
+  if (fs.existsSync(fixtureGit)) throw Error("Refusing to overwrite historical fixture Git metadata");
+  fs.mkdirSync(path.join(fixtureGit, "objects", "info"), { recursive: true });
+  fs.mkdirSync(path.join(fixtureGit, "refs", "heads"), { recursive: true });
+  fs.writeFileSync(path.join(fixtureGit, "HEAD"), "ref: refs/heads/read-only-history\n", { flag: "wx" });
+  fs.writeFileSync(path.join(fixtureGit, "objects", "info", "alternates"), objectPath + "\n", { flag: "wx" });
 }
 
 export function createReviewedModelCompatibilityMirror(repository: string) {

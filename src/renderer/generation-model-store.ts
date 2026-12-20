@@ -13,7 +13,9 @@ const message = (cause: unknown) => cause instanceof Error ? cause.message : "æš
 
 /** One renderer directory; publishing never chooses a model or edits a draft. */
 export function publishGenerationModels(next: GenerationModelCatalogSnapshot) {
-  replaceDynamicModelProfiles(next.scopeKey, next.items.filter(item => item.status === "compatible" && item.profile).map(item => item.profile!), next.target ?? undefined);
+  // A retained profile only keeps an existing draft readable/editable. A latest
+  // needs-adaptation item remains disabled below; submission rechecks live MCP.
+  replaceDynamicModelProfiles(next.scopeKey, next.items.filter(item => (item.status === "compatible" || item.status === "needs-adaptation") && item.profile).map(item => item.profile!), next.target ?? undefined);
   snapshot = next; emit();
 }
 function prepareApi() {

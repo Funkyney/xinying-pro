@@ -11,7 +11,8 @@ import { AiGenerationPlanService, generationContextForModel } from "../src/main/
 import { AiGenerationSubmissionService } from "../src/main/ai/generation-submission";
 import { AiDirectorService } from "../src/main/ai/service";
 import { AiRuntime } from "../src/main/ai/runtime";
-import { DEFAULT_AI_GENERATION_MODELS, validateAiGenerationModels } from "../src/shared/ai-generation-models";
+import { assertAiGenerationModel, DEFAULT_AI_GENERATION_MODELS, validateAiGenerationModels } from "../src/shared/ai-generation-models";
+import { modelProfile, replaceDynamicModelProfiles } from "../src/shared/model-profiles";
 import type { AiGenerationPlanInput } from "../src/shared/ai-contracts";
 
 describe("single-Agent human model lock (isolated SQLite, no model or platform calls)", () => {
@@ -31,7 +32,7 @@ describe("single-Agent human model lock (isolated SQLite, no model or platform c
     vi.stubGlobal("fetch", vi.fn(() => { throw Error("No network permitted"); }));
   });
   afterEach(async () => {
-    await runs?.shutdown(); await ai?.shutdown(); runs = undefined; ai = undefined; db.close(); vi.unstubAllGlobals(); vi.restoreAllMocks();
+    await runs?.shutdown(); await ai?.shutdown(); runs = undefined; ai = undefined; db.close(); replaceDynamicModelProfiles(null, []); vi.unstubAllGlobals(); vi.restoreAllMocks();
     if (path.dirname(root) === os.tmpdir() && path.basename(root).startsWith("xinying-agent-model-lock-")) fs.rmSync(root, { recursive: true, force: true });
   });
   it("activates exact requested defaults once, without touching draft, workbench or historical plan", () => {
@@ -71,6 +72,38 @@ describe("single-Agent human model lock (isolated SQLite, no model or platform c
     const saved = await plans.saveAsync(id, proposal(image), 0);
     expect(saved.generationModelsRevision).toBe(1); expect(plans.assertCurrent(id, 1)).toEqual(saved);
     expect(saved.manifest.settings?.modelName).toBe(image ? DEFAULT_AI_GENERATION_MODELS.imageModel : DEFAULT_AI_GENERATION_MODELS.videoModel);
+  });
+  it.each([false, true])("does not let a removed unused image=%s preference block a current-mode plan", async unusedImage => {
+    store.ensureGenerationModels(id);
+    const name = "目录中曾可用的动态型号", original = modelProfile(unusedImage ? DEFAULT_AI_GENERATION_MODELS.imageModel : DEFAULT_AI_GENERATION_MODELS.videoModel)!;
+    replaceDynamicModelProfiles("a".repeat(64), [{ ...structuredClone(original), name, outputKind: unusedImage ? "image" : "video" }], { projectId: "remote", sessionId: "official-session" });
+    const choices = { ...DEFAULT_AI_GENERATION_MODELS, [unusedImage ? "imageModel" : "videoModel"]: name };
+    store.setGenerationModels(id, choices, 1);
+    replaceDynamicModelProfiles(null, []);
+
+    // New pair selections still need both models to be valid. Only an
+    // already-saved, unrelated choice is allowed to remain unresolved.
+    expect(() => validateAiGenerationModels(choices)).toThrow("有效的生图模型和视频模型");
+    const saved = await plans.saveAsync(id, proposal(!unusedImage), 0);
+    expect(saved.manifest.settings?.modelName).toBe(unusedImage ? DEFAULT_AI_GENERATION_MODELS.videoModel : DEFAULT_AI_GENERATION_MODELS.imageModel);
+    expect(store.getConversation(id).generationModels).toEqual(choices);
+    expect(plans.assertCurrent(id, saved.revision)).toEqual(saved);
+    expect(core.listJobs()).toEqual([]); expect(fetch).not.toHaveBeenCalled();
+    await expect(plans.saveAsync(id, proposal(unusedImage, name), saved.revision)).rejects.toThrow("有效的生图模型和视频模型");
+    expect(store.generationPlan(id)).toEqual(saved);
+  });
+  it.each([
+    { mode: "image-generation", choices: { ...DEFAULT_AI_GENERATION_MODELS, imageModel: "不存在的型号" }, requested: "不存在的型号" },
+    { mode: "text-to-video", choices: { ...DEFAULT_AI_GENERATION_MODELS, videoModel: "不存在的型号" }, requested: "不存在的型号" },
+    { mode: "image-generation", choices: { ...DEFAULT_AI_GENERATION_MODELS, imageModel: DEFAULT_AI_GENERATION_MODELS.videoModel }, requested: DEFAULT_AI_GENERATION_MODELS.videoModel },
+    { mode: "text-to-video", choices: { ...DEFAULT_AI_GENERATION_MODELS, videoModel: DEFAULT_AI_GENERATION_MODELS.imageModel }, requested: DEFAULT_AI_GENERATION_MODELS.imageModel },
+  ])("still rejects a missing or wrong-output current model for $mode", ({ mode, choices, requested }) => {
+    expect(() => assertAiGenerationModel(choices, mode, requested)).toThrow("有效的生图模型和视频模型");
+  });
+  it("does not permit a substitute model when the unused preference is missing", () => {
+    const choices = { ...DEFAULT_AI_GENERATION_MODELS, videoModel: "已移除的无关视频型号" };
+    expect(() => assertAiGenerationModel(choices, "image-generation", "Seedream 5.5")).toThrow("生成模型已锁定");
+    expect(() => assertAiGenerationModel({ ...choices, approved: true } as any, "image-generation", choices.imageModel)).toThrow("有效的生图模型和视频模型");
   });
   it("exposes the lock separately from saved settings and readonly model discovery cannot change it", () => {
     store.ensureGenerationModels(id);

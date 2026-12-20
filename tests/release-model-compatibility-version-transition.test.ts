@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { createReviewedModelCompatibilityReleaseMirror } from "./helpers/project-entry-historical-snapshot";
 import { auditCurrentReleasePackageTransition, authorizedModelCompatibilityReleaseVersion,
   modelCompatibilityReleaseVerificationPaths, modelCompatibilityReleaseWorkflowPaths, projectModelCompatibilityReleaseVersionPackages,
   projectReviewedModelCompatibilityReleaseSnapshot, readModelCompatibilityReleaseSnapshot, releaseModelCompatibilityVersionTransitionPath,
@@ -13,7 +14,9 @@ import { verifyModelCompatibilityBusinessSnapshot } from "../scripts/qa/model-co
 import { verifyReleaseVideoReferenceVersionTransition, releaseVideoReferenceVersionTransitionPath } from "../scripts/qa/release-video-reference-version-transition-20261218.mjs";
 import { buildModelCompatibilityReleaseReview } from "../scripts/qa/create-release-model-compatibility-transition-20261218.mjs";
 
-const repository = path.resolve(import.meta.dirname, "..");
+const history = createReviewedModelCompatibilityReleaseMirror(path.resolve(import.meta.dirname, ".."));
+const repository = history.root;
+afterAll(() => history.cleanup());
 const original = readModelCompatibilityReleaseSnapshot(repository), manifest = JSON.parse(original.manifestBytes.toString("utf8"));
 const sha = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 const changed = (bytes: Uint8Array) => Buffer.concat([bytes, Buffer.from("\n ")]);

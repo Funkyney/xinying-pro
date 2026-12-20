@@ -2,12 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GenerationModelCatalog, type GenerationModelCatalogScope } from "../src/main/official-mcp/generation-model-catalog";
 import { inspectGenerationModelCatalog } from "../src/main/official-mcp/generation-model-adapter";
 import { catalogCreateDocument, catalogImageModel } from "./generation-model-catalog-fixture";
-import { modelProfile, replaceDynamicModelProfiles } from "../src/shared/model-profiles";
+import { isDynamicGenerationModel, modelProfile, replaceDynamicModelProfiles } from "../src/shared/model-profiles";
+import type { GenerationModelCatalogEntry } from "../src/shared/generation-model-catalog";
 
 describe("scoped persistent official model declarations, never generation permission", () => {
   let database: Map<string, unknown>, scope: GenerationModelCatalogScope | null, busy: boolean, now: number;
   let scan: ReturnType<typeof vi.fn>, write: ReturnType<typeof vi.fn>, catalog: GenerationModelCatalog;
   const entry = () => inspectGenerationModelCatalog([catalogImageModel()], catalogCreateDocument())[0];
+  const declined = (reason = "模型包含尚未适配的顶层声明，未忽略语义"): GenerationModelCatalogEntry => {
+    const { profile: _profile, ...value } = entry(); return { ...value, status: "needs-adaptation", reason };
+  };
+  const cacheKey = () => `official_generation_models_cache_v1:${scope!.key}`;
   const construct = () => new GenerationModelCatalog({ scope: () => scope, busy: () => busy,
     read: key => structuredClone(database.get(key)), write, scan, now: () => now });
   beforeEach(() => {
@@ -80,5 +85,86 @@ describe("scoped persistent official model declarations, never generation permis
     const previous = await catalog.refresh(), bad = { ...entry(), name: "bad", profile: null };
     scan.mockResolvedValueOnce([entry(), bad]);
     const result = await catalog.refresh(); expect(result.items).toEqual(previous.items); expect(result.checkedAt).toBe(previous.checkedAt); expect(result.error).toContain("保留"); expect(write).toHaveBeenCalledOnce();
+  });
+  it("rechecks an old adapter revision even inside TTL without deleting or silently rewriting its old choices", async () => {
+    const saved = await catalog.refresh(), cache = structuredClone(database.get(cacheKey())) as any;
+    cache.adapterRevision = 4; delete cache.lastAttemptedAt; database.set(cacheKey(), cache);
+    const old = construct(); expect(old.status()).toMatchObject({ stale: true, checkedAt: saved.checkedAt, items: saved.items });
+    expect(scan).toHaveBeenCalledOnce();
+    await old.refresh({ automatic: true }); expect(scan).toHaveBeenCalledTimes(2);
+    expect(database.get(cacheKey())).toMatchObject({ adapterRevision: 5 });
+    expect(old.status().stale).toBe(false);
+  });
+  it("keeps the latest rejection, old draft profile and last success time instead of treating an all-failed scan as success", async () => {
+    const previous = await catalog.refresh(), original = structuredClone(previous.items[0].profile);
+    now += 500; scan.mockResolvedValueOnce([declined()]);
+    const result = await catalog.refresh();
+    expect(result).toMatchObject({ stale: true, checkedAt: previous.checkedAt, items: [{ status: "needs-adaptation", verifiedGeneration: false, profile: original }] });
+    expect(result.error).toContain("1 个型号未通过兼容检查"); expect(result.error).toContain("顶层声明");
+    expect(result.items[0].reason).toBe(declined().reason);
+    expect(modelProfile(entry().name)).toEqual(original); expect(isDynamicGenerationModel(entry().name)).toBe(true);
+    expect(database.get(cacheKey())).toMatchObject({ adapterRevision: 5, checkedAt: previous.checkedAt, lastAttemptedAt: new Date(now).toISOString(), error: result.error });
+    expect(construct().status()).toEqual(result);
+    expect(previous.items[0].status).toBe("compatible"); expect(previous.items[0].profile).toEqual(original);
+  });
+  it("retains only the same model's last accepted profile over repeated failed checks, then replaces it on actual recovery", async () => {
+    const first = await catalog.refresh(); now += 100; scan.mockResolvedValueOnce([declined("新参数待适配")]); await catalog.refresh();
+    now += 100; scan.mockResolvedValueOnce([declined("新的审核条件待适配")]);
+    const failed = await construct().refresh(); expect(failed.items[0]).toMatchObject({ status: "needs-adaptation", reason: "新的审核条件待适配", profile: first.items[0].profile });
+    expect(failed.checkedAt).toBe(first.checkedAt); expect(failed.error).toContain("新的审核条件");
+    const next = entry(); next.profile!.materialLimits.image = 2; next.profile!.materialLimits.maxTotal = 2;
+    now += 100; scan.mockResolvedValueOnce([next]); const recovered = await catalog.refresh();
+    expect(recovered).toMatchObject({ stale: false, checkedAt: new Date(now).toISOString(), items: [{ status: "compatible", profile: next.profile }] });
+    expect(recovered.error).toBeUndefined(); expect(construct().status().error).toBeUndefined(); expect(modelProfile(entry().name)?.materialLimits.image).toBe(2);
+  });
+  it("shows a failed first scan and its concrete reason across restart without manufacturing a successful check or a profile", async () => {
+    scan.mockResolvedValueOnce([declined("模型输入与参数契约不完整，等待适配")]); const result = await catalog.refresh();
+    expect(result).toMatchObject({ stale: true, checkedAt: null, items: [{ status: "needs-adaptation" }] });
+    expect(result.error).toContain("模型输入与参数契约不完整"); expect(result.items[0].profile).toBeUndefined();
+    expect(modelProfile(entry().name)).toBeUndefined(); expect(construct().status()).toEqual(result);
+    expect(database.get(cacheKey())).toMatchObject({ checkedAt: null, lastAttemptedAt: new Date(now).toISOString() });
+  });
+  it.each(["account", "project", "session", "disconnect"])("never restores a rejected profile into another %s scope", async change => {
+    await catalog.refresh(); scan.mockResolvedValueOnce([declined()]); const saved = await catalog.refresh(), original = structuredClone(scope);
+    scope = change === "disconnect" ? null : { key: "b".repeat(64), target: { projectId: change === "project" ? "other" : "project", sessionId: change === "session" ? "other" : "session" } };
+    expect(catalog.status().items).toEqual([]); expect(modelProfile(entry().name)).toBeUndefined();
+    scope = original; expect(catalog.status().items).toEqual(saved.items); expect(modelProfile(entry().name)).toEqual(saved.items[0].profile);
+  });
+  it.each(["unavailable", "missing"])("never revives the old model after its latest explicit %s declaration", async state => {
+    await catalog.refresh(); scan.mockResolvedValueOnce([declined()]); await catalog.refresh();
+    const other = entry(); other.name = "Another current image"; other.profile = { ...other.profile!, name: other.name };
+    scan.mockResolvedValueOnce(state === "missing" ? [other] : [{ ...entry(), status: "unavailable", reason: "当前账号不可用" }]);
+    const result = await catalog.refresh(), removed = result.items.find(item => item.name === entry().name)!;
+    expect(removed.status).toBe("unavailable"); expect(removed.profile).toBeUndefined(); expect(modelProfile(entry().name)).toBeUndefined();
+    expect(construct().status().items.find(item => item.name === entry().name)?.profile).toBeUndefined();
+    scan.mockResolvedValueOnce([declined("原不可用型号仍未通过新声明检查")]); await catalog.refresh();
+    expect(modelProfile(entry().name)).toBeUndefined();
+  });
+  it.each(["required", "audit"])("preserves only recovery parameters, never a compatible status for changed %s contracts", async change => {
+    const previous = await catalog.refresh(), model = catalogImageModel();
+    if (change === "required") model.agent_schema.params.new_required_control = { type: "bool", required: true, supported: true, default: true };
+    else model.function_list[0].outputConfig.new_portrait_audit = { supported: true, default: true };
+    const current = inspectGenerationModelCatalog([model], catalogCreateDocument())[0]; expect(current.status).toBe("needs-adaptation");
+    scan.mockResolvedValueOnce([current]); const result = await catalog.refresh();
+    expect(result.items[0]).toMatchObject({ status: "needs-adaptation", verifiedGeneration: false, profile: previous.items[0].profile });
+    expect(inspectGenerationModelCatalog([model], catalogCreateDocument())[0].status).toBe("needs-adaptation");
+    expect(isDynamicGenerationModel(entry().name)).toBe(true); expect(result.stale).toBe(true);
+  });
+  it("does not accept a profile supplied by an unsuccessful scan when there was no prior accepted profile", async () => {
+    scan.mockResolvedValueOnce([{ ...entry(), status: "needs-adaptation", reason: "声明未通过" }]); const result = await catalog.refresh();
+    expect(result.items[0].profile).toBeUndefined(); expect(modelProfile(entry().name)).toBeUndefined();
+  });
+  it.each(["attempt-null", "attempt-object", "attempt-long", "attempt-invalid", "attempt-future", "checked-invalid", "error-invalid", "error-long"])("fails closed on a damaged new-cache header: %s", async corruption => {
+    await catalog.refresh(); const record = structuredClone(database.get(cacheKey())) as any;
+    if (corruption === "attempt-null") record.lastAttemptedAt = null;
+    if (corruption === "attempt-object") record.lastAttemptedAt = { toString: null };
+    if (corruption === "attempt-long") record.lastAttemptedAt = "x".repeat(65);
+    if (corruption === "attempt-invalid") record.lastAttemptedAt = "not a time";
+    if (corruption === "attempt-future") record.lastAttemptedAt = new Date(now + 60_001).toISOString();
+    if (corruption === "checked-invalid") record.checkedAt = "not a successful timestamp";
+    if (corruption === "error-invalid") record.error = { message: "not a bounded cache diagnostic" };
+    if (corruption === "error-long") record.error = "x".repeat(2049);
+    database.set(cacheKey(), record); const status = construct().status();
+    expect(status).toMatchObject({ items: [], checkedAt: null, stale: true }); expect(modelProfile(entry().name)).toBeUndefined();
   });
 });

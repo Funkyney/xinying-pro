@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-model-display-name-release-20261220",
+  "version": "1.0.13",
+  "authorization": {
+    "publicationAuthorized": true,
+    "localReplacementAuthorized": false,
+    "versionChangeAuthorized": true,
+    "dependencyOrBuildPolicyChangesAuthorized": false,
+    "priorPermissionGrantsInherited": false,
+    "credentialsOrProfileAccessAuthorized": false,
+    "generationOrUploadAuthorized": false
+  },
+  "source": {
+    "sourceFiles": 544,
+    "sourceInventorySha256": "af24c34820e35979bc6d69fb7ad4d9d4069e3729baa0462781f0e06c26c4d7bf",
+    "previousSourceInventorySha256": "b27c776ad2c9d7e8c7a14943cf9d415182c861663a2013a49ed6645a55565339",
+    "changes": {
+      "src/main/official-mcp/generation-model-catalog.ts": [
+        "0f8d7685aa168c7b84b0db4ed9304172aed6262f28b3bff3c2b8e3d84b8af39e",
+        "492e255f66a8c1af57728c787917dbf44dca8aa3f95669be2e30282c229ee79e"
+      ],
+      "src/main/official-mcp/model-adaptation-contract.ts": [
+        "d43431a71d4852974a8ff8d91bfcec4c4e50bfb40af888d8346072bdefeb1695",
+        "f780f57b17ecca7e2c7f34c8546a77ca31d7322243ff3f1ee0809930cc11e67b"
+      ],
+      "src/renderer/generation-model-store.ts": [
+        "37b676658f0a1eab9a71962ca4a60440c59ff48a2f067b894860d46dc445ac3e",
+        "671e18c2bed02afb3a00a0279ab216751bb9a6d14c95f446aa0a5709062f6ba5"
+      ],
+      "src/shared/ai-generation-models.ts": [
+        "2579fe71e913bf9cee87d911780485fdeafb9adf9f664d5188bc6c63506a59bb",
+        "0ddcd8e60ad7458044eb225c05fee9f9fbb322b46a8edd381b93d6a6be8f0cbf"
+      ],
+      "src/shared/generation-model-catalog.ts": [
+        "7ed5b3e8161733addfbb363844c49a2996a27dce31d6af65c59b6f45c1bcdbdb",
+        "5454f3a4a5eb2dfefe91b7e6ad0584e44f3e0a9714a2f6ea319a4112a42f385e"
+      ]
+    },
+    "beforeFixture": {
+      "path": "tests/fixtures/model-display-name-before-20261220.json",
+      "sha256": "93de22429963b4215b4f2c5dacc67ca377b8d8cd50c482c37b3fcee75bae7235"
+    }
+  },
+  "previous": {
+    "verifier": {
+      "path": "scripts/qa/release-model-compatibility-version-transition-20261218.mjs",
+      "sha256": "7278ac4e071cb269eb23bd483a89cdf2483b2a3e9f731140913af5f395be2b74"
+    },
+    "manifest": {
+      "path": "scripts/qa/release-model-compatibility-version-transition-20261218.json",
+      "sha256": "1462d1ad24b6300d40bf23b1eb684638ec5de4241f51c7161d28c0acdea4fd43"
+    },
+    "packages": {
+      "package.json": "1c2fde77201450b6f0999bae8f39cad3f14b64821f63863f3637bf437b34d9cf",
+      "package-lock.json": "4fa284768d9fbc6e351b8633499f3689307bc2546a350792b0efdd010899fcaf"
+    },
+    "publicationPermissionInherited": false
+  },
+  "current": {
+    "packages": {
+      "package.json": "8ef756378256bb83751e7928015ddcf46a0249d3fd8ea4ac3f337d5778ffca12",
+      "package-lock.json": "14bfbc56de26d0da4489c26a174c969da8d3fb5e4b7414a320fd7bc8b54c4400"
+    },
+    "guard": {
+      "path": "scripts/qa/release-model-display-name-security-guard-20261220.mjs",
+      "sha256": "2acaed3e1f5d52935648715aad650b03e464ab935893357f9aa65c4444b94d86"
+    },
+    "attributesSha256": "a018006eb808a24a2acbab377694e791c1a834b8fb641eb6703fa4e03ec60285",
+    "hooks": {
+      "scripts/packaging/after-pack.cjs": {
+        "beforeSha256": "c00a6bbfcd9eb94b9c2b321ae3293fda607f303813de025dc0f8505ee878940f",
+        "afterSha256": "05d793631518b48329806990890dbd6ee841582175c6db391d5d2b67a1880a3d"
+      },
+      "scripts/packaging/before-pack.cjs": {
+        "beforeSha256": "6cf00db26b067bbb25cc1e8551fdf35c1e05f0bf1590fa7af4e01a22d3c13289",
+        "afterSha256": "ed96f9c415f3ebc91823d4bd02eb4575ecf090256a6763ff6b34202d4f5ceb62"
+      }
+    },
+    "workflows": {
+      ".github/workflows/ci.yml": {
+        "beforeSha256": "eeb43cce58dd88147c11ac547ecada42ede6dce0d97441cc683264daf450d833",
+        "afterSha256": "fa01b15618612a0f99f19cdd8bd87b9cc5b98173dd304c07146015102c57cc00",
+        "inverse": [
+          {
+            "current": "release-model-display-name-security-guard-20261220.mjs",
+            "previous": "release-model-compatibility-security-guard-20261218.mjs",
+            "count": 1
+          },
+          {
+            "current": "release-model-display-name-version-transition-20261220.mjs",
+            "previous": "release-model-compatibility-version-transition-20261218.mjs",
+            "count": 1
+          },
+          {
+            "current": "Verify the current model-display-name repair and immutable historical release chain",
+            "previous": "Verify the current model-compatibility repair and immutable historical release chain",
+            "count": 1
+          }
+        ]
+      },
+      ".github/workflows/release.yml": {
+        "beforeSha256": "c3749f8135bf3f41776337047456c15ce2331910e2b7feee9d6607984149c136",
+        "afterSha256": "9a8c404e0abf39b07d46505ece27927358d3bee8a5c18cc851dddb32cdc58624",
+        "inverse": [
+          {
+            "current": "release-model-display-name-security-guard-20261220.mjs",
+            "previous": "release-model-compatibility-security-guard-20261218.mjs",
+            "count": 1
+          },
+          {
+            "current": "release-model-display-name-version-transition-20261220.mjs",
+            "previous": "release-model-compatibility-version-transition-20261218.mjs",
+            "count": 1
+          },
+          {
+            "current": "Verify the separately authorized 1.0.13 model-display-name repair and preserved historical proof chain",
+            "previous": "Verify the separately authorized 1.0.12 model-compatibility repair and preserved historical proof chain",
+            "count": 1
+          },
+          {
+            "current": "verify-model-display-name-release-20261220.mjs",
+            "previous": "verify-model-compatibility-release-20261218.mjs",
+            "count": 3
+          }
+        ]
+      }
+    },
+    "nativeVerification": {
+      "scripts/fixtures/model-display-name-material-detail-release-20261220.cjs": "11e1a94f5e29129801da515ca0ba9873dbc39e15175b955cb3457d74970946a1",
+      "scripts/fixtures/model-display-name-model-compatibility-release-20261220.cjs": "43c05aa6d654679e6303a1a2f24fbf96b2cc07cc1ee225d68501b24da23593b7",
+      "scripts/fixtures/model-display-name-release-20261220.cjs": "d8fe1f1679f06ff1c4e8606305933588da5ac2fb5739e3e892c2329a7544a75e",
+      "scripts/fixtures/model-display-name-video-reference-release-20261220.cjs": "686b22df4a1673614ff7379a4c4ed4d6321b74376a92ff2f73fad3a63640eac7",
+      "scripts/verify-model-display-name-release-20261220.mjs": "975da1b01a2df2059803095aac661121bc5173107288f21c4e9097217069f00e"
+    },
+    "officialDeclarations": {
+      "tests/fixtures/official-generation-create-20261219.json": "bf57c10724c34d8e17a6c2239454dcb7703a21545b3e5024fa918a426ec3ce8b",
+      "tests/fixtures/official-model-display-name-20261219.json": "3c335cb2e7cf08239549c315cb1069b660c052dfad8cf4988f37962a7191a176"
+    }
+  }
+}
