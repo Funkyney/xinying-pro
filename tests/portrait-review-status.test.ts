@@ -59,4 +59,17 @@ describe("portrait review card status", () => {
     expect(value.label).toBe("提交待核实"); expect(value.message).toContain("正式审核回执");
     expect(value.message).toContain("不代表登录失效"); expect(value.message).not.toContain("old expired AI owner");
   });
+  it.each(["OFFICIAL_DIRECTORY_INVALID", "OFFICIAL_PORTRAIT_PROJECT_UNVERIFIED"])("distinguishes %s before upload from an official moderation result", errorCode => {
+    const value = portraitReviewStatus(portrait(), [job({ platformTaskId: null, errorCode })]);
+    expect(value).toMatchObject({ status: "needs-human", label: "送审前检查未完成", locked: true, attention: true });
+    if (errorCode === "OFFICIAL_DIRECTORY_INVALID") {
+      expect(value.message).toContain("尚未上传或提交官方审核");
+      expect(value.message).not.toContain("目录同步未完成");
+    }
+    expect(portraitReviewStatus(portrait(), [job({ errorCode })]).label).toBe("提交待核实");
+    expect(portraitReviewStatus(portrait(), [job({ errorCode, platformTaskId: null,
+      parameters: { officialUploadPending: {} } })]).label).toBe("上传待核实");
+    expect(portraitReviewStatus(portrait(), [job({ errorCode, platformTaskId: null, status: "cancelled" })]).label).toBe("已取消");
+    expect(portraitReviewStatus(portrait({ platformStatus: "approved" }), [job({ errorCode, platformTaskId: null })]).label).toBe("已授权");
+  });
 });

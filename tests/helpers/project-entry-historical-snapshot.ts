@@ -8,7 +8,9 @@ import { videoReferencePermissionBeforePath, videoReferencePermissionTransitionP
 import { projectReviewedVideoReferenceReleaseSnapshot, releaseVideoReferenceVersionTransitionPath } from "../../scripts/qa/release-video-reference-version-transition-20261218.mjs";
 import { modelCompatibilityTransitionPath, modelCompatibilityBeforePath, projectModelCompatibilityToVideoReferenceReleaseSnapshot } from "../../scripts/qa/model-compatibility-transition-20261218.mjs";
 import { readModelCompatibilityReleaseSnapshot, projectReviewedModelCompatibilityReleaseSnapshot } from "../../scripts/qa/release-model-compatibility-version-transition-20261218.mjs";
-import { readReviewedModelDisplayNameHistoricalSnapshot } from "../../scripts/qa/release-model-display-name-version-transition-20261220.mjs";
+import { modelDisplayNameBeforePath, projectReviewedModelDisplayNameReleaseSnapshot,
+  releaseModelDisplayNameTransitionPath } from "../../scripts/qa/release-model-display-name-version-transition-20261220.mjs";
+import { readReviewedVideoAuthorizationLegacyHistoricalSnapshot } from "../../scripts/qa/release-video-authorization-legacy-version-transition-20261220.mjs";
 import { materialLibraryBeforePath, materialLibraryTransitionPath } from "../../scripts/qa/material-library-transition-20261216.mjs";
 import { releaseLibraryVersionTransitionPath } from "../../scripts/qa/release-library-version-transition-20261216.mjs";
 import { releasePatchVersionTransitionPath } from "../../scripts/qa/release-patch-version-transition.mjs";
@@ -16,6 +18,34 @@ import { securityDependencyTransitionPath } from "../../scripts/qa/security-depe
 import { materialDetailSecurityBeforePath, materialDetailSecurityTransitionPath } from "../../scripts/qa/material-detail-security-transition-20261217.mjs";
 import { auditCurrentReleasePackageTransition as auditMaterialDetailRelease, projectReviewedMaterialDetailReleasePackages,
   releaseMaterialDetailVersionTransitionPath } from "../../scripts/qa/release-material-detail-version-transition-20261217.mjs";
+
+/** The complete 1.0.14 approval precedes the unchanged 1.0.13 verifier, which
+ * alone may return its exact 1.0.12 view. No historical pin accepts live bytes. */
+function readReviewedModelDisplayNameHistoricalSnapshot(repository: string) {
+  return projectReviewedModelDisplayNameReleaseSnapshot(readReviewedVideoAuthorizationLegacyHistoricalSnapshot(repository)).historicalSnapshot;
+}
+
+/** Ordinary owned 1.0.13 files, reconstructed only after independently
+ * validating the complete current release and its exact historical inverse. */
+export function createReviewedModelDisplayNameReleaseMirror(repository: string) {
+  const snapshot = readReviewedVideoAuthorizationLegacyHistoricalSnapshot(repository), previous = snapshot.historicalSnapshot;
+  const current = previous.compatibilitySnapshot, release = current.releaseSnapshot, repair = release.repairSnapshot;
+  return mirror({ ...repair.sourceBytes, ...repair.evidenceBytes, ...release.packageBytes, ...release.routingBytes,
+    ...current.declarationBytes, ...previous.packageBytes, ...previous.routingBytes, ...previous.workflowBytes, ...previous.verificationBytes,
+    ...snapshot.nativeBytes, ...snapshot.officialBytes,
+    [videoReferencePermissionTransitionPath]: repair.manifestBytes, [videoReferencePermissionBeforePath]: repair.beforeBytes,
+    [releaseVideoReferenceVersionTransitionPath]: release.manifestBytes,
+    [modelCompatibilityTransitionPath]: current.manifestBytes, [modelCompatibilityBeforePath]: current.beforeBytes,
+    "scripts/qa/video-reference-permission-transition-20261218.mjs": release.repairVerifierBytes,
+    "scripts/qa/release-video-reference-version-transition-20261218.mjs": previous.previousVerifierBytes,
+    "scripts/qa/model-compatibility-transition-20261218.mjs": previous.compatibilityVerifierBytes,
+    "scripts/qa/release-model-compatibility-version-transition-20261218.json": previous.manifestBytes,
+    "scripts/qa/release-model-compatibility-version-transition-20261218.mjs": snapshot.previousVerifierBytes,
+    "scripts/qa/release-model-display-name-security-guard-20261220.mjs": snapshot.guardBytes,
+    [releaseModelDisplayNameTransitionPath]: snapshot.manifestBytes, [modelDisplayNameBeforePath]: snapshot.beforeBytes,
+    ".gitattributes": snapshot.attributesBytes,
+  }, "xinying-video-authorization-display-name-release-history-");
+}
 
 /** Validate the complete successor before projecting its exact enumerated
  * source delta in memory. No old verifier, digest or baseline is rewritten. */

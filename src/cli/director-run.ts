@@ -133,13 +133,24 @@ const inFlightRuns = new WeakMap<XinyingService, Map<string, {
   fingerprint: string; promise: ReturnType<typeof executeDirectorManifest>;
 }>>();
 
+/** An early video retry may retain the caller's guard after this promise
+ * settles. End that permission with this execution, not just on cancellation. */
+function executeWithLivePermission(service: XinyingService, manifest: DirectorManifest, options: DirectorRunOptions) {
+  let active = true;
+  const beforeMutation = options.beforeMutation;
+  return executeDirectorManifest(service, manifest, { ...options, beforeMutation: () => {
+    if (!active) throw new AppError("VIDEO_AUTHORIZATION_SELECTION_CHANGED", "本次导演执行已结束，未沿用其上传或注册权限");
+    beforeMutation?.();
+  } }).finally(() => { active = false; });
+}
+
 /** Share a pending request before routing/authorization, not just at submission. */
 export function runDirectorManifest(service: XinyingService, manifest: DirectorManifest, options: DirectorRunOptions) {
   // The caller's later editor changes cannot change an already-approved run,
   // including the digest saved after readiness/authorization awaits.
   manifest = structuredClone(manifest);
   options = { ...options };
-  if (options.requestId === undefined) return executeDirectorManifest(service, manifest, options);
+  if (options.requestId === undefined) return executeWithLivePermission(service, manifest, options);
   const requestId = requireGenerationRequestId(options.requestId);
   let runs = inFlightRuns.get(service);
   if (!runs) { runs = new Map(); inFlightRuns.set(service, runs); }
@@ -152,7 +163,7 @@ export function runDirectorManifest(service: XinyingService, manifest: DirectorM
     }
     return existing.promise;
   }
-  const promise = executeDirectorManifest(service, manifest, { ...options, requestId })
+  const promise = executeWithLivePermission(service, manifest, { ...options, requestId })
     .finally(() => { if (runs!.get(requestId)?.promise === promise) runs!.delete(requestId); });
   runs.set(requestId, { fingerprint, promise });
   return promise;
@@ -219,7 +230,7 @@ async function executeDirectorManifest(
   let preparation = await prepare(routedManifest);
   if ("batch" in preparation) return finish(preparation.batch, preparation.summary);
   let authorizationJobs = preparation.authorizationReferenceIds.map((referenceId) => {
-    guard(); return service.authorizeReference(referenceId, routedManifest.projectId, true);
+    guard(); return service.authorizeReference(referenceId, routedManifest.projectId, true, guard);
   });
   const reusedAuthorizationCount = authorizationJobs.filter((job) => job.status === "completed").length;
   authorizationJobs = authorizationJobs.map((job) => {

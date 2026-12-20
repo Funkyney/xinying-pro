@@ -72,25 +72,35 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [videoStates, setVideoStates] = useState<Record<string, VideoReferenceAuthorization>>({});
+  const [videoSnapshot, setVideoSnapshot] = useState<{ scope: string; states: Record<string, VideoReferenceAuthorization>; queryError: string } | null>(null);
   const videoPaths = value.materials.flatMap(material => material.kind === "file" && referenceMediaKindForPath(material.path) === "video" ? [material.path] : []);
   const videoKey = JSON.stringify(videoPaths);
+  // An approval belongs to an exact conversation/project/model scope. A read
+  // failure may retain known states only inside that same scope, never rebind it.
+  const videoScope = JSON.stringify([plan.conversationId, plan.target, plan.targetRevision, targetRevision,
+    generationModelsRevision, generationModels, value.settings?.modelName ?? plan.project.modelName]);
+  const videoStates = videoSnapshot?.scope === videoScope ? videoSnapshot.states : {};
+  const videoQueryError = videoSnapshot?.scope === videoScope ? videoSnapshot.queryError : "";
+  const videoContext = useRef(videoScope); videoContext.current = videoScope;
   const videoRequest = useRef(0);
   useEffect(() => {
-    if (!videoPaths.length || !window.xinying.ai.videoReferenceAuthorization) { setVideoStates({}); return; }
+    if (!videoPaths.length || !window.xinying.ai.videoReferenceAuthorization) { ++videoRequest.current; setVideoSnapshot(null); return; }
     let active = true, pending = false;
     const refresh = () => {
       if (pending) return;
       pending = true; const request = ++videoRequest.current;
       void window.xinying.ai.videoReferenceAuthorization(plan.conversationId, videoPaths).then(states => {
-        if (active && request === videoRequest.current) setVideoStates(states);
+        if (active && videoContext.current === videoScope && request === videoRequest.current) setVideoSnapshot({ scope: videoScope, states, queryError: "" });
       }).catch(cause => {
-        if (active && request === videoRequest.current) setVideoStates(Object.fromEntries(videoPaths.map(path => [path, { status: "needs-human", message: userFacingError(cause), jobId: null }])));
+        // IPC/connection errors are not official audit results. In particular,
+        // do not turn every already-authorized reference into needs-human.
+        if (active && videoContext.current === videoScope && request === videoRequest.current) setVideoSnapshot(current => ({ scope: videoScope,
+          states: current?.scope === videoScope ? current.states : {}, queryError: userFacingError(cause) }));
       }).finally(() => { pending = false; });
     };
     refresh(); const timer = window.setInterval(refresh, 2500);
     return () => { active = false; window.clearInterval(timer); };
-  }, [plan.conversationId, videoKey, targetRevision]);
+  }, [videoKey, videoScope]);
   const [changedModel, setChangedModel] = useState(false);
   const [preview, setPreview] = useState<AiPlanPreviewSelection | null>(null);
   const [referencePreview, setReferencePreview] = useState<{ binding: string; prompt: string } | null>(null);
@@ -173,10 +183,13 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
     const paths = input.materials.flatMap(material => material.kind === "file" && referenceMediaKindForPath(material.path) === "video" ? [material.path] : []);
     if (JSON.stringify(paths.slice().sort()) !== JSON.stringify(videoPaths.slice().sort()) && window.xinying.ai.videoReferenceAuthorization) {
       const request = ++videoRequest.current;
-      setVideoStates(Object.fromEntries(paths.map(path => [path, videoStates[path] ?? { status: "authorizing", message: "正在准备视频授权", jobId: null }])));
+      setVideoSnapshot({ scope: videoScope, states: Object.fromEntries(paths.flatMap(path => videoStates[path] ? [[path, videoStates[path]]] : [])), queryError: "" });
       void window.xinying.ai.videoReferenceAuthorization(plan.conversationId, paths, true).then(states => {
-        if (mounted.current && request === videoRequest.current) setVideoStates(states);
-      }).catch(cause => { if (mounted.current && request === videoRequest.current) setVideoStates(Object.fromEntries(paths.map(path => [path, { status: "failed", message: userFacingError(cause), jobId: null }]))); });
+        if (mounted.current && videoContext.current === videoScope && request === videoRequest.current) setVideoSnapshot({ scope: videoScope, states, queryError: "" });
+      }).catch(cause => {
+        if (mounted.current && videoContext.current === videoScope && request === videoRequest.current) setVideoSnapshot(current => ({ scope: videoScope,
+          states: current?.scope === videoScope ? current.states : {}, queryError: userFacingError(cause) }));
+      });
     }
     try { localStorage.setItem(aiPlanRecoveryKey(plan.conversationId), JSON.stringify({ planId: plan.id, revision, input })); }
     catch { setError("本机方案恢复缓存写入失败，请先保存方案后再离开"); }
@@ -347,7 +360,7 @@ export function AiGenerationPlanPanel({ plan, busy, onChanged, onApplied, onRest
               <div className="ai-plan-order"><button type="button" aria-label={`上移素材${index + 1}`} title="向前移一位" disabled={dragging || index === 0} onClick={() => reorder(index, index - 1)}><ArrowLeft size={14} /></button><button type="button" aria-label={`下移素材${index + 1}`} title="向后移一位" disabled={dragging || index === value.materials.length - 1} onClick={() => reorder(index, index + 1)}><ArrowRight size={14} /></button></div>
             </div>
           </details>
-          {material.kind === "file" && materialKind(material) === "video" && <VideoAuthorizationStatus state={videoStates[material.path]} />}
+          {material.kind === "file" && materialKind(material) === "video" && <VideoAuthorizationStatus state={videoStates[material.path]} queryError={videoQueryError} />}
           {material.kind === "file" && materialKind(material) === "image" && !nativeImageAudit && <label className="ai-plan-person-check" title="检查完整素材后选择；含人物素材保留独立授权"><span>人物检查</span><select aria-label={`素材${index + 1}人物检查`} value={material.containsPerson === undefined ? "unknown" : material.containsPerson ? "person" : "none"} onChange={event => { const { personCheck: _check, ...rest } = material; updateMaterial(index, { ...rest, containsPerson: event.target.value === "unknown" ? undefined : event.target.value === "person" }); }}><option value="unknown">待检查</option><option value="person">含人物 · 需授权</option><option value="none">已确认无人</option></select></label>}
         </>}
       </AiPlanSortableMaterial>)}</ol>

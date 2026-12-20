@@ -1,0 +1,371 @@
+{
+  "schemaVersion": 1,
+  "source": "Official Remote MCP blue_query_api_docs (read-only); legacy API retained, not a generation or review receipt",
+  "observedAt": "2026-12-20",
+  "apiDocument": {
+    "api_code": "portrait_create",
+    "api_name": "虚拟人像注册",
+    "api_type": "exec",
+    "http_method": "POST",
+    "operation": "create",
+    "description": "批量注册虚拟人像资产。输入素材 ID 列表，异步注册，返回 task_id，经 portrait_query 轮询状态。",
+    "request_schema": {
+      "properties": {
+        "project_id": {
+          "type": "string",
+          "description": "项目ID"
+        },
+        "items": {
+          "items": {
+            "properties": {
+              "material_id": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "素材ID；四期可省略，由 record_id 反查 ai_character_gen_record.material_id",
+                "default": 0
+              },
+              "display_name": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 50
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "人像名称，上限50字符；四期为空则用打标 character_name",
+                "default": ""
+              },
+              "gender": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "性别：男/女 或 male/female",
+                "default": ""
+              },
+              "age_range": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "旧年龄段：0-20/20-40/40-60/60+",
+                "default": ""
+              },
+              "region": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "旧地区：亚洲/asia 等",
+                "default": ""
+              },
+              "age_group": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "四期年龄段 code：child/teenager/young_adult/middle_aged/senior",
+                "default": ""
+              },
+              "ethnicity": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "四期人种 code：east_asian/.../other",
+                "default": ""
+              },
+              "source": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "来源：留空=普通虚拟上传；ai_generated=四期AI生成",
+                "default": ""
+              },
+              "ai_generation_info": {
+                "anyOf": [
+                  {
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "四期AI生成信息：{model, prompt, source_tab}"
+              },
+              "record_id": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "四期：关联的生成记录ID，入库成功后置为 saved",
+                "default": ""
+              },
+              "second_start": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "视频裁剪起始秒；与 second_end 成对使用"
+              },
+              "second_end": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "视频裁剪结束秒；与 second_start 成对使用"
+              }
+            },
+            "type": "object",
+            "description": "单个人像上传项\n\n兼容两套属性写法：\n- 旧（真人/普通虚拟）：gender(男/女或male/female)、age_range(0-20...)、region(亚洲/asia...)，走 normalize 成英文\n- 四期 AI（source=ai_generated）：age_group/ethnicity 中文枚举别名，直接写入 region/age_range 列，不 normalize\n属性均改为可选：四期 lazy 入库时为空，由后端 VLM 自动打标填充。"
+          },
+          "type": "array",
+          "description": "上传项列表"
+        },
+        "owner_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "归属类型: public, team, user",
+          "default": "team"
+        },
+        "team_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "团队ID",
+          "default": ""
+        },
+        "agreement_confirmed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "是否已勾选《虚拟人像素材合规承诺与授权确认书》"
+        },
+        "apply_scope": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "应用范围，如 ['seedance_2_0']"
+        },
+        "application_scope_list": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "应用范围列表: ['seedance','seedance_overseas']"
+        }
+      },
+      "type": "object",
+      "required": [
+        "project_id",
+        "items"
+      ],
+      "description": "V2版本上传请求参数 - 每条素材独立属性"
+    },
+    "response_schema": {
+      "properties": {
+        "code": {
+          "type": "integer",
+          "description": "返回状态码（0：成功，10001：系统内部错误，10002：数据库错误，10003：请求参数错误，10004：数据不存在）",
+          "default": 0
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "success",
+            "fail"
+          ],
+          "description": "接口调用状态信息",
+          "default": "success"
+        },
+        "message": {
+          "type": "string",
+          "description": "返回副加描述信息",
+          "default": ""
+        },
+        "data": {
+          "anyOf": [
+            {
+              "properties": {
+                "project_id": {
+                  "type": "string",
+                  "description": "项目 ID"
+                },
+                "resolved_names": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "description": "重名处理后的展示名列表",
+                  "default": []
+                },
+                "items": {
+                  "items": {
+                    "properties": {
+                      "portrait_id": {
+                        "type": "string",
+                        "description": "人像 ID"
+                      },
+                      "display_name": {
+                        "type": "string",
+                        "description": "展示名（重名自动去重）",
+                        "default": ""
+                      },
+                      "base_task_id": {
+                        "anyOf": [
+                          {
+                            "type": "integer"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "入库任务的基础任务 ID；该条失败时为 null"
+                      },
+                      "liveness_status": {
+                        "type": "string",
+                        "description": "入库校验状态，提交后固定 reviewing",
+                        "default": "reviewing"
+                      },
+                      "application_scope": {
+                        "type": "string",
+                        "description": "应用范围：seedance=国内 / seedance_overseas=海外",
+                        "default": ""
+                      },
+                      "record_id": {
+                        "type": "string",
+                        "description": "关联的 AI 角色生成记录 ID；本地上传为空串",
+                        "default": ""
+                      },
+                      "gender": {
+                        "type": "string",
+                        "description": "性别 code（male/female/other）",
+                        "default": ""
+                      },
+                      "age_group": {
+                        "type": "string",
+                        "description": "年龄段 code（child/teenager/young_adult/middle_aged/senior）",
+                        "default": ""
+                      },
+                      "ethnicity": {
+                        "type": "string",
+                        "description": "人种/族裔 code",
+                        "default": ""
+                      }
+                    },
+                    "type": "object",
+                    "required": [
+                      "portrait_id"
+                    ],
+                    "description": "单条人像的入库任务结果"
+                  },
+                  "type": "array",
+                  "description": "逐条入库任务结果",
+                  "default": []
+                }
+              },
+              "type": "object",
+              "required": [
+                "project_id"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "上传结果"
+        }
+      },
+      "type": "object"
+    },
+    "depends_on": [],
+    "poll_query_api": "portrait_query",
+    "success_condition": null,
+    "async_mode": "wait_result",
+    "annotations": null,
+    "spec_version": null,
+    "status": "deprecated",
+    "callback_enabled": false,
+    "wait_result_hint": {
+      "query_api_code": "portrait_query",
+      "completion_config": {},
+      "message": "异步结果用 blue_exec_api 调 query_api_code 反复查询，按 completion_config 判断是否完成；同批任务可一次传多个 calls。任务提交成功不代表任务已完成，平台不会主动唤醒当前宿主。宿主自带本地等待器时可直接使用，不改变上述查询方式。未提供查询 API 或完成条件时可查接口文档及 Skill。"
+    }
+  }
+}

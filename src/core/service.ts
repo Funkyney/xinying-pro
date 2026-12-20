@@ -45,7 +45,7 @@ import { officialProjectResultRows, resultLibraryProjects, resultLibraryRows } f
 import { DEFAULT_XINYING_MODEL, modelProfile, dynamicModelTargetMatches } from "../shared/model-profiles";
 import { inferJobOrigin } from "../shared/job-presentation";
 import { generationOptions, nativeImageAuditEnabled, resolveGenerationOptionsForOutput, usesDirectImageReferences } from "../shared/generation-options";
-import { modelSeedancePortraitScope, modelUsesNativeReferenceModeration } from "../shared/generation-reference-policy";
+import { modelReferencePolicyKey, modelSeedancePortraitScope, modelUsesNativeReferenceModeration } from "../shared/generation-reference-policy";
 import { imageBackgroundLabel, validImageBackground } from "../shared/image-background";
 import { imageOutputFormatLabel, validImageOutputFormat } from "../shared/image-output-format";
 import { imageResultReferenceIssue } from "../shared/image-result-reference";
@@ -2310,11 +2310,12 @@ export class XinyingService {
     return this.listPortraits();
   }
 
-  authorizeReference(referenceId: string, projectId: string, consentConfirmed: boolean): Job {
-    return this.localPreparationTransaction(() => this.authorizeReferenceLocked(referenceId, projectId, consentConfirmed));
+  authorizeReference(referenceId: string, projectId: string, consentConfirmed: boolean, assertPermission?: () => void): Job {
+    return this.localPreparationTransaction(() => this.authorizeReferenceLocked(referenceId, projectId, consentConfirmed, assertPermission));
   }
 
-  private authorizeReferenceLocked(referenceId: string, projectId: string, consentConfirmed: boolean): Job {
+  private authorizeReferenceLocked(referenceId: string, projectId: string, consentConfirmed: boolean, assertPermission?: () => void): Job {
+    assertPermission?.();
     if (!consentConfirmed) throw new AppError("CONSENT_REQUIRED", "请先确认虚拟人像素材合规承诺");
     const project = this.getProject(projectId);
     if (modelUsesNativeReferenceModeration(project.modelName)) throw new AppError("MODEL_PORTRAIT_REGISTRATION_NOT_REQUIRED", "当前模型按官方规则直接提交参考素材，由平台审核；无需注册 Seedance 人像库");
@@ -2336,7 +2337,25 @@ export class XinyingService {
     }
     if (reference.mimeType.startsWith("video/")) {
       const early = this.videoAuthorizations.existingJob(projectId, reference.filePath);
-      if (early) return early;
+      if (early) {
+        // This explicit reference-use action may restore only a known,
+        // unsent metadata preflight, with new authority for these exact bytes.
+        // start() keeps cancelled/unknown writes and unrelated failures intact.
+        this.videoAuthorizations.start(projectId, reference.filePath, () => {
+          // A director-owned retry retains its live plan/upload grant. A local
+          // selection alone must not outlive revoked AI execution permission.
+          assertPermission?.();
+          const currentProject = this.getProject(projectId), currentRow = this.database.rows.reference(referenceId);
+          if (!currentRow || currentRow.project_id !== projectId || currentRow.file_path !== reference.filePath
+            || this.database.mapReference(currentRow).sha256 !== reference.sha256
+            || this.mediaAnalysisCache([currentRow.file_path])[0].sha256 !== reference.sha256
+            || currentProject.platformWorkspaceId !== project.platformWorkspaceId || currentProject.platformProjectId !== project.platformProjectId
+            || currentProject.platformUrl !== project.platformUrl || modelReferencePolicyKey(currentProject.modelName) !== modelReferencePolicyKey(project.modelName)) {
+            throw new AppError("VIDEO_AUTHORIZATION_SELECTION_CHANGED", "视频已移除、替换或生成项目已变化，未恢复上传或注册");
+          }
+        }, project.modelName, true);
+        return this.getJob(early.id);
+      }
     }
     const linkedPortraits = this.listPortraits().filter((portrait) => portrait.sourceReferenceId === referenceId);
     const linkedIds = new Set(linkedPortraits.map((portrait) => portrait.id));

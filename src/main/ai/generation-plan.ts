@@ -267,7 +267,7 @@ export class AiGenerationPlanService {
     const conversation = this.store.getConversation(conversationId);
     return { target, project, plan, planRevision: plan?.revision ?? 0,
       ...(conversation.generationModels ? { generationModels: conversation.generationModels, generationModelsRevision: conversation.generationModelsRevision } : {}), notes: [
-      "仅保存本地可编辑生成方案；不上传、不授权、不生成，不收费。",
+      "保存本地可编辑方案不会提交图片或视频生成任务；已有素材上传权限时，所选视频参考会提前在后台上传并申请独立审核。排队或上传不等于审核通过，结果以实际回执为准。",
       "用户明确要求生成时，用request_generation传已保存revision直接提交，可能计费，不等待额外弹窗确认；模型不能更换已选目标或提供批准标记。统一执行到heart-generating结束，不轮询成片或下载。",
       "Pro管理AI创作对话与生成记录，官方MCP负责生成；不要求任务出现在官网同一对话。AI对话编号不是心影sessionId；目标只使用此对话已绑定的本地项目及官方执行上下文。",
       "target.name只是本地草稿名，不是官网项目名；官网目标以remoteProjectId和sessionId为准，不能按名称推测、更换或新建项目会话。",

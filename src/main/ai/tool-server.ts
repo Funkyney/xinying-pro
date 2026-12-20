@@ -317,7 +317,7 @@ export class AiToolServer {
         this.generationRead = { version: plans.workbenchVersion(value.project), revision: value.planRevision, modelsRevision: value.generationModelsRevision };
         return generationContextForModel(value, input.modelName, input.includeModels, input.includeWorkbenchDraft);
       }));
-      server.registerTool("save_generation_plan", { description: "保存可编辑的本地生成方案。本轮先get_generation_context获取expectedRevision；工作台或素材变化时拒绝保存，重新读取核对，不能盲目覆盖。严格保持提示词原文和materials顺序。图片走官网自动审核，含人物视频保留独立授权；不能伪造人物检查。仅准备草稿，不上传、不生成、不收费。", inputSchema: aiGenerationPlanInputSchema.extend({ expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1) }).strict(), annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } }, input => run(async active => {
+      server.registerTool("save_generation_plan", { description: "保存可编辑的本地生成方案。本轮先get_generation_context获取expectedRevision；工作台或素材变化时拒绝保存，重新读取核对，不能盲目覆盖。严格保持提示词原文和materials顺序。图片提交生成时由官网审核；已有素材上传权限时，所选视频会提前在后台上传并申请独立审核。排队不等于审核通过，不能伪造人物检查或授权结果。保存本身不提交图片或视频生成任务。", inputSchema: aiGenerationPlanInputSchema.extend({ expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1) }).strict(), annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } }, input => run(async active => {
         const { expectedRevision, ...value } = input;
         if (!this.generationRead || this.generationRead.revision !== expectedRevision) throw new Error("请先在本轮get_generation_context读取并核对当前项目参数及方案版本，再保存方案");
         const read = this.generationRead;
@@ -329,7 +329,7 @@ export class AiToolServer {
         guard();
         const plan = await plans.saveAsync(active.conversationId, value, expectedRevision, true, guard);
         this.generationRead = { version: plan.workbenchVersion, revision: plan.revision, modelsRevision: plan.generationModelsRevision }; this.onPlan?.(plan);
-        return { planId: plan.id, revision: plan.revision, target: plan.target, materialLabels: plan.materialLabels, count: plan.manifest.count, authorizationCount: plan.authorizationCount, submitted: false, nextAction: "方案已保存，未提交心影；用户明确要求生成时用request_generation直接提交，不等待额外弹窗确认，否则仅保留方案或填入工作台" };
+        return { planId: plan.id, revision: plan.revision, target: plan.target, materialLabels: plan.materialLabels, count: plan.manifest.count, authorizationCount: plan.authorizationCount, submitted: false, nextAction: "方案已保存，尚未提交生成。已有素材上传权限时，视频参考会在后台提前申请审核，状态以素材卡片和实际回执为准，不得声称已经审核通过。用户明确要求生成时用request_generation直接提交，不等待额外弹窗确认，否则仅保留方案或填入工作台" };
       }));
       if (this.submissions) {
         const submissions = this.submissions;

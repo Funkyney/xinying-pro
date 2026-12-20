@@ -7,18 +7,19 @@ const { load } = require("js-yaml") as { load(source: string): any };
 const workflow = load(fs.readFileSync(".github/workflows/release.yml", "utf8"));
 
 describe("Verified dual-platform release", () => {
-  it("checks the current 1.0.13 source and release stages before publishing, preserving historical checks through their verified chain", () => {
+  it("checks the current 1.0.14 source and release stages before publishing, preserving historical checks through their verified chain", () => {
     const commands = workflow.jobs.verify.steps.map((step: any) => step.run).filter(Boolean);
-    expect(commands).toContain("node scripts/qa/release-model-display-name-version-transition-20261220.mjs --verify");
+    expect(commands).toContain("node scripts/qa/release-video-authorization-legacy-version-transition-20261220.mjs --verify");
+    expect(commands).not.toContain("node scripts/qa/release-model-display-name-version-transition-20261220.mjs --verify");
     expect(commands).not.toContain("node scripts/qa/material-detail-transition-20261217.mjs --verify");
-    expect(commands.some((command: string) => command.includes("node scripts/qa/release-model-display-name-security-guard-20261220.mjs --audit-file"))).toBe(true);
+    expect(commands.some((command: string) => command.includes("node scripts/qa/release-video-authorization-legacy-security-guard-20261220.mjs --audit-file"))).toBe(true);
     expect(commands).toContain("npm test");
     expect(commands).toContain("node scripts/media/prepare-downloads.mjs");
     expect(workflow.jobs.release.needs).toContain("verify");
     expect(fs.readFileSync(".gitattributes", "utf8")).toContain("/tests/fixtures/project-entry-workspace-before-20261216.json -text");
-    expect(workflow.jobs.windows.steps.some((step: any) => step.run === "node scripts/verify-model-display-name-release-20261220.mjs release/win-unpacked")).toBe(true);
+    expect(workflow.jobs.windows.steps.some((step: any) => step.run === "node scripts/verify-video-authorization-legacy-release-20261220.mjs release/win-unpacked")).toBe(true);
     for (const name of ["macos", "macos-apple-silicon"]) {
-      expect(workflow.jobs[name].steps.some((step: any) => step.run?.includes("node scripts/verify-model-display-name-release-20261220.mjs"))).toBe(true);
+      expect(workflow.jobs[name].steps.some((step: any) => step.run?.includes("node scripts/verify-video-authorization-legacy-release-20261220.mjs"))).toBe(true);
       expect(workflow.jobs[name].steps.some((step: any) => step.run?.includes("node scripts/verify-current-packaged-material-library.mjs"))).toBe(false);
       expect(workflow.jobs[name].steps.some((step: any) => step.run?.includes("node scripts/verify-packaged-material-library.mjs"))).toBe(false);
     }
@@ -29,9 +30,10 @@ describe("Verified dual-platform release", () => {
   it("uses the same exact source, version and risk policy on branch CI before a main release", () => {
     const ci = load(fs.readFileSync(".github/workflows/ci.yml", "utf8"));
     const commands = ci.jobs.verify.steps.map((step: any) => step.run).filter(Boolean);
-    expect(commands).toContain("node scripts/qa/release-model-display-name-version-transition-20261220.mjs --verify");
+    expect(commands).toContain("node scripts/qa/release-video-authorization-legacy-version-transition-20261220.mjs --verify");
+    expect(commands).not.toContain("node scripts/qa/release-model-display-name-version-transition-20261220.mjs --verify");
     expect(commands).not.toContain("node scripts/qa/material-detail-transition-20261217.mjs --verify");
-    expect(commands.some((command: string) => command.includes("node scripts/qa/release-model-display-name-security-guard-20261220.mjs --audit-file"))).toBe(true);
+    expect(commands.some((command: string) => command.includes("node scripts/qa/release-video-authorization-legacy-security-guard-20261220.mjs --audit-file"))).toBe(true);
   });
 
   it("fetches fixed Git-before test history only for verify jobs, without changing any packaging checkout", () => {

@@ -39,11 +39,11 @@ import { OfficialHistoryBindings } from "../../core/official-history-bindings";
 import { localOfficialHistoryEntry, parseOfficialCreationSnapshot, parseOfficialHistoryPage } from "./conversation-history";
 import { ResultHistoryEdits, type ResultHistoryEvidence } from "./result-history-edit";
 import { officialHistoryDetailTargets, supplementOfficialHistoryDetails } from "./history-task-detail";
-import { exactOfficialProjectMetadata, officialCustomerId, officialProjectCatalog, parseOfficialProjectDirectory } from "./project-directory";
+import { exactOfficialProjectMetadata, exactOfficialPortraitOwner, exactOfficialPortraitDirectoryOwner, officialCustomerId, officialProjectCatalog, parseOfficialProjectDirectory } from "./project-directory";
 import { OfficialConversations } from "./conversations";
 import { platformPortraitRows, readOfficialPortraits, readOfficialPublicPortraitPage, type OfficialPortraitRecord } from "./portrait-library";
 import type { PublicPortraitPage, PublicPortraitPageInput } from "../../shared/contracts";
-import { officialPortraitRegistration, parseOfficialPortraitCreate, parseOfficialPortraitQuery, type OfficialPortraitReviewItem } from "./portrait-review";
+import { officialPortraitRegistration, officialPortraitReviewOwner, parseOfficialPortraitCreate, parseOfficialPortraitQuery, type OfficialPortraitReviewItem, type OfficialPortraitRegistrationOwner } from "./portrait-review";
 import { retryOfficialRead } from "./read-retry";
 import { officialPhaseTimer } from "./phase-timing";
 import { officialDedicatedPortraitImageVariant, officialOmniImageContentReadback, officialPortraitAssetValue, officialOrderedMaterialReadbackFailure } from "./portrait-generation";
@@ -1747,8 +1747,8 @@ export class OfficialMcpService {
     try {
       const original = this.capabilityOriginal(), stamp = this.capabilityStamp(original), target = generationTargetIdentity(job.parameters.platformUrl);
       if (!target || target.projectId !== original.project_id || target.sessionId !== original.avp_session_id) throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "审核快照与原官方项目或会话不一致，未切换目标或上传");
-      let assertReapplication: (() => void) | undefined;
-      const assertCurrent = () => { this.requireSubmitting(job.id); this.assertCapabilityScope(stamp); assertReapplication?.(); };
+      let assertReapplication: (() => void) | undefined, assertOwnership: (() => void) | undefined;
+      const assertCurrent = () => { this.requireSubmitting(job.id); this.assertCapabilityScope(stamp); assertReapplication?.(); assertOwnership?.(); };
       const reference = job.references[0];
       // Both the portrait-library and AI-director entry points reach this same
       // preflight. Invalid videos stop BEFORE discovery, lease or upload.
@@ -1763,14 +1763,52 @@ export class OfficialMcpService {
         this.service.assertPortraitReapplication(current, actor, context.project_id, context.avp_session_id);
       };
       const createDoc = await this.apiDocs("portrait_create", context), queryDoc = await this.apiDocs("portrait_query", context); assertCurrent();
-      if (createDoc.operation !== "create" || !createDoc.response_schema || queryDoc.operation !== "query"
+      if (createDoc.operation !== "create" || !createDoc.response_schema || !officialRequestProperties(createDoc.request_schema)?.owner_type || queryDoc.operation !== "query"
         || validateOfficialRequest(queryDoc.request_schema, { task_ids: [1] })) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方审核声明无法安全解析，未上传或注册");
       const projectDoc = await this.apiDocs("project_list", context); assertCurrent();
       const projectBody = { project_id: context.project_id };
-      if (validateOfficialRequest(projectDoc.request_schema, projectBody)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方项目归属声明不兼容，未猜测团队");
-      const metadata = exactOfficialProjectMetadata(await this.api("project_list", projectBody, context, assertCurrent), context.project_id); assertCurrent();
-      if (typeof metadata.team_id !== "string" || !metadata.team_id.trim()) throw new AppError("OFFICIAL_PORTRAIT_TEAM_REQUIRED", "未核实人像注册的团队归属，尚未上传");
-      const body = officialPortraitRegistration(job, 1, metadata.team_id); body.project_id = context.project_id;
+      if (projectDoc.operation !== "query" || validateOfficialRequest(projectDoc.request_schema, projectBody)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方项目归属声明不兼容，未猜测团队");
+      const projectResult = await this.api("project_list", projectBody, context, assertCurrent); assertCurrent();
+      const selection = { platformWorkspaceId: String(job.parameters.platformWorkspaceId || ""), platformProjectId: String(job.parameters.platformProjectId || "") };
+      let resolveOwner = () => exactOfficialPortraitOwner(projectResult, context.project_id, {
+        project: selection, catalog: this.service.getPlatformCatalog(), accountScope: actor });
+      let owner: OfficialPortraitRegistrationOwner;
+      try {
+        try { owner = resolveOwner(); }
+        catch (error) {
+          // The deprecated project_list has been observed returning only team
+          // projects even for an exact personal project_id. A missing row is
+          // not proof of absence. Use the native, fresh exact-ID directory;
+          // never infer ownership from cache or ignore a conflicting row.
+          if (!(error instanceof AppError) || error.code !== "OFFICIAL_PROJECT_METADATA_INVALID"
+            || (error.details as JsonObject | undefined)?.reason !== "PROJECT_MISSING") throw error;
+          const pages: Array<{ result: unknown; page: number; requestedPageSize: number }> = [];
+          let requestedPageSize = 200, complete = false;
+          for (let page = 1; page <= 500; page++) {
+            assertCurrent();
+            const result = await this.transport.callTool("browse_contexts", { query: context.project_id, page, page_size: requestedPageSize });
+            assertCurrent();
+            const parsed = parseOfficialProjectDirectory(result, page, requestedPageSize);
+            pages.push({ result, page, requestedPageSize }); requestedPageSize = parsed.pageSize;
+            if (!parsed.hasMore) { complete = true; break; }
+          }
+          if (!complete) throw new AppError("OFFICIAL_PROJECT_METADATA_INVALID", "官方项目归属搜索超过本次完整核验上限", { stage: "project-ownership", reason: "DIRECTORY_LIMIT" });
+          resolveOwner = () => exactOfficialPortraitDirectoryOwner(pages, context.project_id, {
+            project: selection, catalog: this.service.getPlatformCatalog(), accountScope: actor });
+          owner = resolveOwner();
+        }
+      }
+      catch (error) {
+        if (!(error instanceof AppError) || !["OFFICIAL_PROJECT_METADATA_INVALID", "OFFICIAL_DIRECTORY_INVALID", "OFFICIAL_DIRECTORY_CHANGED"].includes(error.code)) throw error;
+        throw new AppError("OFFICIAL_PORTRAIT_PROJECT_UNVERIFIED", `送审前检查未完成：${error.message}；尚未上传或提交审核，请刷新项目资料后重试`, error.details);
+      }
+      const frozenOwner = JSON.stringify(owner);
+      assertOwnership = () => {
+        try { if (JSON.stringify(resolveOwner()) === frozenOwner) return; } catch { /* A changed proof cannot license further writes. */ }
+        throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "送审项目的个人或团队归属已变化，已停止后续上传或注册；原任务与已产生的回执保留");
+      };
+      assertCurrent();
+      const body = officialPortraitRegistration(job, 1, owner); body.project_id = context.project_id;
       applyPortraitVideoRange(createDoc, body, video);
       if (validateOfficialRequest(createDoc.request_schema, body)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方注册声明与审核设置不兼容，未上传或猜测参数");
       const detailDoc = await this.materialDetailDocument(context, undefined, reference.mimeType, assertCurrent); assertCurrent();
@@ -1799,7 +1837,8 @@ export class OfficialMcpService {
       body.items[0].material_id = materialId;
       const finalDoc = await this.apiDocs("portrait_create", context); assertCurrent();
       applyPortraitVideoRange(finalDoc, body, video);
-      if (finalDoc.operation !== "create" || !finalDoc.response_schema || validateOfficialRequest(finalDoc.request_schema, body)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方注册参数核验失败，已确认素材编号保留，未发送注册");
+      if (finalDoc.operation !== "create" || !finalDoc.response_schema || !officialRequestProperties(finalDoc.request_schema)?.owner_type
+        || validateOfficialRequest(finalDoc.request_schema, body)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方注册参数核验失败，已确认素材编号保留，未发送注册");
       const attempt = { state: "sending", actor, context, materialId, kind: reference.mimeType.split("/")[0], body,
         sha256: reference.sha256, sentAt: new Date().toISOString() };
       timing.start("portrait-register");
@@ -1810,7 +1849,8 @@ export class OfficialMcpService {
         items: Array.isArray(response.data?.items) ? response.data.items.map((item: JsonObject) => ({ portrait_id: item?.portrait_id, base_task_id: item?.base_task_id, liveness_status: item?.liveness_status, application_scope: item?.application_scope })) : null } };
       this.patch(job.id, { officialPortraitAttempt: { ...attempt, returned } });
       const items = parseOfficialPortraitCreate(finalDoc, response, body); assertCurrent();
-      this.patch(job.id, { officialPortraitReceipt: { actor, context, materialId, kind: attempt.kind, items, sha256: reference.sha256 },
+      this.patch(job.id, { officialPortraitReceipt: { actor, context, materialId, kind: attempt.kind, items, sha256: reference.sha256,
+        ownerType: owner.ownerType, ...(owner.ownerType === "team" ? { teamId: owner.teamId } : {}) },
         officialPortraitAttempt: { ...attempt, returned, state: "accepted" } });
       timing.finish();
       return { status: "running", platformTaskId: `official-portrait:${items.map(item => item.taskId).join(",")}`,
@@ -1841,15 +1881,32 @@ export class OfficialMcpService {
         if (items.some(item => !Number.isSafeInteger(item.taskId) || item.taskId <= 0 || !/^portrait-[\w-]+$/.test(item.portraitId)
           || !["seedance", "seedance_overseas"].includes(item.scope)) || new Set(items.map(item => item.taskId)).size !== items.length
           || new Set(items.map(item => item.portraitId)).size !== items.length || new Set(items.map(item => item.scope)).size !== items.length) throw new AppError("OFFICIAL_PORTRAIT_RECEIPT_INVALID", "原审核编号损坏，未猜测或重新注册");
-        const frozen = JSON.stringify(job.parameters.officialPortraitReceipt);
+        if (Object.hasOwn(receipt, "ownerType")) {
+          // New receipts bind both sides of the accepted registration. Freeze
+          // only after checking their initial agreement, not an already mixed
+          // actor/material/project pair. Legacy team queries remain unchanged.
+          const attempt = job.parameters.officialPortraitAttempt as JsonObject | undefined;
+          const target = generationTargetIdentity(job.parameters.platformUrl);
+          if (!attempt || typeof attempt !== "object" || Array.isArray(attempt) || attempt.state !== "accepted"
+            || attempt.actor !== receipt.actor || attempt.materialId !== receipt.materialId || attempt.sha256 !== receipt.sha256 || attempt.kind !== receipt.kind
+            || this.capabilityStamp(attempt.context) !== this.capabilityStamp(receipt.context)
+            || !target || target.projectId !== receipt.context.project_id || target.sessionId !== receipt.context.avp_session_id
+            || attempt.body?.project_id !== receipt.context.project_id || attempt.body?.agreement_confirmed !== true
+            || !Array.isArray(attempt.body?.items) || attempt.body.items.length !== 1 || attempt.body.items[0]?.material_id !== receipt.materialId) {
+            throw new AppError("OFFICIAL_PORTRAIT_RECEIPT_INVALID", "原审核回执与已接受的注册意图不一致；未采用审核结果或重新注册");
+          }
+        }
+        const expectedOwner = officialPortraitReviewOwner(job);
+        const frozen = JSON.stringify([job.parameters.officialPortraitReceipt, job.parameters.officialPortraitAttempt]);
         const assertCurrent = () => {
           this.assertCapabilityScope(stamp); const current = this.service.getJob(job.id);
-          if (!["submitting", "running"].includes(current.status) || JSON.stringify(current.parameters.officialPortraitReceipt) !== frozen) throw new AppError("OFFICIAL_JOB_CANCELLED", "原审核任务已停止或变化，未关联迟到结果");
+          if (!["submitting", "running"].includes(current.status)
+            || JSON.stringify([current.parameters.officialPortraitReceipt, current.parameters.officialPortraitAttempt]) !== frozen) throw new AppError("OFFICIAL_JOB_CANCELLED", "原审核任务已停止或变化，未关联迟到结果");
         };
         const body = { task_ids: items.map(item => item.taskId) };
         if (validateOfficialRequest(document.request_schema, body)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方审核查询参数不兼容，未猜测字段");
         assertCurrent(); const response = await this.api("portrait_query", body, context, assertCurrent); assertCurrent();
-        const result = parseOfficialPortraitQuery(response, items, receipt.materialId, receipt.kind);
+        const result = parseOfficialPortraitQuery(response, items, receipt.materialId, receipt.kind, expectedOwner);
         const taskId = `official-portrait:${items.map(item => item.taskId).join(",")}`;
         if (result.state === "failed") outcomes.set(job.id, { status: "failed", code: "OFFICIAL_PORTRAIT_REVIEW_REJECTED", platformTaskId: taskId, message: `${result.failureReason ?? "官方人像审核未通过"}；原审核编号保留，未重新注册或跳过审核` });
         else if (result.state === "running") outcomes.set(job.id, { status: "running", platformTaskId: taskId, message: "官方人像仍在审核；仅查询原编号，未重复注册" });
@@ -1915,7 +1972,7 @@ export class OfficialMcpService {
     });
     if (candidates.length > 1) throw new AppError("OFFICIAL_PORTRAIT_BINDING_INVALID", "同一人像对应多个本地审核来源，未任意选择或重新授权");
     if (!candidates.length) return { known: false, absent: false };
-    const job = candidates[0], receipt = job.parameters.officialPortraitReceipt as JsonObject;
+    const job = candidates[0], receipt = job.parameters.officialPortraitReceipt as JsonObject, expectedOwner = officialPortraitReviewOwner(job);
     const fingerprint = JSON.stringify([job.parameters.officialPortraitReceipt, job.parameters.officialPortraitAttempt]);
     const guard = () => { assertCurrent(); const current = this.service.getJob(job.id);
       if (current.status !== "completed" || fingerprint !== JSON.stringify([current.parameters.officialPortraitReceipt, current.parameters.officialPortraitAttempt])) throw new AppError("OFFICIAL_PORTRAIT_BINDING_CHANGED", "查询期间原审核来源已变化，未采用迟到授权"); };
@@ -1923,7 +1980,7 @@ export class OfficialMcpService {
     const body = { task_ids: receipt.items.map((entry: OfficialPortraitReviewItem) => entry.taskId) };
     if (queryDoc.operation !== "query" || validateOfficialRequest(queryDoc.request_schema, body)) throw new AppError("OFFICIAL_PORTRAIT_CONTRACT", "官方审核查询声明不兼容，未猜测接口或重复授权");
     const response = await this.api("portrait_query", body, context, guard); guard();
-    const query = parseOfficialPortraitQuery(response, receipt.items, receipt.materialId, receipt.kind);
+    const query = parseOfficialPortraitQuery(response, receipt.items, receipt.materialId, receipt.kind, expectedOwner);
     return { known: true, absent: query.absentIds.includes(id), record: query.records.find(row => row.id === id) };
   }
 

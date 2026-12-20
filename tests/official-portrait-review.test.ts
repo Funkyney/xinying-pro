@@ -9,14 +9,16 @@ import { createAppPaths } from "../src/core/paths";
 import { JobWorker } from "../src/main/job-worker";
 import { OfficialMcpService } from "../src/main/official-mcp/service";
 import { officialPortraitRegistration, parseOfficialPortraitCreate, parseOfficialPortraitQuery } from "../src/main/official-mcp/portrait-review";
-import { context } from "./official-mcp-fixture";
+import { context, model, properties, normalizedOfficialGenerationInput } from "./official-mcp-fixture";
 import { materialDetailDoc } from "./official-material-fixture";
-import { portraitRecord } from "./official-portrait-fixture";
+import { portraitDocument, portraitRecord, portraitWindow } from "./official-portrait-fixture";
 import { officialAuthBoundaryFixture } from "./official-auth-fixture";
 import { AppError } from "../src/core/errors";
 import { pngImageFixture } from "./fixtures/png-image";
 import sharp from "sharp";
 import { AiMediaProcessor } from "../src/main/ai/media";
+import { runDirectorManifest } from "../src/cli/director-run";
+import type { PlatformCatalogSnapshot } from "../src/shared/contracts";
 
 // Typed projections of the real 2026-12-02 independent registration/query.
 const createDoc = () => ({
@@ -40,7 +42,8 @@ const createDoc = () => ({
 const queryDoc = () => ({ api_code: "portrait_query", operation: "query", request_schema: { type: "object", required: ["task_ids"], properties: { task_ids: { type: "array", minItems: 1, maxItems: 300, items: { type: "integer" } } }, additionalProperties: false }, response_schema: null });
 const created = (scope = "seedance", task = 201) => ({ portrait_id: `portrait-${task}`, base_task_id: task, liveness_status: "reviewing", application_scope: scope });
 const queried = (task = 201, scope = "seedance", kind = "image") => ({ task_id: task, material_id: 101, status: "SUCCESS", fail_reason: null,
-  portrait: portraitRecord(String(task), { application_scope: scope, material_type: kind, asset_type: kind === "video" ? "Video" : "Image" }) });
+  portrait: portraitRecord(String(task), { application_scope: scope, material_type: kind, asset_type: kind === "video" ? "Video" : "Image",
+    ...(kind === "video" ? { cdn_url: `https://media.bluemediacdn.com/${task}.mp4` } : {}) }) });
 
 describe("pure official standalone portrait authorization", () => {
   let temp: string, db: XinyingDatabase, core: XinyingService, projectId: string;
@@ -58,14 +61,26 @@ describe("pure official standalone portrait authorization", () => {
     return core.submitPortraitReview(portrait.id, projectId);
   }
   function harness() {
-    const state = { actor: "actor", material: 101, creates: 0, uploads: 0, responseLost: false, queryRows: [queried()], hook: (_name: string, _args: any) => {}, createReply: null as any };
+    const state = { actor: "actor", material: 101, creates: 0, uploads: 0, responseLost: false, queryRows: [queried()], hook: (_name: string, _args: any) => {}, createReply: null as any,
+      projectReply: undefined as unknown, projectOperation: "query", createDocument: null as any, generationBodies: [] as any[], directoryPages: [] as any[], directoryReads: 0 };
     const runtime = { available: vi.fn(async () => true), install: vi.fn(), upload: vi.fn(async () => { state.uploads++; return state.material; }) };
     const callTool = vi.fn(async (name: string, args: any): Promise<any> => {
       state.hook(name, args);
       if (name === "get_current_context") return { active_context: context };
+      if (name === "browse_contexts") { state.directoryReads++; return state.directoryPages[args.page - 1] ?? { items: [], total: 0, page: args.page, page_size: args.page_size, has_more: false }; }
       if (name === "create_runtime_lease") return { fake: "isolated" };
-      if (name === "blue_query_api_docs") return { data: args.api_code === "portrait_create" ? createDoc() : args.api_code === "portrait_query" ? queryDoc() : args.api_code === "material_detail" ? materialDetailDoc() : { api_code: args.api_code, operation: "query", request_schema: { type: "object", properties: { project_id: { type: "string" } } } } };
-      if (name === "blue_exec_api" && args.api_code === "project_list") return { code: 0, data: [{ project_id: context.project_id, project_name: "官方项目", app_domain: "VIDEO_PRODUCER", group_id: "official-group", team_id: "official-team", client_id: "client" }] };
+      if (name === "blue_query_api_docs" && args.api_code === "t2v_session_task_create") return { data: { api_code: args.api_code, operation: "create", request_schema: { type: "object", properties } } };
+      if (name === "blue_query_api_docs" && args.api_code === "model_list") return { data: { api_code: args.api_code, operation: "query", request_schema: { type: "object", properties: { select_tag_list: {} } } } };
+      if (name === "blue_query_api_docs" && args.api_code === "portrait_list") return { data: portraitDocument() };
+      if (name === "blue_query_api_docs") return { data: args.api_code === "portrait_create" ? state.createDocument ?? createDoc() : args.api_code === "portrait_query" ? queryDoc() : args.api_code === "material_detail" ? materialDetailDoc() : { api_code: args.api_code, operation: args.api_code === "project_list" ? state.projectOperation : "query", request_schema: { type: "object", properties: { project_id: { type: "string" } } } } };
+      if (name === "blue_exec_api" && args.api_code === "model_list") return { data: { models: [model] } };
+      if (name === "blue_exec_api" && args.api_code === "portrait_list") return portraitWindow(state.queryRows.map(row => row.portrait));
+      if (name === "blue_exec_api" && args.api_code === "t2v_session_task_create") {
+        state.generationBodies.push(args.body);
+        const ordered = Object.fromEntries(["image", "video"].map(slot => [`${slot}_items_ordered`, (args.body[slot] ?? []).map((item: any) => ({ type: item.source_asset_id ? "asset" : "normal", ...item }))]));
+        return { data: { data: { project_id: context.project_id, base_task_id: 900, task_data: { input_params: { ...normalizedOfficialGenerationInput(args.body), ...ordered } } } } };
+      }
+      if (name === "blue_exec_api" && args.api_code === "project_list") return state.projectReply === undefined ? { code: 0, data: [{ project_id: context.project_id, project_name: "官方项目", app_domain: "VIDEO_PRODUCER", group_id: "official-group", team_id: "official-team", client_id: "client" }] } : state.projectReply;
       if (name === "blue_exec_api" && args.api_code === "material_detail") return { data: { material_id: state.material, material_type: state.queryRows[0]?.portrait.material_type ?? "image", material_name: "synthetic", cdn_url: "https://media.bluemediacdn.com/a", source_info: {} } };
       if (name === "blue_exec_api" && args.api_code === "portrait_create") { state.creates++; if (state.responseLost) throw Error("Lost registration response"); return state.createReply ?? { code: 0, status: "success", data: { project_id: context.project_id, items: args.body.application_scope_list.map((scope: string, i: number) => created(scope, 201 + i)) } }; }
       if (name === "blue_exec_api" && args.api_code === "portrait_query") return { code: 0, status: "success", data: { tasks: state.queryRows } };
@@ -75,6 +90,334 @@ describe("pure official standalone portrait authorization", () => {
     return { official, state, runtime, callTool };
   }
   function submitting(id: string) { return core.updateJob(id, { status: "submitting" }); }
+  function ownerDirectoryPage() {
+    return { items: [{ context_ref: "server-issued-personal-directory-reference", project_id: context.project_id, project_name: "官方个人项目",
+      group_id: "official-group", group_name: "组", team_id: "", team_name: "", space_type: "PRIVATE" }], total: 1, page: 1, page_size: 200, has_more: false };
+  }
+  function personalCatalog(legacy?: { id: string }): PlatformCatalogSnapshot {
+    const accountScope = crypto.createHash("sha256").update("actor").digest("hex"), at = "2026-12-20T00:00:00Z";
+    const catalog: PlatformCatalogSnapshot = { workspaces: [{ id: "local-team", name: "个人空间", kind: "personal", description: "", available: true,
+      isCurrent: true, sortOrder: 0, lastSeenAt: at, officialIdentity: { teamId: "", groupId: "official-group", accountScope } }],
+      projects: [{ id: "catalog", workspaceId: "local-team", name: "当前项目", shortId: "current", remoteId: context.project_id,
+        remoteTeamId: "", remoteGroupId: "official-group", homeUrl: `https://blueaivideo.com/home?projectId=${context.project_id}`,
+        available: true, isCurrent: true, sortOrder: 0, lastSeenAt: at }], currentWorkspaceId: "local-team", currentProjectId: "catalog",
+      customerOptions: [], creationTypeOptions: [], syncedAt: at };
+    if (legacy) {
+      catalog.workspaces.push({ id: "legacy-team", name: "旧团队", kind: "team", description: "", available: true, isCurrent: false, sortOrder: 1, lastSeenAt: at,
+        officialIdentity: { teamId: "official-team", groupId: "official-group", accountScope } });
+      catalog.projects.push({ id: "legacy-catalog", workspaceId: "legacy-team", name: "旧项目", shortId: "legacy", remoteId: "legacy-remote", remoteTeamId: "official-team",
+        remoteGroupId: "official-group", homeUrl: "https://blueaivideo.com/home?projectId=legacy-remote", available: true, isCurrent: false, sortOrder: 1, lastSeenAt: at });
+    }
+    core.syncPlatformCatalog(catalog); return catalog;
+  }
+  it.each([null, ""])("automatically registers a verified personal video with explicit empty team=%j and approves only a matching user receipt", async team_id => {
+    personalCatalog(); const file = path.join(temp, "personal.mp4"); fs.writeFileSync(file, "synthetic personal video");
+    core.videoAuthorizations.enable(); const [ref] = core.addReferences(projectId, [file]), h = harness();
+    h.state.projectReply = { code: 0, data: [{ project_id: context.project_id, group_id: "official-group", team_id }] };
+    h.state.queryRows = [{ ...queried(201, "seedance", "video"), portrait: { ...queried(201, "seedance", "video").portrait, owner_type: "user" } }];
+    const worker = new JobWorker(core, h.official); await worker.processQueue();
+    const job = core.listJobsByKind("portrait-review")[0];
+    expect(job).toMatchObject({ status: "running", parameters: { officialPortraitReceipt: { ownerType: "user" } } });
+    expect(job.parameters.officialPortraitReceipt).not.toHaveProperty("teamId");
+    const body = h.callTool.mock.calls.find(([name, args]) => name === "blue_exec_api" && args.api_code === "portrait_create")![1].body;
+    expect(body).toMatchObject({ owner_type: "user", agreement_confirmed: true }); expect(body).not.toHaveProperty("team_id");
+    await (worker as any).monitorRunning();
+    expect(core.videoAuthorizations.state(projectId, ref.filePath).status).toBe("authorized");
+    expect(core.listPlatformPortraits()[0]).toMatchObject({ ownerType: "personal", workspaceId: "local-team", mediaKind: "video" });
+    expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1); expect(h.state.generationBodies).toHaveLength(0);
+  });
+  it("takes the workbench's exact legacy unsent video job through fresh private ownership and approval without creating a duplicate job", async () => {
+    personalCatalog(); const manual = prepare("video");
+    core.updateJob(manual.id, { status: "needs-human", errorCode: "OFFICIAL_PORTRAIT_PROJECT_UNVERIFIED", errorMessage: "Synthetic old project-list preflight failure" });
+    const before = core.getJob(manual.id), previousEvents = core.listJobEvents(manual.id), file = core.getPortrait(manual.portraitId!).filePath;
+    expect(before.parameters.videoReferenceAuthorization).toBeUndefined();
+    core.videoAuthorizations.enable(); core.listPortraits(); core.listReferences(projectId);
+    expect(core.getJob(manual.id)).toEqual(before);
+    core.addReferences(projectId, [file]);
+    const adopted = core.getJob(manual.id);
+    expect(adopted).toMatchObject({ status: "queued", retryCount: 1 });
+    expect(adopted.parameters.videoReferenceAuthorization).toMatchObject({ sha256: before.references[0].sha256 });
+    expect(adopted.parameters.portraitReviewSnapshot).toEqual(before.parameters.portraitReviewSnapshot);
+    expect(adopted.references).toEqual(before.references);
+    expect(core.listJobEvents(manual.id).slice(0, previousEvents.length)).toEqual(previousEvents);
+    expect(core.listJobsByKind("portrait-review").map(j => j.id)).toEqual([manual.id]);
+    const h = harness(); h.state.projectReply = { code: 0, data: [{ project_id: "legacy-team-only", team_id: "official-team" }] };
+    h.state.directoryPages = [ownerDirectoryPage()];
+    h.state.queryRows = [{ ...queried(201, "seedance", "video"), portrait: { ...queried(201, "seedance", "video").portrait, owner_type: "user" } }];
+    const worker = new JobWorker(core, h.official); await worker.processQueue();
+    expect(core.listReferences(projectId)[0].videoAuthorization).toMatchObject({ status: "authorizing", jobId: manual.id, label: "官方审核中" });
+    await (worker as any).monitorRunning();
+    expect(core.listReferences(projectId)[0].videoAuthorization?.status).toBe("authorized");
+    expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1); expect(h.state.directoryReads).toBe(1);
+    expect(h.state.generationBodies).toHaveLength(0);
+    core.addReferences(projectId, [file]); await worker.processQueue();
+    expect(core.listJobsByKind("portrait-review").map(j => j.id)).toEqual([manual.id]);
+    expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1);
+    expect(h.callTool.mock.calls.some(([name]) => name === "switch_context")).toBe(false);
+  });
+  it("takes the personal video through generation when the deprecated list omits it but the fresh native directory proves ownership, preserving the legacy team task", async () => {
+    const file = path.join(temp, "shared-video.mp4"); fs.writeFileSync(file, "synthetic shared video");
+    const legacy = core.createProject({ name: "旧团队项目", platformWorkspaceId: "legacy-team", platformProjectId: "legacy-catalog",
+      platformUrl: "https://blueaivideo.com/agentlab?projectId=legacy-remote&sessionId=legacy-session" });
+    const portrait = core.addPortraits([file], true)[0], previous = core.submitPortraitReview(portrait.id, legacy.id);
+    core.approvePortraitFromPlatform(portrait.id, { id: "legacy-approved", officialPortraitId: "portrait-legacy", platformAssetId: "legacy-asset", displayName: "旧视频",
+      workspaceId: "legacy-team", ownerType: "team", mediaKind: "video", previewUrl: "https://media.bluemediacdn.com/legacy.png", available: true,
+      sortOrder: 0, deleteSortOrder: 0, canDelete: true, lastSeenAt: "before" }, "旧授权", previous.references[0].sha256);
+    core.updateJob(previous.id, { status: "needs-human", platformTaskId: "portrait:legacy", errorCode: "AI_SUBMISSION_PERMISSION_CHANGED" });
+    const old = core.getJob(previous.id); personalCatalog(legacy);
+    core.updateProject(projectId, { modelName: model.model_name, prompt: "@视频1 参考动作", mode: "reference-to-video", duration: 5, resolution: "720p", networkEnabled: false, smartBalance: true });
+    core.videoAuthorizations.enable(); core.addReferences(projectId, [file]);
+    const h = harness(); h.state.projectReply = { code: 0, data: [{ project_id: "unrelated-team-project", team_id: "official-team", group_id: "official-group" }] };
+    h.state.directoryPages = [ownerDirectoryPage()];
+    h.state.queryRows = [{ ...queried(201, "seedance", "video"), portrait: { ...queried(201, "seedance", "video").portrait, owner_type: "user" } }];
+    const order: string[] = []; h.state.hook = (name, args) => { if (name === "blue_exec_api") order.push(args.api_code); };
+    const worker = new JobWorker(core, h.official);
+    const result = await runDirectorManifest(core, { version: 1, projectId, prompt: "@视频1 参考动作", count: 1, replaceMaterials: true,
+      materials: [{ kind: "file", path: file, containsPerson: true, authorizeAsPortrait: true }],
+      settings: { mode: "reference-to-video", modelName: model.model_name, duration: 5, resolution: "720p", networkEnabled: false, smartBalance: true } }, {
+      requestId: "personal-video-complete-flow", timeoutMs: 5000, ensureAppReady: async () => ({ ready: true }), sleep: async () => {
+        await worker.processQueue();
+        if (core.listJobsByKindAndStatus("portrait-review", "running").length) await (worker as any).monitorRunning();
+      },
+    });
+    expect(result.successBoundary).toBe("heart-generating");
+    expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1); expect(h.state.generationBodies).toHaveLength(1);
+    expect(h.state.directoryReads).toBe(1);
+    expect(h.callTool.mock.calls.find(([name]) => name === "browse_contexts")![1]).toEqual({ query: context.project_id, page: 1, page_size: 200 });
+    expect(h.state.generationBodies[0].video).toEqual([{ source_asset_id: "asset-201", cdn_url: "https://media.bluemediacdn.com/201.mp4" }]);
+    expect(order.indexOf("portrait_query")).toBeLessThan(order.indexOf("t2v_session_task_create"));
+    expect(core.getJob(old.id)).toEqual(old); expect(core.listJobsByKind("portrait-review")).toHaveLength(2);
+    expect(core.listJobsByKind("generation")[0]).toMatchObject({ status: "running", platformTaskId: "official:900" });
+  });
+  it.each(["missing-team", "wrong-owner", "wrong-group", "missing-project", "duplicate-project", "incomplete-page", "actor-changed", "binding-proof-changed"])("does not turn a fresh directory %s into approval or a write", async scenario => {
+    const catalog = personalCatalog(), job = prepare("video"), h = harness(), page = ownerDirectoryPage();
+    h.state.projectReply = { code: 0, data: [{ project_id: "old-team-project", team_id: "official-team" }] };
+    if (scenario === "missing-team") delete (page.items[0] as any).team_id;
+    if (scenario === "wrong-owner") { page.items[0].team_id = "official-team"; page.items[0].space_type = "TEAM"; }
+    if (scenario === "wrong-group") page.items[0].group_id = "other-group";
+    if (scenario === "missing-project") page.items[0].project_id = "other-project";
+    if (scenario === "duplicate-project") { page.items.push({ ...page.items[0], context_ref: "other-reference" }); page.total = 2; }
+    if (scenario === "incomplete-page") { page.total = 2; page.page_size = 1; page.has_more = true; }
+    h.state.directoryPages = [page];
+    h.state.hook = name => {
+      if (name !== "browse_contexts") return;
+      if (scenario === "actor-changed") h.state.actor = "changed-actor";
+      if (scenario === "binding-proof-changed") { catalog.workspaces[0].officialIdentity!.accountScope = "b".repeat(64); core.syncPlatformCatalog(catalog); }
+    };
+    await new JobWorker(core, h.official).processQueue();
+    expect(core.getJob(job.id).status).toBe("needs-human");
+    expect(core.getJob(job.id).parameters.officialUploadPending).toBeUndefined();
+    expect(core.getJob(job.id).parameters.officialPortraitAttempt).toBeUndefined();
+    expect(h.state.uploads).toBe(0); expect(h.state.creates).toBe(0); expect(h.state.generationBodies).toHaveLength(0);
+    expect(h.callTool.mock.calls.some(([name]) => ["create_runtime_lease", "switch_context"].includes(name))).toBe(false);
+  });
+  it("completes all exact-search directory pages before accepting a matching personal project", async () => {
+    personalCatalog(); const job = prepare("video"), h = harness(), first = ownerDirectoryPage(), last = ownerDirectoryPage();
+    h.state.projectReply = { code: 0, data: [] };
+    first.items[0].project_id = "other-project"; first.items[0].context_ref = "unrelated-reference";
+    first.total = 2; first.page_size = 1; first.has_more = true;
+    last.total = 2; last.page = 2; last.page_size = 1;
+    h.state.directoryPages = [first, last];
+    h.state.queryRows = [{ ...queried(201, "seedance", "video"), portrait: { ...queried(201, "seedance", "video").portrait, owner_type: "user" } }];
+    await new JobWorker(core, h.official).processQueue();
+    expect(core.getJob(job.id)).toMatchObject({ status: "running", parameters: { officialPortraitReceipt: { ownerType: "user" } } });
+    expect(h.state.directoryReads).toBe(2); expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1);
+    expect(h.callTool.mock.calls.filter(([name]) => name === "browse_contexts").map(([, args]) => args)).toEqual([
+      { query: context.project_id, page: 1, page_size: 200 }, { query: context.project_id, page: 2, page_size: 1 }]);
+  });
+  it("never uses directory discovery to override a conflicting exact legacy ownership row", async () => {
+    personalCatalog(); const job = prepare("video"), h = harness(); h.state.directoryPages = [ownerDirectoryPage()];
+    h.state.projectReply = { code: 0, data: [{ project_id: context.project_id, team_id: "other-team" }] };
+    await new JobWorker(core, h.official).processQueue();
+    expect(core.getJob(job.id)).toMatchObject({ status: "needs-human", errorCode: "OFFICIAL_PORTRAIT_PROJECT_UNVERIFIED" });
+    expect(h.state.directoryReads).toBe(0); expect(h.state.uploads).toBe(0); expect(h.state.creates).toBe(0);
+  });
+  it("recovers the same unsent personal preflight on fresh use when the native directory becomes verifiable, without duplicate uploads or registrations", async () => {
+    personalCatalog(); const file = path.join(temp, "personal-missing-legacy.mp4"); fs.writeFileSync(file, "synthetic personal video");
+    core.videoAuthorizations.enable(); core.addReferences(projectId, [file]);
+    const original = core.listJobsByKind("portrait-review")[0], h = harness(), worker = new JobWorker(core, h.official);
+    h.state.projectReply = { code: 0, data: [{ project_id: "unrelated-team-project", team_id: "official-team" }] };
+    h.state.queryRows = [{ ...queried(201, "seedance", "video"), portrait: { ...queried(201, "seedance", "video").portrait, owner_type: "user" } }];
+    await worker.processQueue();
+    expect(core.getJob(original.id)).toMatchObject({ status: "needs-human", errorCode: "OFFICIAL_PORTRAIT_PROJECT_UNVERIFIED" });
+    expect(h.state.uploads).toBe(0); expect(h.state.creates).toBe(0);
+    h.state.directoryPages = [ownerDirectoryPage()];
+    core.listReferences(projectId); await worker.processQueue();
+    expect(core.getJob(original.id).status).toBe("needs-human");
+    core.addReferences(projectId, [file]); await worker.processQueue(); await (worker as any).monitorRunning();
+    expect(core.listJobsByKind("portrait-review").map(j => j.id)).toEqual([original.id]);
+    expect(core.listReferences(projectId)[0].videoAuthorization?.status).toBe("authorized");
+    expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1); expect(h.state.generationBodies).toHaveLength(0);
+  });
+  it.each(["team-only-contract", "missing-owner-contract", "wrong-response-owner", "rejected", "owner-proof-changed", "receipt-intent-changed"])("stops personal %s without claiming approval or submitting a generation", async scenario => {
+    const catalog = personalCatalog(), job = prepare("video"), h = harness();
+    h.state.projectReply = { code: 0, data: [{ project_id: context.project_id, team_id: "", group_id: "official-group" }] };
+    h.state.queryRows = [{ ...queried(201, "seedance", "video"), portrait: { ...queried(201, "seedance", "video").portrait,
+      owner_type: scenario === "wrong-response-owner" ? "team" : "user" } }];
+    if (scenario === "team-only-contract") {
+      h.state.createDocument = createDoc(); h.state.createDocument.request_schema.properties.owner_type = { type: "string", enum: ["team"] };
+    }
+    if (scenario === "missing-owner-contract") {
+      h.state.createDocument = createDoc(); delete h.state.createDocument.request_schema.properties.owner_type;
+    }
+    if (scenario === "rejected") h.state.queryRows[0].status = "FAIL";
+    h.state.hook = (name, args) => {
+      if (scenario === "owner-proof-changed" && name === "create_runtime_lease") {
+        catalog.workspaces[0].officialIdentity!.accountScope = "b".repeat(64); core.syncPlatformCatalog(catalog);
+      }
+      if (scenario === "receipt-intent-changed" && name === "blue_exec_api" && args.api_code === "portrait_query") {
+        const current = core.getJob(job.id), attempt = structuredClone(current.parameters.officialPortraitAttempt as any);
+        attempt.body.owner_type = "team"; attempt.body.team_id = "foreign-team";
+        core.recordJobExecutionState(job.id, { officialPortraitAttempt: attempt });
+      }
+    };
+    const worker = new JobWorker(core, h.official); await worker.processQueue();
+    if (core.getJob(job.id).status === "running") await (worker as any).monitorRunning();
+    expect(core.getJob(job.id).status).not.toBe("completed");
+    expect(core.getPortrait(job.portraitId!).platformStatus).not.toBe("approved");
+    expect(h.state.generationBodies).toHaveLength(0); expect(core.listJobsByKind("generation")).toHaveLength(0);
+    if (["team-only-contract", "missing-owner-contract", "owner-proof-changed"].includes(scenario)) {
+      expect(h.state.uploads).toBe(0); expect(h.state.creates).toBe(0);
+    } else { expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1); }
+  });
+  it("keeps an uncertain upload checkpoint when personal ownership changes during upload, without registering or re-uploading", async () => {
+    const catalog = personalCatalog(), job = prepare("video"), h = harness();
+    h.state.projectReply = { code: 0, data: [{ project_id: context.project_id, team_id: null, group_id: "official-group" }] };
+    h.runtime.upload.mockImplementationOnce(async () => {
+      h.state.uploads++; catalog.workspaces[0].officialIdentity!.accountScope = "b".repeat(64); core.syncPlatformCatalog(catalog); return 101;
+    });
+    const worker = new JobWorker(core, h.official); await worker.processQueue();
+    expect(core.getJob(job.id)).toMatchObject({ status: "needs-human", parameters: { officialUploadPending: { returnedMaterialId: 101 } } });
+    expect(core.getJob(job.id).parameters.officialPortraitAttempt).toBeUndefined();
+    expect(() => core.resumeJob(job.id)).toThrow("上传");
+    await worker.processQueue(); expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(0); expect(h.state.generationBodies).toHaveLength(0);
+  });
+  it.each(["actor", "material", "sha", "kind", "project", "agreement", "state", "context", "item-material", "item-count", "job-target"])("rejects an initially inconsistent new personal registration %s before querying or adopting an approval", async scenario => {
+    personalCatalog(); const job = prepare("video"), h = harness();
+    h.state.projectReply = { code: 0, data: [{ project_id: context.project_id, team_id: "", group_id: "official-group" }] };
+    h.state.queryRows = [{ ...queried(201, "seedance", "video"), portrait: { ...queried(201, "seedance", "video").portrait, owner_type: "user" } }];
+    await h.official.submitPortraitReview(submitting(job.id));
+    const accepted = core.getJob(job.id), attempt = structuredClone(accepted.parameters.officialPortraitAttempt as any);
+    if (scenario === "actor") attempt.actor = "foreign-actor";
+    if (scenario === "material") attempt.materialId = 999;
+    if (scenario === "sha") attempt.sha256 = "f".repeat(64);
+    if (scenario === "kind") attempt.kind = "image";
+    if (scenario === "project") attempt.body.project_id = "foreign-project";
+    if (scenario === "agreement") attempt.body.agreement_confirmed = false;
+    if (scenario === "state") attempt.state = "sending";
+    if (scenario === "context") attempt.context.avp_session_id = "foreign-session";
+    if (scenario === "item-material") attempt.body.items[0].material_id = 999;
+    if (scenario === "item-count") attempt.body.items.push({ material_id: 999 });
+    core.recordJobExecutionState(job.id, { officialPortraitAttempt: attempt });
+    if (scenario === "job-target") {
+      // Public execution updates cannot change this frozen target. Model a
+      // corrupt persisted snapshot directly inside this synthetic database.
+      const current = core.getJob(job.id);
+      db.db.prepare("UPDATE jobs SET parameters_json=? WHERE id=?").run(JSON.stringify({ ...current.parameters,
+        platformUrl: "https://blueaivideo.com/agentlab?projectId=foreign-project&sessionId=foreign-session" }), job.id);
+    }
+    const before = core.getJob(job.id);
+    await expect(h.official.inspectPortraitReviews([before])).rejects.toMatchObject({ code: "OFFICIAL_PORTRAIT_RECEIPT_INVALID" });
+    expect(h.callTool.mock.calls.filter(([name, args]) => name === "blue_exec_api" && args.api_code === "portrait_query")).toHaveLength(0);
+    expect(core.getJob(job.id)).toEqual(before); expect(core.getPortrait(job.portraitId!).platformStatus).not.toBe("approved");
+    expect(core.listPlatformPortraits()).toHaveLength(0); expect(core.listJobsByKind("generation")).toHaveLength(0);
+    expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1); expect(h.state.generationBodies).toHaveLength(0);
+  });
+  it("keeps an accepted legacy team receipt queryable without the new ownership/attempt metadata", async () => {
+    const job = prepare("video"), h = harness(); h.state.queryRows = [queried(201, "seedance", "video")];
+    await h.official.submitPortraitReview(submitting(job.id));
+    const accepted = core.getJob(job.id), receipt = structuredClone(accepted.parameters.officialPortraitReceipt as any);
+    delete receipt.ownerType; delete receipt.teamId;
+    core.recordJobExecutionState(job.id, { officialPortraitReceipt: receipt, officialPortraitAttempt: null });
+    const legacy = core.getJob(job.id), outcomes = await h.official.inspectPortraitReviews([legacy]);
+    expect(outcomes.get(job.id)).toMatchObject({ status: "completed", platformPortrait: { ownerType: "team" } });
+    expect(core.getJob(job.id)).toEqual(legacy);
+    expect(h.callTool.mock.calls.filter(([name, args]) => name === "blue_exec_api" && args.api_code === "portrait_query")).toHaveLength(1);
+    expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1); expect(h.state.generationBodies).toHaveLength(0);
+  });
+  it.each([0, "0"])("authorizes a video using exact project/team identity with code %j, regardless of unrelated project fields", async code => {
+    const job = prepare("video"), h = harness(); h.state.queryRows = [queried(201, "seedance", "video")];
+    h.state.projectReply = { code, data: [{ project_id: "another-project", team_id: "another-team" },
+      { project_id: context.project_id, team_id: "verified-team", project_name: "\n 项目\t名称 ", app_domain: null, group_id: null }] };
+    const worker = new JobWorker(core, h.official); await worker.processQueue();
+    expect(core.getJob(job.id)).toMatchObject({ status: "running", platformTaskId: "official-portrait:201" });
+    const sent = h.callTool.mock.calls.find(([name, args]) => name === "blue_exec_api" && args.api_code === "portrait_create")![1];
+    expect(sent.body).toMatchObject({ project_id: context.project_id, team_id: "verified-team", owner_type: "team" });
+    await (worker as any).monitorRunning();
+    expect(core.getPortrait(job.portraitId!).platformStatus).toBe("approved");
+    expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1);
+  });
+  it.each(["missing-project", "duplicate-project", "missing-team", "invalid-team", "invalid-response"])("stops %s before lease/upload/registration and reports a preflight failure", async scenario => {
+    const job = prepare("video"), h = harness(), row = { project_id: context.project_id, team_id: "team", project_name: "private-project-name" };
+    h.state.projectReply = scenario === "invalid-response" ? { code: 1, data: [row] }
+      : { code: 0, data: scenario === "missing-project" ? [{ ...row, project_id: "other" }]
+        : scenario === "duplicate-project" ? [row, { ...row, team_id: "other-team" }]
+        : [{ ...row, team_id: scenario === "missing-team" ? null : " team " }] };
+    const worker = new JobWorker(core, h.official); await worker.processQueue();
+    const stopped = core.getJob(job.id);
+    expect(stopped).toMatchObject({ status: "needs-human", errorCode: "OFFICIAL_PORTRAIT_PROJECT_UNVERIFIED", platformTaskId: null });
+    expect(stopped.errorMessage).toContain("尚未上传或提交审核");
+    expect(stopped.errorMessage).not.toMatch(/private-project-name|目录同步未完成/);
+    expect(stopped.parameters.officialUploadPending).toBeUndefined();
+    expect(stopped.parameters.officialPortraitAttempt).toBeUndefined();
+    expect(stopped.parameters.officialPortraitReceipt).toBeUndefined();
+    expect(h.state.uploads).toBe(0); expect(h.state.creates).toBe(0);
+    expect(h.callTool.mock.calls.some(([name]) => name === "create_runtime_lease")).toBe(false);
+  });
+  it("never invokes a non-query project-list declaration during portrait preflight", async () => {
+    const job = prepare("video"), h = harness(); h.state.projectOperation = "create";
+    await expect(h.official.submitPortraitReview(submitting(job.id))).rejects.toMatchObject({ code: "OFFICIAL_PORTRAIT_CONTRACT" });
+    expect(h.callTool.mock.calls.some(([name, args]) => name === "blue_exec_api" && args.api_code === "project_list")).toBe(false);
+    expect(h.state.uploads).toBe(0); expect(h.state.creates).toBe(0);
+  });
+  it("automatically takes an added reference video through upload, official registration and verified approval", async () => {
+    const file = path.join(temp, "reference.mp4"); fs.writeFileSync(file, "synthetic reference video");
+    core.videoAuthorizations.enable(); const [reference] = core.addReferences(projectId, [file]);
+    const h = harness(); h.state.queryRows = [queried(201, "seedance", "video")];
+    h.state.projectReply = { code: "0", data: [{ project_id: context.project_id, team_id: "official-team" }] };
+    expect(reference.videoAuthorization?.status).toBe("authorizing");
+    const worker = new JobWorker(core, h.official); await worker.processQueue();
+    expect(core.listReferences(projectId)[0].videoAuthorization).toMatchObject({ status: "authorizing", label: "官方审核中" });
+    await (worker as any).monitorRunning();
+    expect(core.listReferences(projectId)[0].videoAuthorization).toMatchObject({ status: "authorized" });
+    expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1);
+    expect(core.listJobsByKind("generation")).toHaveLength(0);
+  });
+  it("resumes the same never-sent preflight on fresh reference use, without duplicate upload or registration", async () => {
+    const file = path.join(temp, "retry-reference.mp4"); fs.writeFileSync(file, "synthetic reference video");
+    core.videoAuthorizations.enable(); core.addReferences(projectId, [file]);
+    const original = core.listJobsByKind("portrait-review")[0], h = harness(), worker = new JobWorker(core, h.official);
+    h.state.queryRows = [queried(201, "seedance", "video")];
+    h.state.projectReply = { code: 0, data: [{ project_id: context.project_id, team_id: null }] };
+    await worker.processQueue();
+    expect(core.listReferences(projectId)[0].videoAuthorization).toMatchObject({ status: "needs-human", label: "送审前检查未完成" });
+    expect(h.state.uploads).toBe(0); expect(h.state.creates).toBe(0);
+    h.state.projectReply = { code: 0, data: [{ project_id: context.project_id, team_id: "official-team" }] };
+    core.listReferences(projectId); await worker.processQueue();
+    expect(core.getJob(original.id).status).toBe("needs-human"); // A read never grants retry authority.
+    core.addReferences(projectId, [file]); await worker.processQueue(); await (worker as any).monitorRunning();
+    expect(core.listJobsByKind("portrait-review").map(job => job.id)).toEqual([original.id]);
+    expect(core.listReferences(projectId)[0].videoAuthorization?.status).toBe("authorized");
+    expect(h.state.uploads).toBe(1); expect(h.state.creates).toBe(1);
+    expect(core.listJobsByKind("generation")).toHaveLength(0);
+  });
+  it("rechecks a restored caller's upload permission after project readback and stops before any remote write", async () => {
+    const file = path.join(temp, "revoked-reference.mp4"); fs.writeFileSync(file, "synthetic reference video");
+    core.videoAuthorizations.enable(); const [reference] = core.addReferences(projectId, [file]);
+    const job = core.listJobsByKind("portrait-review")[0];
+    core.updateJob(job.id, { status: "needs-human", errorCode: "OFFICIAL_DIRECTORY_INVALID" });
+    core = new XinyingService(db, core.paths); core.videoAuthorizations.enable();
+    let permitted = true;
+    core.authorizeReference(reference.id, projectId, true, () => { if (!permitted) throw Error("Upload permission revoked"); });
+    const h = harness(); h.state.queryRows = [queried(201, "seedance", "video")];
+    h.state.hook = (name, args) => { if (name === "blue_exec_api" && args.api_code === "project_list") permitted = false; };
+    await new JobWorker(core, h.official).processQueue();
+    expect(core.getJob(job.id)).toMatchObject({ status: "needs-human", errorCode: "VIDEO_AUTHORIZATION_SELECTION_CHANGED" });
+    expect(h.state.uploads).toBe(0); expect(h.state.creates).toBe(0);
+    expect(h.callTool.mock.calls.some(([name]) => name === "create_runtime_lease")).toBe(false);
+    expect(core.getJob(job.id).parameters.officialUploadPending).toBeUndefined();
+    expect(core.getJob(job.id).parameters.officialPortraitAttempt).toBeUndefined();
+  });
   async function lostVideoApplication() {
     const queued = prepare("video"), h = harness(); h.state.queryRows = [queried(201, "seedance", "video")];
     h.state.responseLost = true;

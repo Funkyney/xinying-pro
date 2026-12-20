@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { exactOfficialProjectMetadata, officialCustomerId, officialProjectCatalog, parseOfficialProjectDirectory } from "../src/main/official-mcp/project-directory";
+import { exactOfficialProjectMetadata, exactOfficialProjectTeam, officialCustomerId, officialProjectCatalog, parseOfficialProjectDirectory } from "../src/main/official-mcp/project-directory";
 import type { PlatformCatalogSnapshot, Project } from "../src/shared/contracts";
 
 export const directoryItem = (id = "remote-project") => ({ context_ref: `workspace-${id}`, project_id: id, project_name: `项目 ${id}`,
@@ -85,6 +85,51 @@ describe("official project directory consumed-field validation", () => {
     expect(officialCustomerId({ code: 0, data: [{ ...own, team_id: "other", client_id: "foreign" }, own] }, parsed(), "客户")).toBe("own");
     expect(() => officialCustomerId({ code: 0, data: [own, { ...own, client_id: "ambiguous" }] }, parsed(), "客户")).toThrow();
     expect(() => officialCustomerId({ code: 0, data: [own] }, parsed(), "客")).toThrow();
+  });
+  it("applies the same display-name rules to a project-list readback as to the directory", () => {
+    const row = { ...directoryItem(), project_name: " \n 项目\r\n名称\t ", app_domain: "VIDEO_PRODUCER" }, before = structuredClone(row);
+    expect(exactOfficialProjectMetadata({ code: "0", data: [row] }, row.project_id)).toMatchObject({
+      project_id: row.project_id, project_name: "项目 名称", team_id: "team" });
+    expect(exactOfficialProjectMetadata({ code: 0, data: [row] }, row.project_id).project_name).toBe("项目 名称");
+    expect(row).toEqual(before);
+    expect(() => exactOfficialProjectMetadata({ code: 0, data: [{ ...row, project_name: "\u0000项目" }] }, row.project_id)).toThrow();
+    expect(() => exactOfficialProjectMetadata({ code: 0, data: [{ ...row, app_domain: null }] }, row.project_id)).toThrow();
+  });
+});
+
+describe("portrait review project ownership consumes only exact project/team identity", () => {
+  it.each([0, "0"])("accepts explicit success code %j without requiring display or project-creation fields", code => {
+    const row = { project_id: "exact", team_id: "team", project_name: "\n 名称 \t", app_domain: null, group_id: null, unknown: "private-extra" };
+    const before = structuredClone(row);
+    expect(exactOfficialProjectTeam({ code, data: [{ project_id: "other", team_id: "foreign" }, row] }, "exact")).toBe("team");
+    expect(exactOfficialProjectTeam({ code, data: [{ project_id: "exact", team_id: "team" }] }, "exact")).toBe("team");
+    expect(row).toEqual(before);
+  });
+  it.each([undefined, null, false, "", "00", 1, "1"])("rejects non-success code %j without coercion", code => {
+    expect(() => exactOfficialProjectTeam({ code, data: [{ project_id: "exact", team_id: "team" }] }, "exact"))
+      .toThrow("响应格式不兼容");
+  });
+  it.each([undefined, null, "", " team", "team ", "team\n", "team\u0000", 42, "t".repeat(513)])("never guesses a missing or malformed team %j", team_id => {
+    expect(() => exactOfficialProjectTeam({ code: 0, data: [{ project_id: "exact", team_id }] }, "exact"))
+      .toThrow("有效的项目所属团队");
+  });
+  it("rejects missing/ambiguous exact IDs, nested guesses, and contradictory envelopes", () => {
+    const row = { project_id: "exact", team_id: "team" };
+    for (const result of [
+      { code: 0, data: [{ ...row, project_id: "other" }] }, { code: 0, data: [row, { ...row, team_id: "other" }] },
+      { code: 0, data: { items: [row] } }, { code: 0, data: [row], success: false }, { code: 0, data: [row], status: "fail" },
+    ]) expect(() => exactOfficialProjectTeam(result, "exact")).toThrow();
+    expect(() => exactOfficialProjectTeam({ code: 0, data: [row] }, " exact")).toThrow();
+  });
+  it("reports only a bounded phase/reason/field, never names, IDs or raw metadata", () => {
+    try {
+      exactOfficialProjectTeam({ code: 0, data: [{ project_id: "private-id", team_id: null, project_name: "private-name" }] }, "private-id");
+      throw Error("Expected ownership failure");
+    } catch (error: any) {
+      expect(error.code).toBe("OFFICIAL_PROJECT_METADATA_INVALID");
+      expect(error.details).toEqual({ stage: "project-ownership", reason: "TEAM_ID", field: "team_id" });
+      expect(JSON.stringify(error) + error.message).not.toMatch(/private-id|private-name/);
+    }
   });
 });
 

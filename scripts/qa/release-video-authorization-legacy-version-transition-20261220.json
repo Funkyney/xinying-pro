@@ -1,0 +1,182 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-video-authorization-legacy-release-20261220",
+  "version": "1.0.14",
+  "authorization": {
+    "publicationAuthorized": true,
+    "localReplacementAuthorized": false,
+    "versionChangeAuthorized": true,
+    "dependencyOrBuildPolicyChangesAuthorized": false,
+    "priorPermissionGrantsInherited": false,
+    "credentialsOrProfileAccessAuthorized": false,
+    "generationOrUploadAuthorized": false
+  },
+  "source": {
+    "sourceFiles": 544,
+    "sourceInventorySha256": "c5e97c3b09a8843134083135e1a394f984984186a4202b8561b955e0fc91f007",
+    "previousSourceInventorySha256": "af24c34820e35979bc6d69fb7ad4d9d4069e3729baa0462781f0e06c26c4d7bf",
+    "changes": {
+      "src/cli/director-run.ts": [
+        "e87fe248181bcfb2b10790b9b8a840c9258a0d119647c5273118d287159fb957",
+        "c2997c302771c4fb6352754c281896d03cfb64085c305e27adb6c473b6154fdd"
+      ],
+      "src/core/job-diagnostics.ts": [
+        "09415ed47d709f2bf5cda4607970943fa4d4016e44ab6590addce9ea5175ade8",
+        "ba68db2da73ca2df4f9cfbc1c573f1d2e5742c925489b1d9ca73e952db379350"
+      ],
+      "src/core/service.ts": [
+        "7b88d8d81dc050cb4611bbf697605dddbb2c7622817e4fe2001153595f2ce8a9",
+        "0522b437fe05fa44980204d2512ec88da7900d06e0e506aa01e0f73e3932f752"
+      ],
+      "src/core/video-reference-authorization.ts": [
+        "e99b68d47bf6edb9ec2bc30c54281b9fd6742b37c1acdbc47ec65a05daf29da1",
+        "71eb2927228ff00ed3dfd50aeeaecbf6f947b84ac125ea425cbd11e0a2610fef"
+      ],
+      "src/main/ai/generation-plan.ts": [
+        "f09a3b09824a4d2366bb646c36ca1d8359901b84e20f621289f4b1977d18c475",
+        "ad126b4eba3818d46952f05b16dc33fc9fa5415e4f9e7668905c089cdaf9ef71"
+      ],
+      "src/main/ai/plan-delivery.ts": [
+        "500a83effab14f765e33d486f2c0524d9826ebe84cef0cbd7aab5d930b974fc8",
+        "a0d69ca4044a6a32475d192a040696aad4ff311c3d53054eb622419e72ed0504"
+      ],
+      "src/main/ai/service.ts": [
+        "22c7d0a89a3c9dc63e033add346341074692e065ad72ef31a25b419fb0e129b4",
+        "d18fb5ff9d3e1d8ad5aaf2d12d8ccc68a5774c63a8f6d80c672862c0aecaef45"
+      ],
+      "src/main/ai/tool-server.ts": [
+        "0f1b98f29cb4646b8137cef751a6aa9b22dacab1cb32ca7ed2c6a5b3c67f3f6b",
+        "e2138293ae1fa2675465af105246a72fcdd21d2eff1ff8a0307c556bb26215c2"
+      ],
+      "src/main/official-mcp/portrait-review.ts": [
+        "f1ada745cd68fac2dbfce586a94c115995a34fe033957f81347a42cfdcd3b8e9",
+        "956fe27e97e337c65747c2b3e232e402b236ec08d3bf22a0654667da2f6ea6db"
+      ],
+      "src/main/official-mcp/project-directory.ts": [
+        "933700eae8cd6ce0c6c1e86e82fb577a56e715805650c0648cb07a29037ff648",
+        "91613262030f41080d995883d61158a6072e2042b6b33ab3ddd5793a44759390"
+      ],
+      "src/main/official-mcp/service.ts": [
+        "9ddb810fc72cb2f7d28b0af134da00f14bde5fb0d2230f7a2fd5cb45d0a4b872",
+        "7b9c24889754c1207802747b8250b65aff48aee5f4d2a86ac716a29547e6b1f4"
+      ],
+      "src/renderer/AiGenerationPlanPanel.tsx": [
+        "ec48febf42ca3a95783266663eb54954f8742fc00e17ea9847415b558eecfc73",
+        "c32f98fbcf9834647778e84b4d641a8ff6252957eb466e7a20e217daf1e7b5b1"
+      ],
+      "src/renderer/components/VideoAuthorizationStatus.tsx": [
+        "cbe683215d6a7529797dfb045771102fa76548fbb577e5cd80bc472152383c7c",
+        "1429a14e99422539f74e1012fb0fe3ceac04d3cef1b123d45ff9867b4457ba96"
+      ],
+      "src/shared/portrait-review-status.ts": [
+        "fb3a78638809cb5d25aff0195dd9ecf79bd53fca46f77abfc78de0a62f56b5ed",
+        "edf39b25fed38adaa3e4b05450ce40cf1f14f1fa818720328424b52f9f4308b2"
+      ],
+      "src/shared/video-reference-authorization.ts": [
+        "8b7a0b5e20b51435c3438b9a95edc8f6b399ba7ef47397784b3aeef4af2486be",
+        "ceb9fa3e7c56f20f154041e435aeac0bd5395e6ed3d6217eb2f38013324819d0"
+      ]
+    },
+    "beforeFixture": {
+      "path": "tests/fixtures/video-authorization-legacy-before-20261220.json",
+      "sha256": "78451a4f35ecf362874da2e023cb0123a0dc08ff4c0bb039e12506cc6fdb0162"
+    }
+  },
+  "previous": {
+    "verifier": {
+      "path": "scripts/qa/release-model-display-name-version-transition-20261220.mjs",
+      "sha256": "b549da2cb90932e6312211216c23bae6355f1d483a49e0acf7c4bf55c6663908"
+    },
+    "manifest": {
+      "path": "scripts/qa/release-model-display-name-version-transition-20261220.json",
+      "sha256": "982c1e2109d483f9bcf05ae6e88cf38fb6bd03ac9f9e96e0817b3f0cd64bf192"
+    },
+    "packages": {
+      "package.json": "8ef756378256bb83751e7928015ddcf46a0249d3fd8ea4ac3f337d5778ffca12",
+      "package-lock.json": "14bfbc56de26d0da4489c26a174c969da8d3fb5e4b7414a320fd7bc8b54c4400"
+    },
+    "publicationPermissionInherited": false
+  },
+  "current": {
+    "packages": {
+      "package.json": "7b792d94c66f639e0a08b33d61b48ec4930dc54b316e0c033aa35fc9fcb25a1a",
+      "package-lock.json": "3c6e4e1d14d41b2ea5a50f99ff45a3275b23bcc061210346fac8b92de0c98b7b"
+    },
+    "guard": {
+      "path": "scripts/qa/release-video-authorization-legacy-security-guard-20261220.mjs",
+      "sha256": "ccbc19403a13868f257889e316cca1f143eff901d50788a73b6e34c7ed104899"
+    },
+    "attributesSha256": "47ef797f9fc1853f36ab8ee02c025f34904f7c6c72c0f9b65567aca91b0383d2",
+    "hooks": {
+      "scripts/packaging/after-pack.cjs": {
+        "beforeSha256": "05d793631518b48329806990890dbd6ee841582175c6db391d5d2b67a1880a3d",
+        "afterSha256": "39f3ec54bebc75052c36cdd0d7c673d0b724082f35ee77b99ab2a37c3ea0177b"
+      },
+      "scripts/packaging/before-pack.cjs": {
+        "beforeSha256": "ed96f9c415f3ebc91823d4bd02eb4575ecf090256a6763ff6b34202d4f5ceb62",
+        "afterSha256": "a0f3f855222b0cbc6b3e0933fad543e83ff072867908a036db6560dfe45009fc"
+      }
+    },
+    "workflows": {
+      ".github/workflows/ci.yml": {
+        "beforeSha256": "fa01b15618612a0f99f19cdd8bd87b9cc5b98173dd304c07146015102c57cc00",
+        "afterSha256": "c9e3a71f013c556584f382a5a414646ea72c43698b7dec456f905a0eaf256906",
+        "inverse": [
+          {
+            "current": "release-video-authorization-legacy-security-guard-20261220.mjs",
+            "previous": "release-model-display-name-security-guard-20261220.mjs",
+            "count": 1
+          },
+          {
+            "current": "release-video-authorization-legacy-version-transition-20261220.mjs",
+            "previous": "release-model-display-name-version-transition-20261220.mjs",
+            "count": 1
+          },
+          {
+            "current": "Verify the current video-authorization legacy repair and immutable historical release chain",
+            "previous": "Verify the current model-display-name repair and immutable historical release chain",
+            "count": 1
+          }
+        ]
+      },
+      ".github/workflows/release.yml": {
+        "beforeSha256": "9a8c404e0abf39b07d46505ece27927358d3bee8a5c18cc851dddb32cdc58624",
+        "afterSha256": "b41a227797963db03159fda4fc06b947ebf857e33b7dcd7be84aa45f873a7b02",
+        "inverse": [
+          {
+            "current": "release-video-authorization-legacy-security-guard-20261220.mjs",
+            "previous": "release-model-display-name-security-guard-20261220.mjs",
+            "count": 1
+          },
+          {
+            "current": "release-video-authorization-legacy-version-transition-20261220.mjs",
+            "previous": "release-model-display-name-version-transition-20261220.mjs",
+            "count": 1
+          },
+          {
+            "current": "Verify the separately authorized 1.0.14 video-authorization legacy repair and preserved historical proof chain",
+            "previous": "Verify the separately authorized 1.0.13 model-display-name repair and preserved historical proof chain",
+            "count": 1
+          },
+          {
+            "current": "verify-video-authorization-legacy-release-20261220.mjs",
+            "previous": "verify-model-display-name-release-20261220.mjs",
+            "count": 3
+          }
+        ]
+      }
+    },
+    "nativeVerification": {
+      "scripts/fixtures/video-authorization-legacy-material-detail-release-20261220.cjs": "58602241e232e08b34d1d4a967d6ad3087051bef9a9c16065a22430aea7f161f",
+      "scripts/fixtures/video-authorization-legacy-model-compatibility-release-20261220.cjs": "58c02aea4519e6853eddf3c97dd696c19244b62378247be36726f5b0f2818554",
+      "scripts/fixtures/video-authorization-legacy-model-display-name-release-20261220.cjs": "3e9e3918941e9457aae4044a7c6d9d3371de25ef722cf78cfb1c8c69a51b7453",
+      "scripts/fixtures/video-authorization-legacy-release-20261220.cjs": "7882e292930b547dc212981bf1ec48e3819d594830f519bf4913e24223c0da95",
+      "scripts/fixtures/video-authorization-legacy-video-reference-release-20261220.cjs": "492abb2c4f545637dcb6438a3d7ff1d9c809f273c27d8c914a6357524f363e09",
+      "scripts/fixtures/video-legacy-local-20261220.cjs": "cb136e0d3bd56f551c745a35c58944e33f515fb8c5b7d4619d0977160e1128e2",
+      "scripts/verify-video-authorization-legacy-release-20261220.mjs": "c957b5522b0c018df5a00b03cd4e20bd79ff30c47126b60438ba67d99f0dc865"
+    },
+    "officialDeclarations": {
+      "tests/fixtures/official-portrait-owner-declaration-20261220.json": "93addce4c1b875ce988d46a1e399d44165ebba0bccb6c33c8b49936e7c2e37dc"
+    }
+  }
+}

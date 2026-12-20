@@ -55,7 +55,8 @@ describe("fresh registration-query binding when official list omits the approved
     const local = core.addPortraits([file], true)[0], review = core.submitPortraitReview(local.id, projectId), source = review.references[0];
     const receipt = { actor, context, materialId: 50, kind, sha256: source.sha256, items: [{ taskId: 201, portraitId: "portrait-registered", scope: "seedance" }] };
     core.recordJobExecutionState(review.id, { executionEngine: "official-mcp", officialPortraitReceipt: receipt,
-      officialPortraitAttempt: { state: "accepted", actor, materialId: 50, sha256: source.sha256, kind, body: { project_id: context.project_id, agreement_confirmed: true, items: [{ material_id: 50 }] } } }, { status: "completed" });
+      officialPortraitAttempt: { state: "accepted", actor, materialId: 50, sha256: source.sha256, kind, body: { project_id: context.project_id,
+        owner_type: "team", team_id: "official-team", agreement_confirmed: true, items: [{ material_id: 50 }] } } }, { status: "completed" });
     const [selected] = core.syncPlatformPortraits(platformPortraitRows([parseOfficialPortraitRecord(record(kind))], "team"), "team", false, { linkLocalByName: false });
     core.updateProject(projectId, { prompt: kind === "image" ? "@图片1 参考人物" : "@视频1 参考动作", portraitIds: [selected.id], materialOrder: [`portrait:${selected.id}`] });
     const state = { rows: [record(kind)], queryStatus: "SUCCESS", material: 50, queries: 0, creates: [] as any[], missingEcho: false, changedAsset: false, deleted: false, deletions: 0, deleteNoop: false };
@@ -89,6 +90,23 @@ describe("fresh registration-query binding when official list omits the approved
     const job = core.listJobs().find(job => job.kind === "generation")!;
     const entry = localOfficialHistoryEntry(job, context, actor, () => null, () => false);
     expect(entry?.entry).toMatchObject({ editUnavailableReason: "", source: { materials: [{ officialPortraitId: "portrait-registered", kind }] } });
+  });
+  it("revalidates a personal video receipt at generation dispatch instead of demanding a team approval", async () => {
+    const h = harness(), original = core.getJob(h.review.id), attempt = structuredClone(original.parameters.officialPortraitAttempt as any);
+    attempt.body.owner_type = "user"; delete attempt.body.team_id;
+    core.recordJobExecutionState(original.id, { officialPortraitAttempt: attempt, officialPortraitReceipt: { ...h.receipt, ownerType: "user" } });
+    h.state.rows[0].owner_type = "user";
+    await expect(h.submit()).resolves.toMatchObject({ status: "running", platformTaskId: "official:500" });
+    expect(h.state.queries).toBe(2); expect(h.state.creates).toHaveLength(1);
+    expect(h.state.creates[0].video).toEqual([officialPortraitAssetValue(parseOfficialPortraitRecord(h.state.rows[0]), "video")]);
+    expect(h.runtime.upload).not.toHaveBeenCalled();
+  });
+  it("does not accept a team-owned query result for an immutable personal video application", async () => {
+    const h = harness(), original = core.getJob(h.review.id), attempt = structuredClone(original.parameters.officialPortraitAttempt as any);
+    attempt.body.owner_type = "user"; delete attempt.body.team_id;
+    core.recordJobExecutionState(original.id, { officialPortraitAttempt: attempt, officialPortraitReceipt: { ...h.receipt, ownerType: "user" } });
+    await expect(h.submit()).rejects.toThrow();
+    expect(h.state.creates).toHaveLength(0); expect(h.runtime.upload).not.toHaveBeenCalled();
   });
   it.each(["actor", "project", "consent", "missing-original", "wrong-material", "rejected", "changed-asset"])("stops %s without reauthorization, uploading or CREATE", async scenario => {
     const h = harness();

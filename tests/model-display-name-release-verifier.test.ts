@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertCurrentReleaseApproval, assertCurrentReleaseIdentity, assertReleaseEvidence, assertReleaseProbeReport,
   expectedReleaseVersion, releaseEvidence } from "../scripts/verify-model-display-name-release-20261220.mjs";
 import { releaseProbeEnvironment } from "../scripts/verify-material-detail-release-20261217.mjs";
+import { readReviewedVideoAuthorizationLegacyHistoricalSnapshot } from "../scripts/qa/release-video-authorization-legacy-version-transition-20261220.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (name: string) => fs.readFileSync(path.join(root, name), "utf8");
@@ -84,8 +85,9 @@ describe("independent 1.0.13 display-name release verifier", () => {
       .toEqual({ ELECTRON_RUN_AS_NODE: "1", PATH: "", TEMP: temporary, TMP: temporary, TMPDIR: temporary });
   });
   it("runs the new verifier on the same Windows/Intel/Apple-Silicon artifacts without relaxing release or signing gates", () => {
-    const workflow = yaml.load(read(".github/workflows/release.yml")) as any;
-    const ci = yaml.load(read(".github/workflows/ci.yml")) as any;
+    const historical = readReviewedVideoAuthorizationLegacyHistoricalSnapshot(root).historicalSnapshot.workflowBytes;
+    const workflow = yaml.load(Buffer.from(historical[".github/workflows/release.yml"]).toString("utf8")) as any;
+    const ci = yaml.load(Buffer.from(historical[".github/workflows/ci.yml"]).toString("utf8")) as any;
     for (const document of [workflow, ci]) {
       const commands = document.jobs.verify.steps.map((step: any) => step.run).filter(Boolean);
       expect(commands).toContain("node scripts/qa/release-model-display-name-version-transition-20261220.mjs --verify");

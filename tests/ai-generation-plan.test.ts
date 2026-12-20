@@ -76,6 +76,12 @@ describe("AI generation plan → existing workbench (local fixtures, no platform
     expect(result.notes).toContain("target.name只是本地草稿名，不是官网项目名；官网目标以remoteProjectId和sessionId为准，不能按名称推测、更换或新建项目会话。");
     expect(result.target).toEqual(context.target); expect(core.getProject(projectId)).toEqual(before); expect(core.listJobs()).toEqual([]);
   });
+  it("distinguishes automatic video reference review from generation submission in the model-facing context", () => {
+    const before = core.getProject(projectId), notes = plans.context(conversationId).notes.join("\n");
+    expect(notes).toContain("已有素材上传权限"); expect(notes).toContain("提前在后台上传并申请独立审核");
+    expect(notes).toContain("不等于审核通过"); expect(notes).not.toContain("不上传、不授权、不生成");
+    expect(core.getProject(projectId)).toEqual(before); expect(core.listJobs()).toEqual([]);
+  });
   it("retains the disclosed Pro-owned policy when a saved plan is applied then manually submitted, including after SQLite reopen", () => {
     const plan = plans.save(conversationId, proposal(), 0);
     const applied = plans.apply(conversationId, plan.revision, true);
@@ -469,9 +475,16 @@ describe("AI generation plan → existing workbench (local fixtures, no platform
     };
     try {
       const catalog = await request("tools/list", {}); expect(catalog.tools.map((tool: any) => tool.name).sort()).toEqual([...AI_FILE_TOOLS, ...AI_PLAN_TOOLS].sort());
+      const saveDescription = catalog.tools.find((tool: any) => tool.name === "save_generation_plan").description;
+      expect(saveDescription).toContain("提前在后台上传并申请独立审核");
+      expect(saveDescription).toContain("保存本身不提交图片或视频生成任务");
+      expect(saveDescription).not.toContain("仅准备草稿，不上传");
       const context = await request("tools/call", { name: "get_generation_context", arguments: {} }); expect(JSON.parse(context.content[0].text).planRevision).toBe(0);
       const input = proposal(); const saved = await request("tools/call", { name: "save_generation_plan", arguments: { ...input, expectedRevision: 0 } });
       expect(saved.isError).not.toBe(true); expect(JSON.parse(saved.content[0].text)).toMatchObject({ revision: 1, submitted: false }); expect(events).toHaveLength(1);
+      expect(JSON.parse(saved.content[0].text).nextAction).toContain("尚未提交生成");
+      expect(JSON.parse(saved.content[0].text).nextAction).toContain("视频参考会在后台提前申请审核");
+      expect(JSON.parse(saved.content[0].text).nextAction).not.toContain("未提交心影");
       expect(core.getProject(projectId).prompt).toBe("现有草稿"); expect(core.listJobs()).toHaveLength(0);
       const stale = await request("tools/call", { name: "save_generation_plan", arguments: { ...input, expectedRevision: 0 } }); expect(stale.isError).toBe(true); expect(events).toHaveLength(1);
     } finally { server.close(); }

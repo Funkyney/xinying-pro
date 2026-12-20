@@ -10,6 +10,7 @@ import { portraitMaterialKey, referenceMaterialKey } from "../shared/material-or
 import { historyMaterialOrder } from "../shared/history-material-order";
 import { portraitReviewRecovery } from "../shared/portrait-review-recovery";
 import { modelReferencePolicyKey, modelSeedancePortraitScope, modelUsesNativeReferenceModeration } from "../shared/generation-reference-policy";
+import { generationRequestIdentity } from "../shared/generation-receipt-target";
 
 /** One product-wide queue. Only fresh reference-use actions can create work;
  * reads, mounting a panel, and application startup never grant upload authority. */
@@ -46,12 +47,49 @@ export class VideoReferenceAuthorizations {
       && job.parameters.platformUrl === project.platformUrl)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
   }
-  private protectedJob(projectId: string, sha256: string): Job | undefined {
-    const workspace = this.core.getProject(projectId).platformWorkspaceId;
+  /** A distinct local workspace ID is not proof of a distinct owner: old
+   * directory aliases can name the same real team. Only exact official
+   * project anchors and same-account owner identities can
+   * separate a new application from another owner's uncertain old request.
+   * This never grants approval, replays that request or authorizes an upload. */
+  private differentVerifiedOwner(project: Project, job: Job): boolean {
+    if (project.platformWorkspaceId === job.parameters.platformWorkspaceId) return false;
+    const catalog = this.core.getPlatformCatalog();
+    const identityText = (value: unknown): value is string => typeof value === "string" && value.length > 0
+      && value.length <= 512 && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
+    const owner = (workspaceId: unknown, projectId: unknown, platformUrl: unknown) => {
+      if (!identityText(workspaceId) || !identityText(projectId)) return;
+      const target = generationRequestIdentity(platformUrl);
+      if (!target) return;
+      const workspaces = catalog.workspaces.filter(item => item && typeof item === "object" && !Array.isArray(item) && item.id === workspaceId);
+      const projects = catalog.projects.filter(item => item && typeof item === "object" && !Array.isArray(item) && item.id === projectId);
+      if (workspaces.length !== 1 || projects.length !== 1) return;
+      const workspace = workspaces[0], anchor = projects[0], identity = workspace.officialIdentity;
+      const anchorTarget = generationRequestIdentity(anchor.homeUrl);
+      // Legacy directory entries may omit one locator. One exact official
+      // locator is enough only when the other is absent, never contradictory.
+      const exactProject = (anchor.remoteId === target.projectId || anchorTarget?.projectId === target.projectId)
+        && (!anchor.remoteId || anchor.remoteId === target.projectId) && (!anchor.homeUrl || anchorTarget?.projectId === target.projectId);
+      if (workspace.available !== true || anchor.available !== true || anchor.workspaceId !== workspaceId
+        || !exactProject
+        || !identity || !identityText(identity.groupId) || typeof identity.accountScope !== "string" || !/^[a-f0-9]{64}$/.test(identity.accountScope)
+        || anchor.remoteGroupId !== identity.groupId || anchor.remoteTeamId !== identity.teamId
+        || !(workspace.kind === "personal" && identity.teamId === "" || workspace.kind === "team" && identityText(identity.teamId))) return;
+      return { kind: workspace.kind, teamId: identity.teamId, accountScope: identity.accountScope };
+    };
+    const current = owner(project.platformWorkspaceId, project.platformProjectId, project.platformUrl);
+    const previous = owner(job.parameters.platformWorkspaceId, job.parameters.platformProjectId, job.parameters.platformUrl);
+    if (!current || !previous || current.accountScope !== previous.accountScope) return false;
+    return current.kind !== previous.kind || current.kind === "team" && previous.kind === "team" && current.teamId !== previous.teamId;
+  }
+  private protectedJob(projectId: string, sha256: string, excludeJobId?: string): Job | undefined {
+    const project = this.core.getProject(projectId), workspace = project.platformWorkspaceId;
     return this.core.listJobsByKind("portrait-review").find(job => {
-      if (job.references[0]?.sha256 !== sha256 || !job.references[0].mimeType.startsWith("video/")) return false;
+      if (job.id === excludeJobId || job.references[0]?.sha256 !== sha256 || !job.references[0].mimeType.startsWith("video/")) return false;
+      if (this.differentVerifiedOwner(project, job)) return false;
       const recovery = portraitReviewRecovery(job);
       return recovery === "upload-unconfirmed" || recovery === "registration-unconfirmed"
+        || this.hasWriteCheckpoint(job)
         || job.parameters.platformWorkspaceId === workspace && !["completed", "failed", "cancelled"].includes(job.status);
     });
   }
@@ -72,10 +110,12 @@ export class VideoReferenceAuthorizations {
     const job = this.jobs(projectId, source.sha256, modelName)[0] ?? this.protectedJob(projectId, source.sha256);
     if (job?.portraitId) {
       const review = portraitReviewStatus(this.core.getPortrait(job.portraitId), [job]);
-      if (review.status === "approved") return { status: "needs-human", message: "原授权不适用于当前素材或空间，请核对人像库", jobId: job.id };
+      if (review.status === "approved") return job.parameters.platformWorkspaceId !== workspace
+        ? { status: "needs-human", label: "其他空间授权待核实", message: "此视频存在其他空间的历史授权；尚未核实其与当前空间的归属关系，原任务和回执保留，未重复申请", jobId: job.id }
+        : { status: "needs-human", message: "原授权不适用于当前素材或空间，请核对人像库", jobId: job.id };
       return { status: ["queued", "reviewing"].includes(review.status) ? "authorizing"
         : review.status === "needs-human" ? "needs-human" : "failed",
-      message: review.message || review.label, jobId: job.id };
+      label: review.label, message: review.message || review.label, jobId: job.id };
     }
     // Only a persisted exact-SHA no-person assessment permits ordinary upload.
     if (source.hit && source.containsPerson === false) return { status: "not-required", message: "已确认无人，无需人像授权", jobId: null };
@@ -83,17 +123,93 @@ export class VideoReferenceAuthorizations {
     if (failure) return { status: "failed", message: JSON.parse(failure.value_json), jobId: null };
     return { status: "idle", message: "视频尚未授权；加入生成参考后自动申请", jobId: null };
   }
-  /** Caller supplies a live source/grant/selection guard. No implicit retry of
-   * failed, unknown, cancelled, or historical requests, even on another entrance. */
-  start(projectId: string, filePath: string, assertSelected: () => void, modelName = this.core.getProject(projectId).modelName): VideoReferenceAuthorization {
+  /** Truthiness is not proof of an absent write. A false/null/malformed old
+   * checkpoint must not turn an uncertain request into a new upload. */
+  private hasWriteCheckpoint(job: Job): boolean {
+    return job.platformTaskId !== null || job.platformExecutionId !== null || job.outputPath !== null || job.outputUrl !== null
+      || Object.keys(job.parameters).some(key => key.startsWith("official") && job.parameters[key] !== undefined)
+      || ["webCompatibilitySession", "webResultMonitor"].some(key => job.parameters[key] !== undefined)
+      || job.parameters.executionEngine !== undefined && job.parameters.executionEngine !== "official-mcp";
+  }
+  /** A frozen manual review can acquire NEW reference-use provenance, never
+   * inherit upload authority from a prior process or an old consent alone. */
+  private validMetadataSnapshot(job: Job, projectId: string, modelName: string, hasPriorProvenance: boolean): boolean {
+    const ref = job.references[0], value = job.parameters.portraitReviewSnapshot;
+    if (!job.portraitId || !value || typeof value !== "object" || Array.isArray(value)) return false;
+    const snapshot = value as Record<string, unknown>, portrait = this.core.getPortrait(job.portraitId);
+    const requiredScope = modelSeedancePortraitScope(modelName);
+    return ref.id === job.portraitId && ref.projectId === projectId && ref.role === "character"
+      && snapshot.id === job.portraitId && snapshot.consentConfirmed === true && portrait.consentConfirmed === true
+      && typeof snapshot.displayName === "string" && snapshot.displayName.trim().length >= 1 && snapshot.displayName.trim().length <= 50
+      && ["男", "女", "其他"].includes(snapshot.gender as string)
+      && ["儿童（0-12）", "少年（13-18）", "青年（19-35）", "中年（36-55）", "老年（55+）", "其他"].includes(snapshot.ageGroup as string)
+      && ["东亚裔", "东南亚裔", "南亚裔", "中亚裔", "中东/北非", "白人/西欧", "白人/东欧", "黑人/非洲", "西语/拉丁裔", "太平洋岛民", "其他"].includes(snapshot.ethnicity as string)
+      // A new single-model reference use cannot expand a legacy application
+      // into two libraries. Never rewrite its frozen scope to make it fit.
+      && (hasPriorProvenance && snapshot.applicationScope === "both" || snapshot.applicationScope === (requiredScope === "seedance_overseas" ? "overseas" : "domestic"))
+      && portrait.applicationScope === snapshot.applicationScope && portrait.mimeType.startsWith("video/")
+      && ["local", "queued", "needs-human"].includes(portrait.platformStatus) && portrait.platformAssetId === null
+      && !this.core.database.db.prepare("SELECT key FROM settings WHERE key=?").get(`portrait_approved_content_v1:${portrait.id}`);
+  }
+  /** Only a fresh start action can resume these exact known unsent failures.
+   * The queued transition deduplicates that action; persisted recovery markers
+   * are history, not a permanent ban on a later fresh, live-permitted action. */
+  private resumeMetadataPreflight(job: Job, projectId: string, sha256: string, modelName: string, assertSelected: () => void, _explicitMetadataRetry: boolean): boolean {
+    let proof = this.intent(job);
+    const project = this.core.getProject(projectId), policyKey = modelReferencePolicyKey(modelName);
+    if (job.kind !== "portrait-review" || !job.portraitId || job.references.length !== 1 || !job.references[0].mimeType.startsWith("video/")
+      || !["needs-human", "failed"].includes(job.status)
+      || !["OFFICIAL_PORTRAIT_PROJECT_UNVERIFIED", "OFFICIAL_DIRECTORY_INVALID"].includes(job.errorCode ?? "")
+      || portraitReviewRecovery(job) !== "not-sent" || job.projectId !== projectId
+      || this.hasWriteCheckpoint(job) || !modelSeedancePortraitScope(modelName)
+      || !project.platformWorkspaceId || !project.platformProjectId || !generationRequestIdentity(project.platformUrl)
+      || job.parameters.platformWorkspaceId !== project.platformWorkspaceId || job.parameters.platformProjectId !== project.platformProjectId
+      || job.parameters.platformUrl !== project.platformUrl || typeof job.parameters.modelName !== "string"
+      || modelReferencePolicyKey(job.parameters.modelName) !== policyKey || job.references[0].sha256 !== sha256
+      || !this.validMetadataSnapshot(job, projectId, modelName, Boolean(proof)) || this.protectedJob(projectId, sha256, job.id)
+      || this.core.listJobsByKind("portrait-review").some(other => other.id !== job.id && other.portraitId === job.portraitId
+        && (!["failed", "cancelled"].includes(other.status) || portraitReviewRecovery(other) !== "not-sent" || this.hasWriteCheckpoint(other)
+          || other.errorCode === "OFFICIAL_PORTRAIT_REVIEW_REJECTED"))) return false;
+    if (proof && (!proof.modelName || !modelSeedancePortraitScope(proof.modelName)
+      || proof.policyKey !== policyKey || modelReferencePolicyKey(proof.modelName) !== proof.policyKey
+      || proof.scope !== this.scope(projectId, modelName) || proof.sha256 !== sha256)) return false;
+    const key = `video_reference_metadata_recovery:v1:${job.id}`;
+    assertSelected();
+    if (!fs.existsSync(job.references[0].filePath) || this.core.mediaAnalysisCache([job.references[0].filePath])[0].sha256 !== sha256) {
+      throw new AppError("VIDEO_AUTHORIZATION_SOURCE_CHANGED", "原视频授权快照已变化，未恢复上传或注册");
+    }
+    assertSelected();
+    if (!proof) {
+      proof = { id: randomUUID(), scope: this.scope(projectId, modelName), sha256, modelName, policyKey };
+      this.core.database.db.prepare("UPDATE jobs SET parameters_json=? WHERE id=?")
+        .run(JSON.stringify({ ...job.parameters, videoReferenceAuthorization: proof }), job.id);
+      this.core.addJobEvent(job.id, "info", "VIDEO_REFERENCE_AUTHORIZATION_ADOPTED", "本次新的参考使用为原未发送任务建立了新的实时上传授权来源；未继承旧权限、修改原审核快照或新增任务");
+    }
+    this.core.database.db.prepare("INSERT INTO settings(key,value_json,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at")
+      .run(key, JSON.stringify({ errorCode: job.errorCode }), new Date().toISOString());
+    this.core.resumeJob(job.id);
+    this.core.updateJob(job.id, { progressLabel: "正在重新核验原项目资料；尚未上传或注册", lastRecoveryCode: null, completedAt: null });
+    this.core.updatePortraitReviewState(job.portraitId, "queued", "已在本次参考使用下恢复原项目资料预检，尚未上传或注册");
+    this.core.addJobEvent(job.id, "info", "VIDEO_REFERENCE_METADATA_PREFLIGHT_RESUMED", "本次参考使用恢复了原任务的项目资料预检；复用原素材快照，未新增授权任务或重放已有回执");
+    const proofId = proof.id;
+    this.core.database.afterCommit(() => this.owners.set(proofId, [...(this.owners.get(proofId) ?? []), assertSelected]));
+    return true;
+  }
+  /** Caller supplies a live source/grant/selection guard. Failed moderation,
+   * cancelled or unknown writes are never implicitly retried. */
+  start(projectId: string, filePath: string, assertSelected: () => void, modelName = this.core.getProject(projectId).modelName, explicitMetadataRetry = false): VideoReferenceAuthorization {
     if (!this.enabled) return this.state(projectId, filePath, modelName);
     assertSelected();
     return this.core.database.transaction(() => {
       this.core.database.db.prepare("UPDATE settings SET updated_at=updated_at WHERE 0").run();
       const source = this.core.mediaAnalysisCache([filePath])[0];
       const current = this.state(projectId, filePath, modelName);
+      if (current.status === "authorized" || current.status === "not-required") return current;
       const existing = this.jobs(projectId, source.sha256, modelName)[0];
       if (existing || current.status !== "idle") {
+        if (existing && this.resumeMetadataPreflight(existing, projectId, source.sha256, modelName, assertSelected, explicitMetadataRetry)) {
+          return this.state(projectId, filePath, modelName);
+        }
         const id = existing && this.intent(existing)?.id;
         // An explicit new selection may share a LIVE owner, never revive one
         // whose process ended or whose write receipt is uncertain.
@@ -211,6 +327,10 @@ export class VideoReferenceAuthorizations {
       || !proof.modelName || !proof.policyKey || !modelSeedancePortraitScope(proof.modelName)
       || modelReferencePolicyKey(proof.modelName) !== proof.policyKey
       || this.scope(job.projectId, proof.modelName) !== proof.scope || job.references[0].sha256 !== proof.sha256) throw new AppError("VIDEO_AUTHORIZATION_SELECTION_CHANGED", "视频授权目标、模型审核方式或素材已变化，未继续上传或注册；旧回执保留");
+    // Owner separation can change while a queued application awaits its turn.
+    // Recheck at every write boundary, independently of the OR-ed live owners;
+    // adding another entrance cannot revive stale separation evidence.
+    if (this.protectedJob(job.projectId, proof.sha256, job.id)) throw new AppError("VIDEO_AUTHORIZATION_SELECTION_CHANGED", "当前空间归属或旧任务回执需重新核实；已停止后续上传或注册，原记录保留");
     const owners = this.owners.get(proof.id);
     let valid = false;
     for (const check of owners ?? []) { try { check(); valid = true; break; } catch { /* A second live entrance may still own these exact bytes. */ } }

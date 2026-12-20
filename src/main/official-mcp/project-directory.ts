@@ -2,6 +2,7 @@ import { AppError } from "../../core/errors";
 import type { OfficialMcpProject, OfficialMcpProjectPage, PlatformCatalogSnapshot, Project } from "../../shared/contracts";
 import { generationRequestIdentity } from "../../shared/generation-receipt-target";
 import { establishedOfficialWorkspace } from "../../shared/platform-workspace-groups";
+import type { OfficialPortraitRegistrationOwner } from "./portrait-review";
 
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown, limit: number, empty = false): value is string => typeof value === "string"
@@ -28,15 +29,79 @@ function displayName(value: unknown, optional = false, diagnostic: DirectoryDiag
 /** The live project_list response is an array, and has been observed ignoring
  * project_id. Consume ONLY the requested exact ID, never its first record. */
 export function exactOfficialProjectMetadata(result: unknown, projectId: string): Record<string, unknown> {
-  if (!object(result) || result.code !== 0 || !Array.isArray(result.data)) throw invalid();
+  if (!object(result) || result.code !== 0 && result.code !== "0" || !Array.isArray(result.data)) throw invalid();
   const matches = result.data.filter(value => object(value) && value.project_id === projectId);
   if (matches.length !== 1) throw invalid();
   const value = matches[0] as Record<string, unknown>;
-  for (const key of ["project_id", "project_name", "app_domain", "group_id", "team_id"]) {
+  const projectName = displayName(value.project_name, false, { field: "project_name" });
+  for (const key of ["project_id", "app_domain", "group_id", "team_id"]) {
     if (!text(value[key], 512, key === "team_id")) throw invalid();
   }
-  return Object.fromEntries(["project_id", "project_name", "app_domain", "group_id", "team_id", "client_id", "client_name"]
-    .filter(key => text(value[key], 512, true)).map(key => [key, value[key]]));
+  return { ...Object.fromEntries(["project_id", "app_domain", "group_id", "team_id", "client_id", "client_name"]
+    .filter(key => text(value[key], 512, true)).map(key => [key, value[key]])), project_name: projectName };
+}
+
+/** Portrait registration consumes project/team identity, not the unrelated
+ * project-creation template. Never make display names or app_domain a gate to
+ * sending a video for review; never infer a team from a name or another row. */
+type OwnershipFailure = "RESPONSE_SHAPE" | "PROJECT_ID" | "PROJECT_MISSING" | "PROJECT_AMBIGUOUS" | "TEAM_ID" | "PERSONAL_OWNER" | "OWNER_CONFLICT"
+  | "DIRECTORY_INCOMPLETE" | "DIRECTORY_DUPLICATE" | "DIRECTORY_OWNER";
+function ownershipInvalid(reason: OwnershipFailure, matchCount?: number) {
+  const descriptions = { RESPONSE_SHAPE: "官方项目资料响应格式不兼容", PROJECT_ID: "当前项目编号无效",
+    PROJECT_MISSING: "官方回执中未找到当前项目", PROJECT_AMBIGUOUS: "官方回执中当前项目编号重复", TEAM_ID: "官方回执未提供有效的项目所属团队",
+    PERSONAL_OWNER: "尚未核实当前账号的个人空间及项目归属", OWNER_CONFLICT: "官方回读与已绑定空间的归属不一致",
+    DIRECTORY_INCOMPLETE: "官方项目目录分页未完整核实", DIRECTORY_DUPLICATE: "官方项目目录存在重复身份",
+    DIRECTORY_OWNER: "官方项目目录未明确当前项目的空间归属" };
+  return new AppError("OFFICIAL_PROJECT_METADATA_INVALID", descriptions[reason],
+    { stage: "project-ownership", reason, ...(reason === "TEAM_ID" ? { field: "team_id" } : {}), ...(matchCount === undefined ? {} : { matchCount }) });
+}
+function exactProjectOwnershipRecord(result: unknown, projectId: string): Record<string, unknown> {
+  if (!text(projectId, 512)) throw ownershipInvalid("PROJECT_ID");
+  // Match the transport's two explicitly supported success-code encodings;
+  // do not coerce arbitrary values (null/false/empty strings) into success.
+  if (!object(result) || result.code !== 0 && result.code !== "0" || !Array.isArray(result.data)
+    || result.success === false || result.status === "error" || result.status === "fail") throw ownershipInvalid("RESPONSE_SHAPE");
+  const matches = result.data.filter(value => object(value) && value.project_id === projectId);
+  if (matches.length !== 1) throw ownershipInvalid(matches.length ? "PROJECT_AMBIGUOUS" : "PROJECT_MISSING", matches.length);
+  return matches[0] as Record<string, unknown>;
+}
+export function exactOfficialProjectTeam(result: unknown, projectId: string): string {
+  const team = exactProjectOwnershipRecord(result, projectId).team_id;
+  if (!text(team, 512)) throw ownershipInvalid("TEAM_ID");
+  return team;
+}
+
+/** Explicit empty/null team is not by itself proof of personal ownership.
+ * Require the exact, previously verified personal project/space and the same
+ * connection scope, then corroborate its organization with this fresh read.
+ * A complete listing of unrelated projects is not an additional prerequisite. */
+export function exactOfficialPortraitOwner(result: unknown, projectId: string, selection: {
+  project: Pick<Project, "platformWorkspaceId" | "platformProjectId">;
+  catalog: PlatformCatalogSnapshot;
+  accountScope: string;
+}): OfficialPortraitRegistrationOwner {
+  const row = exactProjectOwnershipRecord(result, projectId), team = row.team_id;
+  const workspaces = selection.catalog.workspaces.filter(value => value.id === selection.project.platformWorkspaceId);
+  if (workspaces.length > 1) throw ownershipInvalid("OWNER_CONFLICT");
+  const workspace = workspaces[0];
+  const identity = workspace?.officialIdentity;
+  if (text(team, 512)) {
+    if (workspace?.kind === "personal" || identity && (workspace?.kind !== "team" || identity.teamId !== team)) throw ownershipInvalid("OWNER_CONFLICT");
+    return { ownerType: "team", teamId: team };
+  }
+  if (team !== "" && team !== null) throw ownershipInvalid("TEAM_ID");
+  const entries = selection.catalog.projects.filter(value => value.id === selection.project.platformProjectId);
+  if (entries.length !== 1) throw ownershipInvalid("PERSONAL_OWNER");
+  const entry = entries[0];
+  const urlId = generationRequestIdentity(entry?.homeUrl)?.projectId;
+  if (!workspace?.available || workspace.kind !== "personal" || !identity || identity.teamId !== ""
+    || !text(identity.groupId, 512) || !/^[a-f0-9]{64}$/.test(selection.accountScope) || identity.accountScope !== selection.accountScope
+    || !entry?.available || entry.workspaceId !== workspace.id || entry.remoteId !== projectId && urlId !== projectId
+    || entry.remoteId && entry.remoteId !== projectId
+    || entry.remoteTeamId !== "" || entry.remoteGroupId !== identity.groupId
+    || entry.homeUrl && generationRequestIdentity(entry.homeUrl)?.projectId !== projectId) throw ownershipInvalid("PERSONAL_OWNER");
+  if (!text(row.group_id, 512) || row.group_id !== identity.groupId) throw ownershipInvalid("OWNER_CONFLICT");
+  return { ownerType: "user" };
 }
 
 export function officialCustomerId(result: unknown, choice: OfficialMcpProject, name: string): string {
@@ -81,6 +146,66 @@ export function parseOfficialProjectDirectory(result: unknown, page: number, pag
     || result.has_more && page * Number(actualSize) >= Number(result.total)
     || result.has_more && items.length !== Number(actualSize)) throw invalid("PAGE_COUNTS", "官方目录分页数量不一致", diagnostic);
   return { items, total: Number(result.total), page, pageSize: Number(actualSize), hasMore: result.has_more };
+}
+
+/** Fresh browse_contexts evidence is independent of the deprecated project_list
+ * filter. Keep its RAW owner fields: the general directory parser intentionally
+ * normalizes missing/null/empty optional identities for display, whereas a
+ * portrait registration must distinguish an explicit private owner from a
+ * missing field. The caller owns the unchanged connection/query scope across
+ * these reads; this pure helper neither fetches, caches nor selects a context. */
+export function exactOfficialPortraitDirectoryOwner(pages: readonly {
+  result: unknown; page: number; requestedPageSize: number;
+}[], projectId: string, selection: {
+  project: Pick<Project, "platformWorkspaceId" | "platformProjectId">;
+  catalog: PlatformCatalogSnapshot;
+  accountScope: string;
+}): OfficialPortraitRegistrationOwner {
+  if (!text(projectId, 512) || !/^[A-Za-z0-9_-]+$/.test(projectId)) throw ownershipInvalid("PROJECT_ID");
+  if (!Array.isArray(pages) || !pages.length || pages.length > 500) throw ownershipInvalid("DIRECTORY_INCOMPLETE");
+  const seenContexts = new Set<string>(), seenProjects = new Set<string>();
+  const matches: Record<string, unknown>[] = [];
+  let total: number | undefined, effectivePageSize: number | undefined, received = 0;
+  for (let index = 0; index < pages.length; index++) {
+    const input = pages[index];
+    if (!object(input) || input.page !== index + 1 || typeof input.requestedPageSize !== "number" || !Number.isSafeInteger(input.requestedPageSize)
+      || input.requestedPageSize < 1 || input.requestedPageSize > 200
+      || effectivePageSize !== undefined && input.requestedPageSize !== effectivePageSize) throw ownershipInvalid("DIRECTORY_INCOMPLETE");
+    const parsed = parseOfficialProjectDirectory(input.result, input.page, input.requestedPageSize);
+    if (effectivePageSize !== undefined && parsed.pageSize !== effectivePageSize
+      || total !== undefined && parsed.total !== total
+      || parsed.hasMore !== (index < pages.length - 1)) throw ownershipInvalid("DIRECTORY_INCOMPLETE");
+    effectivePageSize = parsed.pageSize; total = parsed.total;
+    for (let rowIndex = 0; rowIndex < parsed.items.length; rowIndex++) {
+      const item = parsed.items[rowIndex];
+      if (seenContexts.has(item.contextRef) || seenProjects.has(item.projectId)) throw ownershipInvalid("DIRECTORY_DUPLICATE");
+      seenContexts.add(item.contextRef); seenProjects.add(item.projectId); received++;
+      if (item.projectId === projectId) matches.push((input.result as { items: Record<string, unknown>[] }).items[rowIndex]);
+    }
+  }
+  if (received !== total) throw ownershipInvalid("DIRECTORY_INCOMPLETE");
+  if (matches.length !== 1) throw ownershipInvalid(matches.length ? "PROJECT_AMBIGUOUS" : "PROJECT_MISSING", matches.length);
+  const row = matches[0];
+  if (!Object.hasOwn(row, "space_type") || row.space_type !== "PRIVATE" && row.space_type !== "TEAM"
+    || !Object.hasOwn(row, "team_id") || !Object.hasOwn(row, "group_id") || !text(row.group_id, 512)) throw ownershipInvalid("DIRECTORY_OWNER");
+  const privateOwner = row.space_type === "PRIVATE";
+  if (privateOwner ? row.team_id !== "" && row.team_id !== null : !text(row.team_id, 512)) throw ownershipInvalid("DIRECTORY_OWNER");
+  const teamId = privateOwner ? "" : row.team_id as string, groupId = row.group_id;
+  if (!object(selection) || !object(selection.project) || !object(selection.catalog)
+    || !Array.isArray(selection.catalog.workspaces) || !Array.isArray(selection.catalog.projects)
+    || typeof selection.accountScope !== "string" || !/^[a-f0-9]{64}$/.test(selection.accountScope)
+    || !text(selection.project.platformWorkspaceId, 512) || !text(selection.project.platformProjectId, 512)) throw ownershipInvalid("OWNER_CONFLICT");
+  const workspaces = selection.catalog.workspaces.filter(value => object(value) && value.id === selection.project.platformWorkspaceId);
+  const entries = selection.catalog.projects.filter(value => object(value) && value.id === selection.project.platformProjectId);
+  if (workspaces.length !== 1 || entries.length !== 1) throw ownershipInvalid("OWNER_CONFLICT");
+  const workspace = workspaces[0], entry = entries[0], identity = workspace.officialIdentity;
+  const urlId = generationRequestIdentity(entry.homeUrl)?.projectId;
+  if (!workspace.available || workspace.kind !== (privateOwner ? "personal" : "team") || !object(identity)
+    || identity.accountScope !== selection.accountScope || identity.teamId !== teamId || identity.groupId !== groupId
+    || !entry.available || entry.workspaceId !== workspace.id || entry.remoteTeamId !== teamId || entry.remoteGroupId !== groupId
+    || entry.remoteId !== projectId && urlId !== projectId || entry.remoteId && entry.remoteId !== projectId
+    || entry.homeUrl && urlId !== projectId) throw ownershipInvalid("OWNER_CONFLICT");
+  return privateOwner ? { ownerType: "user" } : { ownerType: "team", teamId };
 }
 
 /** A full directory read can add/refresh catalog metadata, never rewrite local

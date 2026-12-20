@@ -8,14 +8,41 @@ const object = (v: unknown): v is JsonObject => !!v && typeof v === "object" && 
 const positive = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) > 0;
 const failure = () => new AppError("OFFICIAL_PORTRAIT_RECEIPT_INVALID", "官方人像审核回执、素材编号或范围不一致；原记录保留，未重新注册或猜测授权");
 export interface OfficialPortraitReviewItem { portraitId: string; taskId: number; scope: string }
+export type OfficialPortraitRegistrationOwner = { ownerType: "team"; teamId: string } | { ownerType: "user" };
+const teamIdentity = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 512
+  && value.trim() === value && !/[\u0000-\u001f\u007f]/.test(value);
+
+/** Read-only ownership proof. Old receipts were registered only as team;
+ * missing legacy metadata must never promote them into personal approvals. */
+export function officialPortraitReviewOwner(job: Job): "team" | "user" {
+  const receipt = job.parameters.officialPortraitReceipt, attempt = job.parameters.officialPortraitAttempt;
+  if (job.kind !== "portrait-review" || !object(receipt) || attempt != null && !object(attempt)) throw failure();
+  const hasBody = object(attempt) && Object.hasOwn(attempt, "body");
+  if (hasBody && !object(attempt.body)) throw failure();
+  const body = hasBody ? attempt.body as JsonObject : undefined;
+  if (!Object.hasOwn(receipt, "ownerType")) {
+    if (Object.hasOwn(receipt, "teamId")) throw failure();
+    if (body && (body.owner_type !== "team" || !teamIdentity(body.team_id))) throw failure();
+    return "team";
+  }
+  if (!["team", "user"].includes(receipt.ownerType) || !body || body.owner_type !== receipt.ownerType) throw failure();
+  if (receipt.ownerType === "team") {
+    if (!teamIdentity(receipt.teamId) || body.team_id !== receipt.teamId) throw failure();
+  } else if (Object.hasOwn(receipt, "teamId") || Object.hasOwn(body, "team_id")) throw failure();
+  return receipt.ownerType;
+}
 
 /** These are the documented registration codes, not inferred demographics.
  * Unspecified metadata stays omitted for the platform to label itself. */
-export function officialPortraitRegistration(job: Job, materialId: number, teamId: string): JsonObject {
+export function officialPortraitRegistration(job: Job, materialId: number, ownership: string | OfficialPortraitRegistrationOwner): JsonObject {
+  const owner = typeof ownership === "string" ? { ownerType: "team" as const, teamId: ownership } : ownership;
+  if (!object(owner) || !["team", "user"].includes(owner.ownerType)
+    || Object.keys(owner).some(key => !(owner.ownerType === "team" ? ["ownerType", "teamId"] : ["ownerType"]).includes(key))
+    || owner.ownerType === "team" && !teamIdentity(owner.teamId)) throw failure();
   const snapshot = job.parameters.portraitReviewSnapshot;
   if (job.kind !== "portrait-review" || !object(snapshot) || snapshot.id !== job.portraitId || snapshot.consentConfirmed !== true
     || typeof snapshot.displayName !== "string" || !snapshot.displayName.trim() || snapshot.displayName.trim().length > 50
-    || !["domestic", "overseas", "both"].includes(snapshot.applicationScope) || !positive(materialId) || !teamId) throw failure();
+    || !["domestic", "overseas", "both"].includes(snapshot.applicationScope) || !positive(materialId)) throw failure();
   const genders: Record<string, string> = { 男: "male", 女: "female", 其他: "" };
   const ages: Record<string, string> = { "儿童（0-12）": "child", "少年（13-18）": "teenager", "青年（19-35）": "young_adult", "中年（36-55）": "middle_aged", "老年（55+）": "senior", 其他: "" };
   const ethnicities: Record<string, string> = { 东亚裔: "east_asian", 其他: "" };
@@ -26,7 +53,7 @@ export function officialPortraitRegistration(job: Job, materialId: number, teamI
   if (genders[snapshot.gender]) item.gender = genders[snapshot.gender];
   if (ages[snapshot.ageGroup]) item.age_group = ages[snapshot.ageGroup];
   if (ethnicities[snapshot.ethnicity]) item.ethnicity = ethnicities[snapshot.ethnicity];
-  return { project_id: "", items: [item], owner_type: "team", team_id: teamId, agreement_confirmed: true,
+  return { project_id: "", items: [item], owner_type: owner.ownerType, ...(owner.ownerType === "team" ? { team_id: owner.teamId } : {}), agreement_confirmed: true,
     application_scope_list: snapshot.applicationScope === "both" ? ["seedance", "seedance_overseas"] : [snapshot.applicationScope === "overseas" ? "seedance_overseas" : "seedance"] };
 }
 
@@ -47,8 +74,9 @@ export function parseOfficialPortraitCreate(document: JsonObject, result: JsonOb
 
 /** The live query API currently has response_schema:null. Validate the exact
  * observed tasks shape and consumed IDs instead of manufacturing a schema. */
-export function parseOfficialPortraitQuery(result: JsonObject, items: OfficialPortraitReviewItem[], materialId: number, kind: string): { state: "running" | "failed" | "completed"; records: OfficialPortraitRecord[]; absentIds: string[]; failureReason?: string } {
+export function parseOfficialPortraitQuery(result: JsonObject, items: OfficialPortraitReviewItem[], materialId: number, kind: string, expectedOwner: "team" | "user" = "team"): { state: "running" | "failed" | "completed"; records: OfficialPortraitRecord[]; absentIds: string[]; failureReason?: string } {
   if (!positive(materialId) || !["image", "video"].includes(kind) || !Array.isArray(items) || items.length < 1 || items.length > 2
+    || !["team", "user"].includes(expectedOwner)
     || items.some(item => !object(item) || !positive(item.taskId) || typeof item.portraitId !== "string" || !/^portrait-[\w-]+$/.test(item.portraitId)
       || !["seedance", "seedance_overseas"].includes(item.scope)) || new Set(items.map(item => item.taskId)).size !== items.length
     || new Set(items.map(item => item.portraitId)).size !== items.length || new Set(items.map(item => item.scope)).size !== items.length
@@ -77,7 +105,8 @@ export function parseOfficialPortraitQuery(result: JsonObject, items: OfficialPo
       failureReason = "原审核对应的人像已删除或失效"; continue;
     }
     const record = parseOfficialPortraitRecord(row.portrait), item = expected.get(row.task_id)!;
-    if (record.id !== item.portraitId || record.kind !== kind || record.applicationScope !== item.scope || record.owner !== "team") throw failure();
+    if (record.id !== item.portraitId || record.kind !== kind || record.applicationScope !== item.scope
+      || record.owner !== (expectedOwner === "user" ? "personal" : "team")) throw failure();
     if (!record.active) { pending = true; continue; }
     records.push(record);
   }

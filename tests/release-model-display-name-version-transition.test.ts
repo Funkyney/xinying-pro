@@ -1,17 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { auditCurrentReleasePackageTransition, modelDisplayNameChangedPaths, modelDisplayNameNativeVerificationPaths,
   modelDisplayNameSourceInventorySha256, projectModelDisplayNamePackages, projectReviewedModelDisplayNameReleaseSnapshot,
   proposeModelDisplayNameRelease, readModelDisplayNameReleaseSnapshot, reviewedReleaseModelDisplayNameManifestSha256,
   verifyCurrentReviewedReleasePackageManifest, verifyModelDisplayNameReleaseSnapshot,
 } from "../scripts/qa/release-model-display-name-version-transition-20261220.mjs";
 import { verifyModelCompatibilityReleaseSnapshot } from "../scripts/qa/release-model-compatibility-version-transition-20261218.mjs";
+import { createReviewedModelDisplayNameReleaseMirror } from "./helpers/project-entry-historical-snapshot";
 
 const root = path.resolve(import.meta.dirname, "..");
 const changed = (bytes: Uint8Array) => Buffer.concat([Buffer.from(bytes), Buffer.from("\n ")]);
 let original: any, approval: any;
-beforeAll(() => { original = readModelDisplayNameReleaseSnapshot(root); approval = verifyModelDisplayNameReleaseSnapshot(original); });
+let history: ReturnType<typeof createReviewedModelDisplayNameReleaseMirror>;
+beforeAll(() => { history = createReviewedModelDisplayNameReleaseMirror(root); original = readModelDisplayNameReleaseSnapshot(history.root); approval = verifyModelDisplayNameReleaseSnapshot(original); });
+afterAll(() => history?.cleanup());
 const clone = () => {
   const previous = original.historicalSnapshot, release = previous.compatibilitySnapshot.releaseSnapshot;
   return { ...original, nativeBytes: { ...original.nativeBytes }, officialBytes: { ...original.officialBytes }, historicalSnapshot: {
@@ -22,6 +25,9 @@ const clone = () => {
 };
 
 describe("independently authorized portable 1.0.13 publication, never inheritance of the local Windows grant", () => {
+  it("does not let historical 1.0.13 approval authorize the current 1.0.14 checkout", () => {
+    expect(() => auditCurrentReleasePackageTransition(root)).toThrow();
+  });
   it("checks the actual complete source, immutable proof chain, exact root versions, routes and native probes", () => {
     expect(approval).toMatchObject({ version: "1.0.13", fromVersion: "1.0.12", formalReleaseApproved: true,
       modelDisplayNameSourceRepairVerified: true, completeSourceInventoryVerified: true, currentSourceFiles: 544,
@@ -84,13 +90,13 @@ describe("independently authorized portable 1.0.13 publication, never inheritanc
     const writes = (["writeFileSync", "appendFileSync", "mkdirSync", "renameSync", "rmSync", "unlinkSync", "copyFileSync"] as const)
       .map(name => vi.spyOn(fs, name).mockImplementation(() => { throw Error("Release proof must be read-only"); }));
     try {
-      expect(auditCurrentReleasePackageTransition(root)).toMatchObject({ version: "1.0.13", publicationAuthorized: true, localReplacementAuthorized: false });
+      expect(auditCurrentReleasePackageTransition(history.root)).toMatchObject({ version: "1.0.13", publicationAuthorized: true, localReplacementAuthorized: false });
       for (const writer of writes) expect(writer).not.toHaveBeenCalled();
     } finally { for (const writer of writes) writer.mockRestore(); }
   });
   it("reproduces the separately reviewed manifest as a proposal without changing the pin or any file", () => {
     const writer = vi.spyOn(fs, "writeFileSync");
-    try { expect(proposeModelDisplayNameRelease(root)).toMatchObject({ manifestSha256: reviewedReleaseModelDisplayNameManifestSha256, publicationAuthorized: false, proposalOnly: true }); expect(writer).not.toHaveBeenCalled(); }
+    try { expect(proposeModelDisplayNameRelease(history.root)).toMatchObject({ manifestSha256: reviewedReleaseModelDisplayNameManifestSha256, publicationAuthorized: false, proposalOnly: true }); expect(writer).not.toHaveBeenCalled(); }
     finally { writer.mockRestore(); }
   });
   it("returns exact current package metadata only after its version-only predecessor comparison", () => {
