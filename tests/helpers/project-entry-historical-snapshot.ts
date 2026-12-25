@@ -88,11 +88,41 @@ export function createReviewedModelCompatibilityReleaseMirror(repository: string
 export function attachHistoricalGitObjects(historyRoot: string, repository: string) {
   const owned = fs.realpathSync(historyRoot), temporary = fs.realpathSync(os.tmpdir());
   if (path.dirname(owned) !== temporary || !path.basename(owned).startsWith("xinying-model-compatibility-repair-history-")) throw Error("Only the owned repair-history fixture may receive local Git metadata");
-  const git = path.join(repository, ".git"), objects = path.join(git, "objects");
-  for (const item of [git, objects]) {
-    const stat = fs.lstatSync(item);
-    if (!stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync(item).toLowerCase() !== path.resolve(item).toLowerCase()) throw Error("Ordinary local Git objects are required");
+  const invalid = () => new Error("Ordinary local Git objects are required");
+  const comparable = (value: string) => process.platform === "win32" ? value.toLowerCase() : value;
+  const local = (value: string, base: string) => {
+    if (!value || value !== value.trim() || /[\u0000-\u001f\u007f]/.test(value) || /^[\\/]{2}/.test(value)) throw invalid();
+    const resolved = path.resolve(base, value);
+    if (process.platform === "win32" && (/^[A-Za-z]:[^\\/]/.test(value) || !/^[A-Za-z]:[\\/]/.test(resolved))) throw invalid();
+    return resolved;
+  };
+  const ordinary = (file: string, directory: boolean) => {
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink() || (directory ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1)
+      || comparable(fs.realpathSync(file)) !== comparable(path.resolve(file))) throw invalid();
+    return stat;
+  };
+  const line = (file: string) => {
+    const stat = ordinary(file, false);
+    if (stat.size < 1 || stat.size > 8192) throw invalid();
+    const raw = fs.readFileSync(file), text = raw.toString("utf8"), match = /^([^\r\n]+)(?:\r?\n)?$/.exec(text);
+    if (raw.length > 8192 || !Buffer.from(text).equals(raw) || !match || /[\u0000-\u001f\u007f]/.test(match[1]) || match[1] !== match[1].trim()) throw invalid();
+    return match[1];
+  };
+  const root = local(repository, process.cwd()), git = path.join(root, ".git");
+  ordinary(root, true);
+  let common = git;
+  if (fs.lstatSync(git).isDirectory()) ordinary(git, true);
+  else {
+    const pointer = line(git);
+    if (!pointer.startsWith("gitdir: ")) throw invalid();
+    const admin = local(pointer.slice(8), root); ordinary(admin, true);
+    common = local(line(path.join(admin, "commondir")), admin); ordinary(common, true);
+    const worktrees = path.join(common, "worktrees"); ordinary(worktrees, true);
+    if (comparable(path.dirname(admin)) !== comparable(worktrees)
+      || comparable(local(line(path.join(admin, "gitdir")), admin)) !== comparable(git)) throw invalid();
   }
+  const objects = path.join(common, "objects"); ordinary(objects, true);
   const objectPath = fs.realpathSync(objects).split(path.sep).join("/");
   if (/[\r\n]/.test(objectPath)) throw Error("Ambiguous local Git object path rejected");
   const fixtureGit = path.join(owned, ".git");

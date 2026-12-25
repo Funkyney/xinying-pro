@@ -9,8 +9,11 @@ import { officialModelUpdateReleaseBeforePath, officialModelUpdateReleaseLockPat
   projectOfficialModelUpdateReleasePackages, projectOfficialModelUpdateReleaseRoute, projectOfficialModelUpdateReleaseAttributes,
   readOfficialModelUpdateReleaseSnapshot, proposeOfficialModelUpdateRelease, inspectOfficialModelUpdateReleaseSnapshot,
   verifyOfficialModelUpdateReleaseSnapshot, reviewedOfficialModelUpdateReleaseManifestSha256, reviewedOfficialModelUpdateReleaseBeforeSha256,
+  baseOfficialModelUpdateReleaseSource, atomicSubmissionRepair, atomicSubmissionBeforePath, readAtomicSubmissionBefore,
+  preAtomicReleaseVerifierPath, reviewedAtomicSubmissionBeforeSha256,
 } from "../scripts/qa/release-official-model-update-version-transition-20261224.mjs";
 import { verifyOfficialModelUpdateSourceSnapshot } from "../scripts/qa/official-model-update-source-transition-20261223.mjs";
+import * as preAtomic from "../scripts/qa/release-official-model-update-pre-atomic-20261225.mjs";
 
 const root = path.resolve(import.meta.dirname, ".."), hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 const bytes = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
@@ -26,7 +29,7 @@ const mutateReview = (snapshot: any, mutate: (review: any) => void) => {
 };
 describe("new independent 1.0.15 exact release/security proposal, without rewriting historical gates", () => {
   it("captures original 14 config/route bytes and all 551 canonical/raw source hashes without duplicating assets", () => {
-    expect(before.fixture.source.sourceFiles).toBe(551); expect(before.fixture.source.normalizedInventorySha256).toBe(officialModelUpdateReleaseSource.normalizedInventorySha256);
+    expect(before.fixture.source.sourceFiles).toBe(551); expect(before.fixture.source.normalizedInventorySha256).toBe(baseOfficialModelUpdateReleaseSource.normalizedInventorySha256);
     expect(before.fixture.source.byteExactInventorySha256).toBe("87e6f1f861862daba1290537763d53b6cc7be0f870058aa7837234706136db60");
     expect(Object.keys(before.files)).toHaveLength(8);
     expect(JSON.parse(before.files["package.json"].toString("utf8")).version).toBe("1.0.14");
@@ -122,6 +125,48 @@ describe("new independent 1.0.15 exact release/security proposal, without rewrit
     expect(verifyOfficialModelUpdateSourceSnapshot(inspected.historicalSourceSnapshot)).toMatchObject({ version: "1.0.14", currentSourceFiles: 551, diagnosticSourceFiles: 545, publicationAuthorized: false });
     expect(() => verifyOfficialModelUpdateSourceSnapshot(actual.sourceSnapshot)).toThrow();
   });
+  it("keeps original 8c gate/d4ca approval/85ebd58 CLI bytes immutable and validates only the atomic one-file successor", () => {
+    const sealed = readAtomicSubmissionBefore(actual.atomicBeforeBytes);
+    expect(atomicSubmissionBeforePath).toBe("tests/fixtures/official-generation-atomic-submission-before-20261225.json");
+    expect(hash(fs.readFileSync(path.join(root, preAtomicReleaseVerifierPath)))).toBe("8c76130e9fbbb36ebbcc97363b11b4edfe79a7a048fa7bfde08c79256e52fe21");
+    expect(hash(sealed.files["scripts/qa/release-official-model-update-version-transition-20261224.json"])).toBe("d4cae4ab4d854f65b5874b02a7a7c938b9e50398af63144737ff98e82de4d63b");
+    expect(sealed.fixture.baseCommit).toBe("85ebd58b11a481a58ee6e19647102f638eadda60");
+    expect(hash(sealed.files[atomicSubmissionRepair.path])).toBe("c2997c302771c4fb6352754c281896d03cfb64085c305e27adb6c473b6154fdd");
+    expect(inspected.report).toMatchObject({ atomicAiSubmissionRepairVerified: true, exactAtomicChangedSourcePaths: ["src/cli/director-run.ts"],
+      currentSourceInventorySha256: "c27c2b1106d9ccc395827178c0e73ef1fc09a11e9db11041bf1ee4300d3ae3a7",
+      baseSourceInventorySha256: "3254e904f915354d469f2e2e2d47b8ca97b3caedd460e8767fd3b6b0d157b136",
+      preAtomicReleaseVerified: true, onlyThreeNativeMetadataLiteralsChanged: true, otherSixNativeFixturesUnchanged: true,
+      basePublicationPermissionInherited: false, publicationAuthorized: false, atomicAiSubmissionRepairAuthorized: false });
+    expect(preAtomic.verifyOfficialModelUpdateReleaseSnapshot(inspected.preAtomicReleaseSnapshot)).toMatchObject({ formalReleaseApproved: true,
+      currentSourceInventorySha256: baseOfficialModelUpdateReleaseSource.normalizedInventorySha256 });
+    expect(() => preAtomic.verifyOfficialModelUpdateReleaseSnapshot(actual)).toThrow();
+  });
+  it.each(["atomic-before", "preserved-verifier", "atomic-source", "second-source", "extra-source", "atomic-path", "atomic-before-sha", "atomic-after-sha", "broader-business", "inherited-grant", "native-source", "driver-extra-code", "sixth-fixture-policy"])("does not widen the exact atomic successor: %s", issue => {
+    const candidate: any = structuredClone(actual), append = (value: Uint8Array) => Buffer.concat([value, Buffer.from("\n ")]);
+    const source = candidate.sourceSnapshot.predecessorSnapshot.releaseSnapshot.historicalSnapshot.historicalSnapshot.compatibilitySnapshot.releaseSnapshot.repairSnapshot.sourceBytes;
+    if (issue === "atomic-before") candidate.atomicBeforeBytes = append(candidate.atomicBeforeBytes);
+    if (issue === "preserved-verifier") candidate.baseVerifierBytes = append(candidate.baseVerifierBytes);
+    if (issue === "atomic-source") source[atomicSubmissionRepair.path] = append(source[atomicSubmissionRepair.path]);
+    if (issue === "second-source") source["src/core/service.ts"] = append(source["src/core/service.ts"]);
+    if (issue === "extra-source") source["src/unreviewed.ts"] = Buffer.from("extra");
+    if (issue === "atomic-path") mutateReview(candidate, review => { review.atomicRepair.path = "src/core/service.ts"; });
+    if (issue === "atomic-before-sha") mutateReview(candidate, review => { review.atomicRepair.beforeNormalizedSha256 = hash("other before"); });
+    if (issue === "atomic-after-sha") mutateReview(candidate, review => { review.atomicRepair.afterNormalizedSha256 = hash("other after"); });
+    if (issue === "broader-business") mutateReview(candidate, review => { review.atomicRepair.broaderBusinessChangesAuthorized = true; });
+    if (issue === "inherited-grant") mutateReview(candidate, review => { review.authorization.basePublicationPermissionInherited = true; });
+    if (issue === "native-source") candidate.nativeBytes["scripts/fixtures/model-update-release-native-20261224.cjs"] = append(candidate.nativeBytes["scripts/fixtures/model-update-release-native-20261224.cjs"]);
+    if (issue === "driver-extra-code") candidate.nativeBytes["scripts/verify-official-model-update-release-20261224.mjs"] = append(candidate.nativeBytes["scripts/verify-official-model-update-release-20261224.mjs"]);
+    if (issue === "sixth-fixture-policy") mutateReview(candidate, review => { review.current.nativeVerification["scripts/fixtures/model-update-release-material-library-20261224.cjs"] = hash("unreviewed fixture policy"); });
+    expect(() => inspectOfficialModelUpdateReleaseSnapshot(candidate)).toThrow();
+  });
+  it.each(["source", "gate", "manifest", "driver", "native"])("rejects changed sealed before bytes for %s", issue => {
+    const sealed = JSON.parse(Buffer.from(actual.atomicBeforeBytes).toString("utf8"));
+    const names = { source: atomicSubmissionRepair.path, gate: "scripts/qa/release-official-model-update-version-transition-20261224.mjs",
+      manifest: "scripts/qa/release-official-model-update-version-transition-20261224.json", driver: "scripts/verify-official-model-update-release-20261224.mjs",
+      native: "scripts/fixtures/model-update-release-native-20261224.cjs" };
+    sealed.files[names[issue]].sha256 = hash("forged old evidence");
+    expect(() => readAtomicSubmissionBefore(bytes(sealed))).toThrow();
+  });
   it("does not read or write during in-memory complete proposal verification", () => {
     const read = vi.spyOn(fs, "readFileSync").mockImplementation(() => { throw Error("pure check read"); });
     const write = vi.spyOn(fs, "writeFileSync").mockImplementation(() => { throw Error("pure check write"); });
@@ -165,7 +210,8 @@ describe("new independent 1.0.15 exact release/security proposal, without rewrit
   it("requires separate exact-byte pins rather than treating a generated proposal or local installed candidate as publication approval", () => {
     expect(proposal.proposalOnly).toBe(true); expect(proposal.publicationAuthorized).toBe(false); expect(proposal.localReplacementAuthorized).toBe(false);
     expect(officialModelUpdateReleasePermissions.priorPermissionGrantsInherited).toBe(false);
-    const pinned = /^[a-f0-9]{64}$/.test(reviewedOfficialModelUpdateReleaseManifestSha256) && /^[a-f0-9]{64}$/.test(reviewedOfficialModelUpdateReleaseBeforeSha256);
+    const pinned = /^[a-f0-9]{64}$/.test(reviewedOfficialModelUpdateReleaseManifestSha256) && /^[a-f0-9]{64}$/.test(reviewedOfficialModelUpdateReleaseBeforeSha256)
+      && /^[a-f0-9]{64}$/.test(reviewedAtomicSubmissionBeforeSha256);
     if (!pinned) expect(() => verifyOfficialModelUpdateReleaseSnapshot(actual)).toThrow(/not pinned/);
     else expect(verifyOfficialModelUpdateReleaseSnapshot(readOfficialModelUpdateReleaseSnapshot(root))).toMatchObject({ formalReleaseApproved: true, publicationAuthorized: true, localReplacementAuthorized: false });
     expect(officialModelUpdateReleaseReviewPath).toBe("scripts/qa/release-official-model-update-version-transition-20261224.json");

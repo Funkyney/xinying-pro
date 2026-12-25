@@ -45,7 +45,7 @@ const packageReport = (arch: string) => ({ ok: true, kind: "official-model-updat
 describe("portable 1.0.15 native proposal, no app/build/publish execution", () => {
   it("locks production15, exact runtime43.9.2 and the complete reviewed business inventory", () => {
     expect([expectedReleaseVersion, expectedElectronVersion, expectedBusinessSourceFiles, expectedBusinessSourceSha256]).toEqual([
-      "1.0.15", "43.9.2", 551, "3254e904f915354d469f2e2e2d47b8ca97b3caedd460e8767fd3b6b0d157b136"]);
+      "1.0.15", "43.9.2", 551, "c27c2b1106d9ccc395827178c0e73ef1fc09a11e9db11041bf1ee4300d3ae3a7"]);
     expect(assertPortableReleaseApproval(release())).toEqual(release());
     expect(() => assertPortablePackageIdentity({ version: "1.0.15", name: "xinying-director", main: "dist-electron/main/main.js" })).not.toThrow();
     for (const value of [{ version: "1.0.14" }, { xinyingLocalPreview: "pure-mcp-local-v1" }, { main: "fixture.js" }])

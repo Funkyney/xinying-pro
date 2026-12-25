@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "kind": "reviewed-official-model-protocol-update-release-20261224",
+  "kind": "reviewed-official-model-atomic-submission-release-20261225",
   "version": "1.0.15",
   "authorization": {
     "publicationAuthorized": true,
@@ -11,12 +11,13 @@
     "dependencySecurityPatchAuthorized": true,
     "currentResidualAuditPolicyReviewAuthorized": true,
     "credentialsOrProfileAccessAuthorized": false,
-    "generationOrUploadAuthorized": false
+    "generationOrUploadAuthorized": false,
+    "atomicAiSubmissionRepairAuthorized": true,
+    "basePublicationPermissionInherited": false
   },
   "source": {
     "sourceFiles": 551,
-    "normalizedInventorySha256": "3254e904f915354d469f2e2e2d47b8ca97b3caedd460e8767fd3b6b0d157b136",
-    "byteExactInventorySha256": "87e6f1f861862daba1290537763d53b6cc7be0f870058aa7837234706136db60"
+    "normalizedInventorySha256": "c27c2b1106d9ccc395827178c0e73ef1fc09a11e9db11041bf1ee4300d3ae3a7"
   },
   "sourceOnlyProof": {
     "verifier": {
@@ -181,10 +182,83 @@
       "scripts/fixtures/model-update-release-material-library-20261224.cjs": "ed187e0a52b09194674c2413d13862db1e881e99d4407b22d6bd6179c0eab832",
       "scripts/fixtures/model-update-release-model-compatibility-20261224.cjs": "856ad93b0243d2d99961f9c1ca7bea29b0e461d7e2b61c225fd09d9f032c871b",
       "scripts/fixtures/model-update-release-model-display-name-20261224.cjs": "303e4e8777c0390a6e42474374b10a59376235924f8ab5058d1984b720074d8a",
-      "scripts/fixtures/model-update-release-native-20261224.cjs": "84c2e9ff4f1ef3e877f7f41014d8e24d73e42b254502d15fcfb7aebf43d5c0e9",
+      "scripts/fixtures/model-update-release-native-20261224.cjs": "ab41aee6eed13df4365ddb9d3caa6b8781aa104186c99c22887e35f41e892aa6",
       "scripts/fixtures/model-update-release-video-authorization-legacy-20261224.cjs": "0465994ae0b68930d227e1e15930accd25a59da09ca63d48e1bf1c034c63f1a5",
       "scripts/fixtures/model-update-release-video-reference-20261224.cjs": "fb50c56c0aea89898df177402e25d9be5df28165ddd25be888f50eddcf29fea4",
-      "scripts/verify-official-model-update-release-20261224.mjs": "8dd2ac34401b513917a90972051070afef0b0d39d664012122806775a826f316"
+      "scripts/verify-official-model-update-release-20261224.mjs": "5d16bedbbe3c36b6445ccd6806ff3178ef73dd23bb7c1b893b6b7c6953950aac"
     }
+  },
+  "baseRelease": {
+    "commit": "85ebd58b11a481a58ee6e19647102f638eadda60",
+    "verifier": {
+      "path": "scripts/qa/release-official-model-update-pre-atomic-20261225.mjs",
+      "sha256": "8c76130e9fbbb36ebbcc97363b11b4edfe79a7a048fa7bfde08c79256e52fe21"
+    },
+    "manifest": {
+      "originalPath": "scripts/qa/release-official-model-update-version-transition-20261224.json",
+      "sha256": "d4cae4ab4d854f65b5874b02a7a7c938b9e50398af63144737ff98e82de4d63b"
+    },
+    "beforeFixture": {
+      "path": "tests/fixtures/official-model-update-release-before-20261224.json",
+      "sha256": "257591e4b3eba355a500d60e6c8c691365f9dff301a71fae0e5515b894bffa12"
+    },
+    "publicationPermissionInherited": false,
+    "localCandidatePermissionInherited": false
+  },
+  "atomicBeforeFixture": {
+    "path": "tests/fixtures/official-generation-atomic-submission-before-20261225.json",
+    "sha256": "9da18956f82959480b2b913e73a914474c8336f0fa7ad76f59c4ca7a21b81939"
+  },
+  "atomicRepair": {
+    "path": "src/cli/director-run.ts",
+    "beforeNormalizedSha256": "c2997c302771c4fb6352754c281896d03cfb64085c305e27adb6c473b6154fdd",
+    "afterNormalizedSha256": "74024f7ecb3f61a20a7e694fee040655c5b6dace3b991e1b9c23b647002c85d2",
+    "changedSourcePaths": [
+      "src/cli/director-run.ts"
+    ],
+    "addedSourcePaths": [],
+    "removedSourcePaths": [],
+    "atomicJobAndAiReceiptLinkRequired": true,
+    "broaderBusinessChangesAuthorized": false
+  },
+  "nativeMetadata": {
+    "changedPaths": [
+      "scripts/fixtures/model-update-release-native-20261224.cjs",
+      "scripts/verify-official-model-update-release-20261224.mjs"
+    ],
+    "sourceHashBefore": "3254e904f915354d469f2e2e2d47b8ca97b3caedd460e8767fd3b6b0d157b136",
+    "sourceHashAfter": "c27c2b1106d9ccc395827178c0e73ef1fc09a11e9db11041bf1ee4300d3ae3a7",
+    "nativeFixture": {
+      "path": "scripts/fixtures/model-update-release-native-20261224.cjs",
+      "beforeSha256": "84c2e9ff4f1ef3e877f7f41014d8e24d73e42b254502d15fcfb7aebf43d5c0e9",
+      "afterSha256": "ab41aee6eed13df4365ddb9d3caa6b8781aa104186c99c22887e35f41e892aa6",
+      "inverse": [
+        {
+          "current": "sourceInventorySha256 = \"c27c2b1106d9ccc395827178c0e73ef1fc09a11e9db11041bf1ee4300d3ae3a7\"",
+          "previous": "sourceInventorySha256 = \"3254e904f915354d469f2e2e2d47b8ca97b3caedd460e8767fd3b6b0d157b136\"",
+          "count": 1
+        }
+      ]
+    },
+    "driver": {
+      "path": "scripts/verify-official-model-update-release-20261224.mjs",
+      "beforeSha256": "8dd2ac34401b513917a90972051070afef0b0d39d664012122806775a826f316",
+      "afterSha256": "5d16bedbbe3c36b6445ccd6806ff3178ef73dd23bb7c1b893b6b7c6953950aac",
+      "nativeFixturePin": "ab41aee6eed13df4365ddb9d3caa6b8781aa104186c99c22887e35f41e892aa6",
+      "inverse": [
+        {
+          "current": "export const expectedBusinessSourceSha256 = \"c27c2b1106d9ccc395827178c0e73ef1fc09a11e9db11041bf1ee4300d3ae3a7\";",
+          "previous": "export const expectedBusinessSourceSha256 = \"3254e904f915354d469f2e2e2d47b8ca97b3caedd460e8767fd3b6b0d157b136\";",
+          "count": 1
+        },
+        {
+          "current": "  \"scripts/fixtures/model-update-release-native-20261224.cjs\": \"ab41aee6eed13df4365ddb9d3caa6b8781aa104186c99c22887e35f41e892aa6\"",
+          "previous": "  \"scripts/fixtures/model-update-release-native-20261224.cjs\": \"84c2e9ff4f1ef3e877f7f41014d8e24d73e42b254502d15fcfb7aebf43d5c0e9\"",
+          "count": 1
+        }
+      ]
+    },
+    "onlySourceHashAndOneNativePinChanged": true,
+    "otherSixNativeFixturesUnchanged": true
   }
 }

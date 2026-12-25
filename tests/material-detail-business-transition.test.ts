@@ -24,10 +24,14 @@ const evidenceNames = Object.keys(snapshot.evidenceBytes);
 const sha = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 const make = () => ({ manifestBytes: snapshot.manifestBytes, beforeBytes: snapshot.beforeBytes,
   sourceBytes: { ...snapshot.sourceBytes } as Record<string, Buffer>, evidenceBytes: { ...snapshot.evidenceBytes } as Record<string, Buffer> });
+// Preparing the fully verified successor is shared fixture work. Keep the
+// historical gate assertion (including its separate live-disk rejection) timed.
+let successorSnapshot: ReturnType<typeof readReviewedVideoReferencePermissionSnapshot>;
+beforeAll(() => { successorSnapshot = readReviewedVideoReferencePermissionSnapshot(currentRepository); });
 
 describe("independent historical material-detail repair source proof, not successor publication approval", () => {
   it("does not accept the model-compatibility successor as the frozen material-detail source", () => {
-    expect(verifyVideoReferencePermissionBusinessSnapshot(readReviewedVideoReferencePermissionSnapshot(currentRepository))).toMatchObject({ repairOnly: true,
+    expect(verifyVideoReferencePermissionBusinessSnapshot(successorSnapshot)).toMatchObject({ repairOnly: true,
       installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
     expect(() => auditMaterialDetailBusinessTransition(currentRepository)).toThrow(/Complete material-detail src inventory differs/);
   });

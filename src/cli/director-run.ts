@@ -33,8 +33,8 @@ export interface DirectorRunOptions {
   /** Synchronous guards run again after awaits, immediately before mutations. */
   beforeMutation?: () => void;
   onPrepared?: (preparation: DirectorRunPreparation) => void;
-  /** App-owned local preparation and its durable cache receipt commit together. */
-  preparationTransaction?: (prepare: () => DirectorRunPreparation) => DirectorRunPreparation;
+  /** App-owned preparation/queue writes and their durable ownership commit together. */
+  preparationTransaction?: <T>(prepare: () => T) => T;
   onProgress?: (stage: "preparing" | "authorizing" | "submitting", jobs: Job[]) => void;
 }
 
@@ -177,8 +177,8 @@ async function executeDirectorManifest(
   const startedAt = Date.now();
   const deadline = startedAt + options.timeoutMs;
   const guard = () => { options.signal?.throwIfAborted(); options.beforeMutation?.(); };
-  const finish = async (batch: GenerationBatch, summary: DirectorBatchApproval["summary"]) => {
-    options.onProgress?.("submitting", batch.jobs);
+  const finish = async (batch: GenerationBatch, summary: DirectorBatchApproval["summary"], announced = false) => {
+    if (!announced) options.onProgress?.("submitting", batch.jobs);
     const generationJobs = await waitForJobs(service, batch.jobs.map(job => job.id), new Set<JobStatus>(["running", "completed"]),
       deadline, "generation", options.sleep, options.signal);
     return { success: true, successBoundary: "heart-generating", requestId: options.requestId ?? null, deduplicated: batch.deduplicated,
@@ -309,7 +309,15 @@ async function executeDirectorManifest(
     },
   };
   const approval = options.requestId ? { inputDigest: directorManifestDigest(manifest, count), snapshotDigest: manualSnapshotDigest(preparation.preview), summary } : undefined;
+  const enqueue = () => {
+    guard();
+    const batch = service.submitGenerationBatch(routedManifest.projectId, count, options.requestId, routedManifest.execution, approval);
+    // Bind AI ownership in the same writer transaction as its queued jobs,
+    // before asynchronous media-copy cleanup can yield to the worker.
+    options.onProgress?.("submitting", batch.jobs);
+    return batch;
+  };
   const batch = await service.prepareMedia(service.listReferences(routedManifest.projectId).map(item => item.filePath), count,
-    () => { guard(); return service.submitGenerationBatch(routedManifest.projectId, count, options.requestId, routedManifest.execution, approval); }, guard);
-  return finish(batch, summary);
+    () => options.preparationTransaction ? options.preparationTransaction(enqueue) : enqueue(), guard);
+  return finish(batch, summary, true);
 }

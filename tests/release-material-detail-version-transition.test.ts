@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { auditCurrentReleasePackageTransition, authorizedMaterialDetailReleaseVersion,
   projectMaterialDetailReleaseVersionPackages, projectReviewedMaterialDetailReleasePackages,
   releaseMaterialDetailVersionTransitionPath, reviewedReleaseMaterialDetailManifestSha256,
@@ -35,10 +35,14 @@ const check = (bytes = packages(), review = manifestBytes) => verifyReleaseMater
   previousBytes, libraryBytes, patchBytes, securityBytes, semverBytes, beforeBytes);
 const routingPaths = [manifest.releaseRouting.previousGuard.path, manifest.releaseRouting.adapterGuard.path, ...Object.keys(manifest.releaseRouting.hooks)];
 const routing = (): Record<string, Buffer> => Object.fromEntries(routingPaths.map(name => [name, read(name)]));
+// Full successor verification prepares immutable historical test input once;
+// the actual predecessor-policy and live-disk assertions remain in the case.
+let successorSnapshot: ReturnType<typeof readReviewedVideoReferencePermissionSnapshot>;
+beforeAll(() => { successorSnapshot = readReviewedVideoReferencePermissionSnapshot(currentRepository); });
 
 describe("separately authorized exact 1.0.10 material-detail publication", () => {
   it("does not lend its historical publication rights to the model-compatibility successor", () => {
-    expect(verifyVideoReferencePermissionBusinessSnapshot(readReviewedVideoReferencePermissionSnapshot(currentRepository))).toMatchObject({ repairOnly: true,
+    expect(verifyVideoReferencePermissionBusinessSnapshot(successorSnapshot)).toMatchObject({ repairOnly: true,
       installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
     expect(() => auditCurrentReleasePackageTransition(currentRepository)).toThrow(/Complete material-detail src inventory differs/);
   });

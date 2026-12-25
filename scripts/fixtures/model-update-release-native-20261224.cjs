@@ -20,7 +20,7 @@ let database, worker;
   assert.equal(process.versions.electron, "43.9.2"); assert(["win32", "darwin"].includes(expectedPlatform));
   assert.equal(process.platform, expectedPlatform); assert.equal(process.arch, expectedArch);
   assert(expectedPlatform === "win32" ? expectedArch === "x64" : ["x64", "arm64"].includes(expectedArch));
-  const sourceBaselineVersion = "1.0.14", sourceInventorySha256 = "3254e904f915354d469f2e2e2d47b8ca97b3caedd460e8767fd3b6b0d157b136";
+  const sourceBaselineVersion = "1.0.14", sourceInventorySha256 = "c27c2b1106d9ccc395827178c0e73ef1fc09a11e9db11041bf1ee4300d3ae3a7";
   assert(path.isAbsolute(archive) && path.isAbsolute(temporary)); assert.equal(path.basename(archive), "app.asar");
   const realpath = fs.realpathSync.native ?? fs.realpathSync, isolatedRoot = realpath(temporary), candidateRoot = process.platform === "win32" ? path.dirname(path.dirname(archive)) : path.dirname(path.dirname(path.dirname(archive)));
   assert.equal(realpath(process.cwd()), isolatedRoot); assert.match(path.basename(isolatedRoot), /^xinying-model-update-release-/);

@@ -57,6 +57,22 @@ describe("JobWorker", () => {
       async close() { worker.stop(); await worker.drain(); await runs.shutdown(); plans.workbench.close(); } };
   }
 
+  function holdGenerationMediaCleanup() {
+    let entered!: () => void, release!: () => void, held = false;
+    const reached = new Promise<void>(resolve => { entered = resolve; });
+    const released = new Promise<void>(resolve => { release = resolve; });
+    const remove = fs.promises.rmdir.bind(fs.promises);
+    const cleanup = vi.spyOn(fs.promises, "rmdir").mockImplementation(async (directory, options) => {
+      const candidate = path.resolve(String(directory)), relative = path.relative(tempDir, candidate);
+      if (!held && !relative.startsWith("..") && !path.isAbsolute(relative) && path.basename(candidate).startsWith(".media-prepare-")
+        && service.listJobsByKind("generation").length) {
+        held = true; entered(); await released;
+      }
+      return remove(directory, options);
+    });
+    return { reached, release, restore: () => cleanup.mockRestore() };
+  }
+
   beforeEach(() => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-worker-test-"));
     const paths = createAppPaths(tempDir);
@@ -669,13 +685,18 @@ describe("JobWorker", () => {
   it.each(["revoked", "restarted"] as const)("retains the real AI permission error for an independent %s first take", async change => {
     const dispatch = vi.fn(async (): Promise<AdapterOutcome> => { throw Error("No upload or submit is permitted"); });
     const h = aiBatchDriver(dispatch, 1); h.controls.waitOnly = true;
+    const cleanup = holdGenerationMediaCleanup();
     let restarted: AiGenerationSubmissionService | undefined;
     try {
-      h.runs.start(h.conversationId, h.plan.revision, true);
+      const submission = h.runs.start(h.conversationId, h.plan.revision, true);
+      await cleanup.reached;
       await vi.waitFor(() => expect(service.listJobsByKind("generation")).toHaveLength(1));
+      const queued = service.listJobsByKind("generation")[0];
+      expect(h.store.submissionsForJob(queued.id).map(owner => owner.submission.id)).toEqual([submission.id]);
       let worker = h.worker;
       if (change === "revoked") h.workspace.grant(h.conversationId, { ...h.store.getConversation(h.conversationId).workspace!, platformUpload: false });
       else {
+        cleanup.release();
         await h.runs.shutdown();
         restarted = new AiGenerationSubmissionService(h.store, h.workspace, h.plans, service, h.options);
         worker = new JobWorker(service, h.official, job => restarted!.assertJobAllowed(job));
@@ -685,7 +706,37 @@ describe("JobWorker", () => {
       expect(job).toMatchObject({ status: "needs-human", errorCode: "AI_SUBMISSION_PERMISSION_CHANGED", submittedAt: null, platformTaskId: null });
       expect(job.errorMessage).toContain(change === "revoked" ? "心影上传权限" : "APP 已重启");
       expect(dispatch).not.toHaveBeenCalled(); expect(h.official.submitIfSupported).not.toHaveBeenCalled();
-    } finally { await restarted?.shutdown(); await h.close(); }
+    } finally { cleanup.release(); cleanup.restore(); await restarted?.shutdown(); await h.close(); }
+  });
+
+  it("commits AI ownership before the cleanup-window worker wake and submits a permitted first take only once", async () => {
+    const accepted = officialExecutor(), h = aiBatchDriver(accepted.submitIfSupported, 1); h.controls.waitOnly = true;
+    const cleanup = holdGenerationMediaCleanup(), links = vi.spyOn(h.store, "linkSubmissionJobs");
+    const observedOwners: number[] = [];
+    const unsubscribe = service.onJobsChanged(ids => {
+      for (const id of ids) {
+        const job = service.getJob(id);
+        if (job.kind === "generation") observedOwners.push(h.store.submissionsForJob(id).length);
+      }
+    });
+    try {
+      const submission = h.runs.start(h.conversationId, h.plan.revision, true);
+      await cleanup.reached;
+      const queued = service.listJobsByKind("generation")[0];
+      expect(queued).toMatchObject({ status: "queued", submittedAt: null });
+      expect(h.store.submissionsForJob(queued.id).map(owner => owner.submission.id)).toEqual([submission.id]);
+      h.worker.start();
+      await vi.waitFor(() => expect(service.getJob(queued.id).status).toBe("running"));
+      await h.worker.drain();
+      expect(h.official.submitIfSupported).toHaveBeenCalledOnce(); expect(accepted.submitIfSupported).toHaveBeenCalledOnce();
+      expect(observedOwners.length).toBeGreaterThan(0); expect(observedOwners.every(count => count === 1)).toBe(true);
+      cleanup.release();
+      await h.runs.drain();
+      expect(h.runs.latest(h.conversationId)).toMatchObject({ id: submission.id, status: "submitted", successBoundary: "heart-generating" });
+      expect(links.mock.calls.filter(([, ids]) => ids.includes(queued.id))).toHaveLength(1);
+      expect(h.official.submitIfSupported).toHaveBeenCalledOnce();
+      expect(h.official.submitPortraitReview).not.toHaveBeenCalled(); expect(h.official.inspect).not.toHaveBeenCalled();
+    } finally { unsubscribe(); cleanup.release(); cleanup.restore(); links.mockRestore(); await h.close(); }
   });
 
   it("still checks a later take's current permission when its predecessor has a valid receipt", async () => {

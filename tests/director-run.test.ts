@@ -87,6 +87,7 @@ describe("director run", () => {
       requestId: "codex-same-request",
       timeoutMs: 10_000,
       ensureAppReady: async () => ({ ready: true }),
+      onProgress: vi.fn(),
       sleep: async () => {
         service.listJobsByKind("generation").forEach((job) => service.updateJob(job.id, {
           status: "running",
@@ -102,7 +103,35 @@ describe("director run", () => {
     expect(second.deduplicated).toBe(true);
     expect(second.batch.jobs[0].id).toBe(first.batch.jobs[0].id);
     expect(service.listJobsByKind("generation")).toHaveLength(1);
+    expect(options.onProgress.mock.calls.filter(([stage]) => stage === "submitting")).toHaveLength(2);
     database.close();
+  });
+
+  it("rolls back an unowned generation batch before queue observers can see it when the ownership commit fails", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-director-run-owner-rollback-"));
+    temporaryDirectories.push(directory);
+    const paths = createAppPaths(directory), database = new XinyingDatabase(paths.databasePath), service = new XinyingService(database, paths);
+    const project = service.createProject({ name: "原子授权入队", prompt: "占位", mode: "text-to-video", platformWorkspaceId: "workspace-team",
+      platformProjectId: "platform-project", platformUrl: "https://blueaivideo.com/avpAgent?projectId=platform-project&sessionId=test-session" });
+    const manifest: DirectorManifest = { version: 1, projectId: project.id, prompt: "固定机位", count: 1, replaceMaterials: true,
+      settings: { mode: "text-to-video" }, materials: [] };
+    const observed = vi.fn(), unsubscribe = service.onJobsChanged(observed), sleep = vi.fn(async () => undefined);
+    const ownership = vi.fn(() => {
+      expect(database.db.inTransaction).toBe(true);
+      expect(service.listJobsByKind("generation")).toHaveLength(1);
+      throw Error("Synthetic ownership persistence failure");
+    });
+    try {
+      await expect(runDirectorManifest(service, manifest, { requestId: "atomic-owner-failure", timeoutMs: 2_000,
+        ensureAppReady: async () => ({ ready: true }), sleep, preparationTransaction: prepare => database.transaction(prepare),
+        onProgress: (stage) => { if (stage === "submitting") ownership(); },
+      })).rejects.toThrow("Synthetic ownership persistence failure");
+      await Promise.resolve();
+      expect(ownership).toHaveBeenCalledOnce(); expect(sleep).not.toHaveBeenCalled();
+      expect(service.listJobsByKind("generation")).toHaveLength(0);
+      expect(service.generationBatchForRequest("atomic-owner-failure")).toBeNull();
+      expect(observed).not.toHaveBeenCalled();
+    } finally { unsubscribe(); database.close(); }
   });
 
   it("resumes an interrupted authorization and continues through generation without user intervention", async () => {

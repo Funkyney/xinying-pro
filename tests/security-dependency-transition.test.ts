@@ -78,6 +78,11 @@ const repository = path.resolve(import.meta.dirname, "..");
 // These are tests of the unchanged historical 1.0.6 security stage. First prove
 // the exact 1.0.8 packages and reverse their independently reviewed version step,
 // then reverse the unchanged 1.0.7 step. Never update any historical hashes.
+// As with the owned historical mirrors, construct the complete current-release
+// history during module fixture setup. It must verify successfully before any
+// case is collected; the security-stage verification and all mutation/read-only
+// assertions below still execute under their original test/hook timeouts.
+const reviewed107PackageBytes = readReviewed107Packages(repository);
 let reviewedCurrentBytes: Readonly<Record<string, Buffer>>;
 // Pure byte-mutation cases share only a fully verified, private baseline.
 // Every invocation owns independent buffers; no case can mutate another's
@@ -88,7 +93,7 @@ const bytesSha = (value: Uint8Array) => createHash("sha256").update(value).diges
 
 describe("pinned third-stage security dependency release approval", () => {
   beforeAll(() => {
-    const bytes = projectReleasePatchVersionPackages(readReviewed107Packages(repository)).packageBytes;
+    const bytes = projectReleasePatchVersionPackages(reviewed107PackageBytes).packageBytes;
     verifySecurityDependencyTransition(bytes, manifestBytes());
     reviewedCurrentBytes = Object.freeze(Object.fromEntries(Object.entries(bytes).map(([name, value]) => [name, Buffer.from(value)])));
   });

@@ -11,7 +11,7 @@ import * as asar from "@electron/asar";
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const expectedReleaseVersion = "1.0.15", expectedElectronVersion = "43.9.2";
 export const expectedBusinessSourceFiles = 551;
-export const expectedBusinessSourceSha256 = "3254e904f915354d469f2e2e2d47b8ca97b3caedd460e8767fd3b6b0d157b136";
+export const expectedBusinessSourceSha256 = "c27c2b1106d9ccc395827178c0e73ef1fc09a11e9db11041bf1ee4300d3ae3a7";
 export const embeddedDeclarationsSha256 = "bc7418f1cd97a8b9ef446381d711a5a433d803a6d99e33fa0e014a40d8559304";
 // Exact fixtures independently reviewed before these pins were approved.
 // No old local candidate or historical publication approval is inherited.
@@ -22,7 +22,7 @@ export const reviewedPortableReleaseFixtureSha256 = Object.freeze({
   "scripts/fixtures/model-update-release-model-compatibility-20261224.cjs": "856ad93b0243d2d99961f9c1ca7bea29b0e461d7e2b61c225fd09d9f032c871b",
   "scripts/fixtures/model-update-release-model-display-name-20261224.cjs": "303e4e8777c0390a6e42474374b10a59376235924f8ab5058d1984b720074d8a",
   "scripts/fixtures/model-update-release-video-authorization-legacy-20261224.cjs": "0465994ae0b68930d227e1e15930accd25a59da09ca63d48e1bf1c034c63f1a5",
-  "scripts/fixtures/model-update-release-native-20261224.cjs": "84c2e9ff4f1ef3e877f7f41014d8e24d73e42b254502d15fcfb7aebf43d5c0e9",
+  "scripts/fixtures/model-update-release-native-20261224.cjs": "ab41aee6eed13df4365ddb9d3caa6b8781aa104186c99c22887e35f41e892aa6",
 });
 export const portableHistoricalFixtureParents = Object.freeze({
   "scripts/fixtures/model-update-release-material-detail-20261224.cjs": { path: "scripts/fixtures/video-authorization-legacy-material-detail-release-20261220.cjs", sha256: "58602241e232e08b34d1d4a967d6ad3087051bef9a9c16065a22430aea7f161f" },
