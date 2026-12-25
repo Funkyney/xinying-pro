@@ -5,6 +5,7 @@ import type { GenerationCapabilities, GenerationOptions, ProjectMode } from "../
 import { generationOptions } from "../../shared/generation-options";
 import { modelProfile, type GenerationModelControl } from "../../shared/model-profiles";
 import { useGenerationModels } from "../generation-model-store";
+import { isKling45DraftVariant } from "../../shared/draft-upgrade";
 
 export function AdvancedGenerationControls({ value, onChange, showInspiration = true, defaultsOnly = false }: {
   value: GenerationOptions & { modelName?: string; mode?: ProjectMode; networkEnabled?: boolean; audioEnabled?: boolean };
@@ -33,11 +34,13 @@ export function AdvancedGenerationControls({ value, onChange, showInspiration = 
   // sync. Live account-specific capability flags always take precedence.
   const unavailable = { autoPortraitAudit: false, promptOptimizer: false, draftMode: false, smartBalance: false, inspiration: false };
   const liveModel = capabilities?.models.find((item) => item.name === value.modelName);
+  const klingDraft = isKling45DraftVariant(profile?.officialModelVariant);
   const model = capabilities ? liveModel ?? unavailable
     : (/^Seedance 2\.(?:0|5)\s/.test(value.modelName ?? "") ? {
       autoPortraitAudit: true, promptOptimizer: false, draftMode: value.modelName?.includes("Seedance 2.5") === true,
       smartBalance: true, inspiration: true,
-    } : modelProfile(value.modelName)?.outputKind === "image" ? { autoPortraitAudit: false, promptOptimizer: false, draftMode: false, smartBalance: false, inspiration: false } : undefined);
+    } : klingDraft ? { autoPortraitAudit: false, promptOptimizer: false, draftMode: true, smartBalance: false, inspiration: false }
+      : modelProfile(value.modelName)?.outputKind === "image" ? { autoPortraitAudit: false, promptOptimizer: false, draftMode: false, smartBalance: false, inspiration: false } : undefined);
   const switches = [
     { key: "autoPortraitAudit", label: "自动图片人像审核", note: "图片直接交由心影自动审核，不再单独上传授权。含人物视频使用独立授权流程；官方能力未确认时停止，不改走网页。" },
     { key: "promptOptimizer", label: "提示词优化", note: "由心影自动润色提示词；需要严格执行定稿提示词时请关闭。" },
@@ -82,7 +85,7 @@ export function AdvancedGenerationControls({ value, onChange, showInspiration = 
     {switches.filter(({ key }) => mode !== "image-generation"
       || (key === "promptOptimizer" || key === "autoPortraitAudit") && (liveModel?.[key] === true || profile?.controlSupport?.[key] === false)
       || key !== "autoPortraitAudit" && options[key]).map(({ key, label, note }) => <label className="switch-row" key={key}>
-      <div><strong>{label}</strong><span>{note}{model?.[key] === false ? " 当前账号/模型暂不支持。" : ""}</span></div>
+      <div><strong>{label}</strong><span>{key === "draftMode" && klingDraft ? "先生成 480P MP4 样片，有效且成功的样片可在结果库转为 1080p 正式片；可灵 4.5 不提供 4K 转正。" : note}{model?.[key] === false ? " 当前账号/模型暂不支持。" : ""}</span></div>
       <ProductSwitch type="checkbox" checked={options[key]} disabled={profile?.controlSupport?.[key as GenerationModelControl] === false || (model?.[key] === false && !options[key]) || key === "smartBalance" && options.draftMode} onChange={(event) => onChange({ [key]: event.target.checked, ...(key === "draftMode" && event.target.checked ? { resolution: "480p", videoFormat: "mp4" as const, smartBalance: false } : {}) })} />
     </label>)}
     {options.autoPortraitAudit && (mode !== "image-generation" || liveModel?.autoPortraitAudit === true) && <p className="muted-text">官方实验功能，审核可能失败且增加处理时间；请勿传入真人形象 IP。角色库满 300 项时，心影会自动删除最旧素材。开启视为同意<a href="https://bluefocus.feishu.cn/docx/FB2JdsKJbo1XzoxKzI6cTetGn8e" target="_blank" rel="noreferrer">《虚拟人像素材合规承诺与授权确认书》</a>。</p>}

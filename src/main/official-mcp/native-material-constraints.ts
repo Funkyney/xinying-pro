@@ -13,6 +13,7 @@ import type { OfficialMaterial } from "./plan";
 import type { JsonObject } from "./transport";
 import { resolveOfficialMaterialDetail } from "./uploaded-material";
 import { officialPortraitAssetProtocol, verifiedOfficialPortraitAssetKind } from "./portrait-generation";
+import { officialAudioOnlyReferenceFailure, officialRouteAudioDurationFailure } from "./video-reference-policy";
 
 export interface NativeMaterialMetadata {
   kind?: "image" | "video" | "audio";
@@ -232,7 +233,8 @@ export function metadataFailure(metadata: NativeMaterialMetadata | undefined, va
  * Remote material values require trusted metadata supplied by the service; this
  * layer never fabricates dimensions from filenames, URLs or request defaults. */
 export async function assertNativeMaterialConstraints(materials: OfficialMaterial[], model: JsonObject | undefined, guard: () => void,
-  reader: NativeMaterialReader = media, cloudMetadata?: ReadonlyMap<OfficialMaterial, NativeMaterialMetadata>): Promise<NativeMaterialConstraintReport> {
+  reader: NativeMaterialReader = media, cloudMetadata?: ReadonlyMap<OfficialMaterial, NativeMaterialMetadata>,
+  protocol?: { apiCode: "generation_submit" | "t2v_session_task_create" }): Promise<NativeMaterialConstraintReport> {
   guard();
   if (!model) throw bad("官方模型素材契约未确认");
   const adaptationFailure = officialModelAdaptationFailure(model, true);
@@ -242,6 +244,8 @@ export async function assertNativeMaterialConstraints(materials: OfficialMateria
   if (!record(input)) throw bad("官方模型未唯一声明素材输入约束");
   const slotFailure = officialMaterialContractFailure(model.agent_schema?.input_slots, materials);
   if (slotFailure) throw bad(slotFailure);
+  const audioOnlyFailure = officialAudioOnlyReferenceFailure(model, materials);
+  if (audioOnlyFailure) throw bad(audioOnlyFailure);
   const counts = new Map<string, number>();
   for (const material of materials) counts.set(material.slot, (counts.get(material.slot) ?? 0) + 1);
   for (const slot of ["image", "video", "audio", "firstFrame", "tailFrame"] as const) {
@@ -318,6 +322,10 @@ export async function assertNativeMaterialConstraints(materials: OfficialMateria
     for (const field of ["limitTotalDuration", "maxTotalDuration"] as const) {
       const cap = input[`${slot}Validation`]?.[field];
       if (cap != null && total > cap) throw bad(`${slot === "video" ? "视频" : "音频"}参考总时长 ${total} 秒超过官方 ${cap} 秒限制`);
+    }
+    if (slot === "audio") {
+      const routeFailure = officialRouteAudioDurationFailure(model, protocol?.apiCode, total);
+      if (routeFailure) throw bad(routeFailure);
     }
   }
   guard();

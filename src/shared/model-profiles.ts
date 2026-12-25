@@ -26,6 +26,8 @@ export interface XinyingModelProfile {
   /** Exact signed values declared by the official API; never aliases of 0. */
   specialDurations?: number[];
   officialModelVariant?: string;
+  /** Directory hint only; execution re-fetches the exact current route. */
+  officialApiCode?: "generation_submit";
   officialTaskType?: string;
   catalogCategory?: string;
   /** Aspect menu used by first-frame modes, not a union with text-only values. */
@@ -168,7 +170,7 @@ function validImageConstraints(value: ImageGenerationConstraints | undefined, su
   const range = (items: unknown) => Array.isArray(items) && items.length === 2 && items.every(item => item === null || typeof item === "number" && Number.isFinite(item) && item > 0 && item <= 100_000)
     && (items[0] === null || items[1] === null || items[0] <= items[1]);
   return list(value.formats, value.maxReferences === 0) && list(value.aspectRatios, supported?.aspect === false) && list(value.resolutions, supported?.resolution === false)
-    && Array.isArray(value.backgrounds) && value.backgrounds.length <= 2 && value.backgrounds.every(item => item === "opaque" || item === "transparent")
+    && Array.isArray(value.backgrounds) && value.backgrounds.length <= 3 && value.backgrounds.every(item => item === "auto" || item === "opaque" || item === "transparent")
     && (value.shortSide === undefined || range(value.shortSide)) && (value.longSide === undefined || range(value.longSide))
     && (value.minAspectRatio === undefined || Number.isFinite(value.minAspectRatio) && value.minAspectRatio > 0)
     && (value.maxAspectRatio === undefined || Number.isFinite(value.maxAspectRatio) && value.maxAspectRatio > 0)
@@ -197,6 +199,7 @@ export function validDynamicModelProfile(value: unknown): value is XinyingModelP
     && (p.specialDurations === undefined || Array.isArray(p.specialDurations) && p.specialDurations.length <= 1 && p.specialDurations.every(x => x === -1))
     && (p.imageAspectRatios === undefined || strings(p.imageAspectRatios))
     && (p.officialModelVariant === undefined || boundedText(p.officialModelVariant)) && (p.officialTaskType === undefined || boundedText(p.officialTaskType))
+    && (p.officialApiCode === undefined || p.officialApiCode === "generation_submit")
     && (p.catalogCategory === undefined || boundedText(p.catalogCategory)) && (p.localReferenceIssue === undefined || boundedText(p.localReferenceIssue, 1024))
     && (p.promptRequired === undefined || typeof p.promptRequired === "boolean")
     && (p.autoPortraitAuditSupported === undefined || typeof p.autoPortraitAuditSupported === "boolean")
@@ -210,7 +213,7 @@ export function validDynamicModelProfile(value: unknown): value is XinyingModelP
     && ["maxTotal", "image", "video", "audio"].every(key => finiteCount(p.materialLimits[key as "maxTotal" | "image" | "video" | "audio"]))
     && materialDuration(p.materialLimits.maxVideoDurationSeconds) && materialDuration(p.materialLimits.maxAudioDurationSeconds)
     && ["maxTotal", "image", "video", "audio", "maxVideoDurationSeconds", "maxAudioDurationSeconds"].every(key => Object.hasOwn(p.materialLimits, key))
-    && (p.imageBackgrounds === undefined || Array.isArray(p.imageBackgrounds) && p.imageBackgrounds.every(x => x === "opaque" || x === "transparent"))
+    && (p.imageBackgrounds === undefined || Array.isArray(p.imageBackgrounds) && p.imageBackgrounds.every(x => x === "auto" || x === "opaque" || x === "transparent"))
     && (p.imageOutputFormats === undefined || p.outputKind === "image" && strings(p.imageOutputFormats, 2) && p.imageOutputFormats.every(x => x === "png" || x === "gif"))
     && (p.defaultImageOutputFormat === undefined || Boolean(p.imageOutputFormats?.some(format => format === p.defaultImageOutputFormat)));
 }

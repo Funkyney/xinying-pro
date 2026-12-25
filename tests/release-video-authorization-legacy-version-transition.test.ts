@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { auditCurrentReleasePackageTransition, projectReviewedVideoAuthorizationLegacyReleaseSnapshot,
   projectVideoAuthorizationLegacyPackages, proposeVideoAuthorizationLegacyRelease,
   readReviewedVideoAuthorizationLegacyHistoricalSnapshot, readVideoAuthorizationLegacyReleaseSnapshot,
@@ -10,13 +10,15 @@ import { auditCurrentReleasePackageTransition, projectReviewedVideoAuthorization
   videoAuthorizationLegacySourceInventorySha256,
 } from "../scripts/qa/release-video-authorization-legacy-version-transition-20261220.mjs";
 import { verifyModelDisplayNameReleaseSnapshot } from "../scripts/qa/release-model-display-name-version-transition-20261220.mjs";
+import { createReviewedVideoAuthorizationLegacyReleaseMirror } from "./helpers/submission-receipt-ui-historical-snapshot";
 
 const root = path.resolve(import.meta.dirname, "..");
 const changed = (bytes: Uint8Array) => Buffer.concat([Buffer.from(bytes), Buffer.from("\n ")]);
 const sources = (snapshot: any) => snapshot.historicalSnapshot.historicalSnapshot.compatibilitySnapshot.releaseSnapshot.repairSnapshot.sourceBytes;
 const packages = (snapshot: any) => snapshot.historicalSnapshot.historicalSnapshot.packageBytes;
-let original: any, approval: any;
-beforeAll(() => { original = readVideoAuthorizationLegacyReleaseSnapshot(root); approval = verifyVideoAuthorizationLegacyReleaseSnapshot(original); });
+let original: any, approval: any, history: { root: string; cleanup(): void };
+beforeAll(() => { history = createReviewedVideoAuthorizationLegacyReleaseMirror(root); original = readVideoAuthorizationLegacyReleaseSnapshot(history.root); approval = verifyVideoAuthorizationLegacyReleaseSnapshot(original); });
+afterAll(() => { history?.cleanup(); });
 const clone = () => structuredClone(original);
 
 describe("separately authorized portable 1.0.14 video authorization legacy release", () => {
@@ -34,13 +36,17 @@ describe("separately authorized portable 1.0.14 video authorization legacy relea
     expect(videoAuthorizationLegacyNativeVerificationPaths).toHaveLength(7);
     expect(videoAuthorizationLegacyOfficialDeclarationPaths).toEqual(["tests/fixtures/official-portrait-owner-declaration-20261220.json"]);
   });
-  it("returns the fixed 1.0.13 snapshot only after the complete live 1.0.14 approval", () => {
+  it("returns the fixed 1.0.13 snapshot only after the complete in-memory 1.0.14 approval", () => {
     const projected = projectReviewedVideoAuthorizationLegacyReleaseSnapshot(original);
     expect(projected.report.version).toBe("1.0.14");
     expect(verifyModelDisplayNameReleaseSnapshot(projected.historicalSnapshot)).toMatchObject({ version: "1.0.13", currentSourceFiles: 544,
       modelDisplayNameSourceInventorySha256: "af24c34820e35979bc6d69fb7ad4d9d4069e3729baa0462781f0e06c26c4d7bf" });
+  });
+  it("still rejects the predecessor's unrestored source in the immutable 1.0.13 gate", () => {
     expect(() => verifyModelDisplayNameReleaseSnapshot(original.historicalSnapshot)).toThrow();
-    expect(verifyModelDisplayNameReleaseSnapshot(readReviewedVideoAuthorizationLegacyHistoricalSnapshot(root)).version).toBe("1.0.13");
+  });
+  it("reads the owned exact 1.0.14 history before validating its fixed 1.0.13 projection", () => {
+    expect(verifyModelDisplayNameReleaseSnapshot(readReviewedVideoAuthorizationLegacyHistoricalSnapshot(history.root)).version).toBe("1.0.13");
   });
   it.each(["allowed-source", "unlisted-source", "missing-source", "added-source", "old-verifier", "old-manifest", "old-guard", "new-guard",
     "hook", "deep-hook", "hook-evidence", "workflow", "native", "declaration", "before-fixture", "attributes", "attribute-whitespace",
@@ -104,12 +110,12 @@ describe("separately authorized portable 1.0.14 video authorization legacy relea
     finally { reader.mockRestore(); }
     const writers = (["writeFileSync", "appendFileSync", "mkdirSync", "renameSync", "rmSync", "unlinkSync", "copyFileSync"] as const)
       .map(name => vi.spyOn(fs, name).mockImplementation(() => { throw Error("Release proof must be read-only"); }));
-    try { expect(auditCurrentReleasePackageTransition(root)).toMatchObject({ version: "1.0.14", publicationAuthorized: true, localReplacementAuthorized: false }); for (const writer of writers) expect(writer).not.toHaveBeenCalled(); }
+    try { expect(auditCurrentReleasePackageTransition(history.root)).toMatchObject({ version: "1.0.14", publicationAuthorized: true, localReplacementAuthorized: false }); for (const writer of writers) expect(writer).not.toHaveBeenCalled(); }
     finally { for (const writer of writers) writer.mockRestore(); }
   });
   it("reproduces a proposal without writing the manifest, pin or any other file", () => {
     const writer = vi.spyOn(fs, "writeFileSync");
-    try { expect(proposeVideoAuthorizationLegacyRelease(root)).toMatchObject({ manifestSha256: reviewedReleaseVideoAuthorizationLegacyManifestSha256, publicationAuthorized: false, proposalOnly: true }); expect(writer).not.toHaveBeenCalled(); }
+    try { expect(proposeVideoAuthorizationLegacyRelease(history.root)).toMatchObject({ manifestSha256: reviewedReleaseVideoAuthorizationLegacyManifestSha256, publicationAuthorized: false, proposalOnly: true }); expect(writer).not.toHaveBeenCalled(); }
     finally { writer.mockRestore(); }
   });
   it("returns current package metadata only after its version-only predecessor comparison", () => {

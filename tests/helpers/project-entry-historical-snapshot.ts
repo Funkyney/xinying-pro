@@ -10,7 +10,7 @@ import { modelCompatibilityTransitionPath, modelCompatibilityBeforePath, project
 import { readModelCompatibilityReleaseSnapshot, projectReviewedModelCompatibilityReleaseSnapshot } from "../../scripts/qa/release-model-compatibility-version-transition-20261218.mjs";
 import { modelDisplayNameBeforePath, projectReviewedModelDisplayNameReleaseSnapshot,
   releaseModelDisplayNameTransitionPath } from "../../scripts/qa/release-model-display-name-version-transition-20261220.mjs";
-import { readReviewedVideoAuthorizationLegacyHistoricalSnapshot } from "../../scripts/qa/release-video-authorization-legacy-version-transition-20261220.mjs";
+import { readReviewedVideoAuthorizationLegacyHistoricalSnapshot } from "./submission-receipt-ui-historical-snapshot";
 import { materialLibraryBeforePath, materialLibraryTransitionPath } from "../../scripts/qa/material-library-transition-20261216.mjs";
 import { releaseLibraryVersionTransitionPath } from "../../scripts/qa/release-library-version-transition-20261216.mjs";
 import { releasePatchVersionTransitionPath } from "../../scripts/qa/release-patch-version-transition.mjs";

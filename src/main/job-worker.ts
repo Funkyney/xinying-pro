@@ -211,6 +211,11 @@ export class JobWorker {
     this.processing = true;
     let job = queuedJob;
     try {
+      // A blocked earlier take ends the AI executor's live owner. Attribute a
+      // wholly unsent sibling to that batch dependency BEFORE consulting the
+      // expired owner; otherwise one unknown receipt looks like many separate
+      // permission failures. This path only pauses, never licenses a write.
+      if (this.pauseUnsentGenerationSibling(job)) return;
       this.service.videoAuthorizations.assertAllowed(job);
       this.assertSubmissionAllowed(job);
       const portraitBatch = this.queuedPortraitBatch(job);
@@ -288,6 +293,29 @@ export class JobWorker {
     } finally {
       this.releaseProcessing();
     }
+  }
+
+  private pauseUnsentGenerationSibling(job: Job): boolean {
+    const batchId = stringJobParameter(job, "batchId"), takeNumber = integerJobParameter(job, "takeNumber");
+    // Never relabel this task's own uncertain upload/CREATE as "not sent".
+    // It must still reach its original permission and receipt guards.
+    if (job.kind !== "generation" || !batchId || !takeNumber || takeNumber <= 1
+      || job.retryCount !== 0 || job.parameters.webCompatibilitySession !== undefined
+      || job.submittedAt !== null || job.platformTaskId !== null || job.platformExecutionId !== null
+      || job.outputPath !== null || job.outputUrl !== null
+      || Object.keys(job.parameters).some(key => key.startsWith("official") && job.parameters[key] !== undefined)
+      || job.parameters.executionEngine !== undefined && job.parameters.executionEngine !== "official-mcp") return false;
+    const predecessor = this.service.findGenerationBatchTake(batchId, takeNumber - 1);
+    if (predecessor && hasConfirmedGenerationReceipt(predecessor) && predecessor.platformTaskId
+      && /^(?:chat:|official:)/.test(predecessor.platformTaskId) && !webGenerationReceiptMismatch(predecessor, predecessor.platformTaskId)) return false;
+    const message = predecessor && webGenerationReceiptMismatch(predecessor, predecessor.platformTaskId ?? undefined)
+      ? "本批前序任务的回执目标与批准方案不一致，后续任务已暂停；本条尚未上传或提交，原回执保留，不会自动重试"
+      : "本批前序任务的提交结果待核对，无法安全复用后续生成，后续任务已暂停；本条尚未上传或提交，不会自动重试";
+    this.service.updateJob(job.id, { status: "needs-human", automationStage: "attention", recoveryState: "manual", nextRetryAt: null,
+      lastRecoveryCode: "REUSE_SOURCE_UNAVAILABLE", errorCode: "REUSE_SOURCE_UNAVAILABLE", errorMessage: message,
+      requiresHumanReason: message, progressLabel: "同批前序结果待核对 · 本条未提交" });
+    this.service.addJobEvent(job.id, "warning", "REUSE_SOURCE_UNAVAILABLE", message, { batchId, takeNumber });
+    return true;
   }
 
   private queuedPortraitBatch(first: Job): Job[] {

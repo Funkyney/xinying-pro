@@ -12,6 +12,8 @@ import { officialSelectedMaterials } from "./history-materials";
 import { setOfficialNetworkOption } from "./network-option";
 import { officialModelAdaptationFailure, officialRequiredModelBodyFailure } from "./model-adaptation-contract";
 import { setOfficialLayerProcessingOptions } from "./processing-options";
+import { isOfficialImageUpscale } from "./image-upscale";
+import { officialImageBackgrounds } from "./image-constraints";
 
 /** The image request is deliberately not the video request with a new model.
  * Validate live contracts before uploading, and never pass duration/audio/video
@@ -29,15 +31,18 @@ export function planOfficialImageJob(job: Job, context: OfficialContext, models:
   const fn = officialImageFunction(model, profile?.officialTaskType);
   if (!params || !Array.isArray(slots) || !fn?.inputConfig || !fn.outputConfig) return decline("官方图片模型的输入和参数契约不完整");
   const output = fn.outputConfig;
+  const upscale = isOfficialImageUpscale(model);
+  if (upscale && job.promptSnapshot.trim()) return decline("图片高清仅提升清晰度，不接受换衣等编辑提示词；请清空提示词或选择图片生成模型，未忽略要求或提交");
   const network = officialToolOption(output.toolList, "web_search");
   if (!network.valid) return decline("官方图片模型未唯一声明联网搜索设置，未猜测工具开关或采用默认值");
-  if (!properties.model_variant || !properties.prompt) return decline("官方生成接口缺少图片模型或提示词入口");
+  if (!properties.model_variant || !upscale && !properties.prompt) return decline("官方生成接口缺少图片模型或提示词入口");
   const historyFailure = officialPromptHistoryContractFailure(properties);
   if (historyFailure) return decline(historyFailure);
-  if (slots.find((slot: JsonObject) => slot.slot === "prompt")?.required !== false && !job.promptSnapshot.trim()) return decline("图片生成需要非空提示词");
-  const promptFailure = officialPromptContractFailure(job.promptSnapshot, properties.prompt, slots);
+  if (!upscale && slots.find((slot: JsonObject) => slot.slot === "prompt")?.required !== false && !job.promptSnapshot.trim()) return decline("图片生成需要非空提示词");
+  const promptFailure = upscale ? null : officialPromptContractFailure(job.promptSnapshot, properties.prompt, slots);
   if (promptFailure) return decline(promptFailure);
-  const body: JsonObject = { ...officialRequestTarget(context, properties), model_variant: model.model_variant, prompt: job.promptSnapshot };
+  const body: JsonObject = { ...officialRequestTarget(context, properties), model_variant: model.model_variant,
+    ...(!upscale ? { prompt: job.promptSnapshot } : {}) };
   const processingFailure = setOfficialLayerProcessingOptions(body, model, p, properties);
   if (processingFailure) return decline(processingFailure);
   if (p.imageOutputFormat !== undefined && !validImageOutputFormat(p.imageOutputFormat)) return decline("图片输出格式无效，未替换为模型默认格式");
@@ -52,7 +57,7 @@ export function planOfficialImageJob(job: Job, context: OfficialContext, models:
   if (p.imageBackground !== undefined && !validImageBackground(p.imageBackground)) return decline("图片背景设置无效，未替换为模型默认值");
   if (p.imageBackground !== undefined && p.imageBackground !== "default") {
     const spec = params.background_color;
-    if (!properties.background_color || spec?.supported !== true || !Array.isArray(spec.options) || !spec.options.includes(p.imageBackground)) return decline("官方图片模型或生成接口不能等效传递所选背景模式，未关闭透明背景或改用默认值");
+    if (!properties.background_color || !officialImageBackgrounds(model).includes(p.imageBackground)) return decline("官方图片模型或生成接口不能等效传递所选背景模式，未关闭透明背景或改用默认值");
     body.background_color = p.imageBackground;
   }
   if (model.model_variant === "adobe_remove_bg:remove_bg") {

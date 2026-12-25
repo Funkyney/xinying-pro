@@ -1,3 +1,6 @@
+import type { OfficialCreateResponseInspection } from "./official-create-response-inspection";
+import type { ActiveGenerationReceiptEvidence } from "./active-generation-receipt-evidence";
+
 /** Portable support report. Deliberately excludes prompts, file names/paths,
  * URLs, account/project/session identifiers, raw errors, bodies and credentials. */
 export type DiagnosticSubmissionState = "not-submitted" | "preparing" | "uploading" | "upload-unconfirmed"
@@ -21,6 +24,8 @@ export interface JobDiagnosticReport {
   submission: { state: DiagnosticSubmissionState; receiptConfirmed: boolean; mayHaveSubmitted: boolean;
     officialTaskIds: number[]; automaticResubmitAllowed: false; requestDigest: string | null;
     nextAction: "none" | "restore-official-connection" | "verify-original-receipt" | "verify-upload" | "inspect-existing-task" | "review-preflight" };
+  responseInspection?: OfficialCreateResponseInspection;
+  activeResponseInspection?: ActiveGenerationReceiptEvidence;
   snapshot: { localReferenceCount: number; promptCharacters: number; inputs: Array<{ slot: "image" | "video" | "audio" | "firstFrame" | "tailFrame" | "document";
       position: number; source: "material" | "portrait" | "asset" | "unknown"; materialId: number | null }>;
     inputListTruncated: boolean; snapshotRequestMatch: boolean | null;

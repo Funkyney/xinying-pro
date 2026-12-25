@@ -529,6 +529,93 @@ describe("AI approved plan → shared director executor (fixtures only, zero net
     expect(core.listJobsByKind("generation").map(job => job.id)).toEqual(ids); expect(core.getProject(projectId)).toEqual(before);
     expect(core.listJobsByKind("generation").every(job => job.promptSnapshot === plan.manifest.prompt)).toBe(true); expect(fetch).not.toHaveBeenCalled();
   });
+  async function stoppedOfficialDependencyBatch(count = 3) {
+    let creates = 0;
+    const transport = { reset: vi.fn(), callTool: vi.fn(async (name: string, args: Record<string, any> = {}) => {
+      if (name === "get_current_context") return { active_context: { ...context, avp_session_id: "official-session" } };
+      if (name === "blue_query_api_docs") return { data: { api_code: args.api_code,
+        operation: args.api_code === "t2v_session_task_create" ? "create" : "query", request_schema: { type: "object", properties:
+          args.api_code === "model_list" ? { select_tag_list: {} } : args.api_code === "task_detail" ? { project_id: {}, task_ids: {} } : properties } } };
+      if (name === "blue_exec_api" && args.api_code === "model_list") return { data: { models: [model] } };
+      if (name === "blue_exec_api" && args.api_code === "t2v_session_task_create") {
+        creates++;
+        return { data: { id: null, data: { base_task_id: 200 + creates, project_id: context.project_id,
+          task_data: { input_params: creates === 1 ? {} : normalizedOfficialGenerationInput(args.body) } } } };
+      }
+      if (name === "blue_exec_api" && args.api_code === "task_detail") {
+        const saved = core.listJobsByKind("generation").find(job => job.parameters.officialAttempt?.returnedIdEvidence?.taskId === args.body.task_ids[0])!;
+        return { data: [{ task_id: args.body.task_ids[0], status: "RUNNING", input_params: normalizedOfficialGenerationInput(saved.parameters.officialAttempt.body) }] };
+      }
+      throw Error(`Unexpected synthetic continuation call: ${name}/${args.api_code}`);
+    }) };
+    const runtime = { available: vi.fn(async () => true), upload: vi.fn(), install: vi.fn() };
+    const oauth = { store: { available: () => true, read: () => ({ clientId: "fixture-client" }) }, connecting: false };
+    const official = new OfficialMcpService(core, oauth as any, runtime, transport, job => runs.assertJobAllowed(job));
+    const worker = new JobWorker(core, official, job => runs.assertJobAllowed(job));
+    executor({ sleep: async () => { await (worker as any).processQueue(); } });
+    const plan = proposal({ count, prompt: "合成固定镜头海浪", materials: [], settings: { mode: "text-to-video", networkEnabled: false,
+      smartBalance: true, duration: 5, resolution: "720p", videoFormat: "mp4" } });
+    const first = runs.start(conversationId, plan.revision, true); await runs.drain();
+    for (let index = 1; index < count; index++) await (worker as any).processQueue();
+    const jobs = core.generationBatchForRequest(first.requestId)!.jobs;
+    expect(jobs[0]).toMatchObject({ status: "needs-human", errorCode: "OFFICIAL_OPTION_READBACK_PENDING" });
+    expect(jobs.slice(1).every(job => job.errorCode === "REUSE_SOURCE_UNAVAILABLE")).toBe(true);
+    return { first, plan, jobs, worker, official, runtime, transport, creates: () => creates };
+  }
+  it("continues only the untouched dependency-paused N-1 takes after exact read-only recovery of the first receipt, with fresh execution ownership", async () => {
+    const h = await stoppedOfficialDependencyBatch();
+    try {
+      expect(runs.latest(conversationId)).toMatchObject({ status: "attention", continuationCount: 0 });
+      expect(() => runs.continuationToken(conversationId, h.first.id)).toThrow("不能自动重提");
+      expect(h.creates()).toBe(1);
+      await h.official.recoverKnownReceipt(h.jobs[0].id);
+      const accepted = core.getJob(h.jobs[0].id);
+      expect(accepted).toMatchObject({ status: "running", platformTaskId: "official:201" });
+      expect(runs.latest(conversationId)).toMatchObject({ status: "attention", continuationCount: 2 });
+      expect(() => runs.assertJobAllowed(core.getJob(h.jobs[1].id))).toThrow("授权执行已结束");
+      await (h.worker as any).processQueue(); expect(h.creates()).toBe(1); // Merely recovering a receipt never resumes generation.
+      const preview = runs.continuationToken(conversationId, h.first.id); expect(preview.count).toBe(2);
+      runs.continue(conversationId, h.first.id, preview.token); await runs.drain();
+      expect(runs.latest(conversationId)).toMatchObject({ id: h.first.id, requestId: h.first.requestId, status: "submitted", successBoundary: "heart-generating" });
+      expect(h.creates()).toBe(3); expect(core.getJob(accepted.id)).toEqual(accepted);
+      expect(core.generationBatchForRequest(h.first.requestId)!.jobs.map(job => job.id)).toEqual(h.jobs.map(job => job.id));
+      expect(h.transport.callTool.mock.calls.filter(([name, args]) => name === "blue_exec_api" && args.api_code === "task_detail")).toHaveLength(1);
+      expect(h.runtime.upload).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
+    } finally { h.worker.stop(); await h.worker.drain(); }
+  });
+  it.each(["attempt", "receipt", "upload", "false-upload", "null-upload", "upload-copy", "task", "execution", "sent", "output", "output-url",
+    "stage", "queued-status", "recovery", "last-code", "retry", "web-engine", "web-session", "first-take", "batch"] as const)(
+    "never accepts a forged dependency-pause label with its own %s evidence or invalid worker markers", async change => {
+      const h = await stoppedOfficialDependencyBatch(2);
+      try {
+        await h.official.recoverKnownReceipt(h.jobs[0].id);
+        const waiting = h.jobs[1];
+        if (change === "attempt") core.recordJobExecutionState(waiting.id, { officialAttempt: {} });
+        if (change === "receipt") core.recordJobExecutionState(waiting.id, { officialReceipt: {} });
+        if (change === "upload") core.recordJobExecutionState(waiting.id, { officialUploadPending: {} });
+        if (change === "false-upload") core.recordJobExecutionState(waiting.id, { officialUploadPending: false });
+        if (change === "null-upload") core.recordJobExecutionState(waiting.id, { officialUploadPending: null });
+        if (change === "upload-copy") db.db.prepare("UPDATE jobs SET parameters_json=? WHERE id=?").run(
+          JSON.stringify({ ...core.getJob(waiting.id).parameters, officialImageUploadCopies: [] }), waiting.id);
+        if (change === "task") core.updateJob(waiting.id, { platformTaskId: `official-pending:${waiting.id}` });
+        if (change === "execution") core.updateJob(waiting.id, { platformExecutionId: "999" });
+        if (change === "sent") core.updateJob(waiting.id, { submittedAt: new Date().toISOString() });
+        if (change === "output") core.updateJob(waiting.id, { outputPath: "retained-output.mp4" });
+        if (change === "output-url") core.updateJob(waiting.id, { outputUrl: "https://media.example/retained.mp4" });
+        if (change === "stage") core.updateJob(waiting.id, { automationStage: "submitting" });
+        if (change === "queued-status") core.updateJob(waiting.id, { status: "queued" });
+        if (change === "recovery") core.updateJob(waiting.id, { recoveryState: "scheduled" });
+        if (change === "last-code") core.updateJob(waiting.id, { lastRecoveryCode: "OFFICIAL_SUBMISSION_UNKNOWN" });
+        if (change === "retry") core.updateJob(waiting.id, { retryCount: 1 });
+        if (["web-engine", "web-session", "first-take", "batch"].includes(change)) db.db.prepare("UPDATE jobs SET parameters_json=? WHERE id=?").run(
+          JSON.stringify({ ...core.getJob(waiting.id).parameters, ...(change === "web-engine" ? { executionEngine: "web" }
+            : change === "web-session" ? { webCompatibilitySession: { state: "creating" } } : change === "first-take" ? { takeNumber: 1 } : { batchId: "invalid" }) }), waiting.id);
+        const before = core.getJob(waiting.id);
+        expect(runs.latest(conversationId)?.continuationCount).toBe(0);
+        expect(() => runs.continuationToken(conversationId, h.first.id)).toThrow();
+        expect(core.getJob(waiting.id)).toEqual(before); expect(h.creates()).toBe(1); expect(fetch).not.toHaveBeenCalled();
+      } finally { h.worker.stop(); await h.worker.drain(); }
+    });
   it.each(["progress", "checked", "completed"] as const)("keeps native continuation consent valid when an already accepted take is %s", async change => {
     executor({ timeoutMs: 5, sleep: async () => undefined });
     const plan = proposal(), first = runs.start(conversationId, plan.revision, true); await runs.drain();

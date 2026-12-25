@@ -8,11 +8,12 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import * as asar from "@electron/asar";
 import yaml from "js-yaml";
+import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { assertCurrentReleaseApproval, assertCurrentReleaseIdentity, assertReleaseEvidence, assertReleaseProbeReport,
   expectedReleaseVersion, releaseEvidence } from "../scripts/verify-model-display-name-release-20261220.mjs";
 import { releaseProbeEnvironment } from "../scripts/verify-material-detail-release-20261217.mjs";
-import { readReviewedVideoAuthorizationLegacyHistoricalSnapshot } from "../scripts/qa/release-video-authorization-legacy-version-transition-20261220.mjs";
+import { readReviewedVideoAuthorizationLegacyHistoricalSnapshot } from "./helpers/submission-receipt-ui-historical-snapshot";
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (name: string) => fs.readFileSync(path.join(root, name), "utf8");
@@ -22,6 +23,10 @@ const metadata = { name: "xinying-director", version: "1.0.13", main: "dist-elec
 const approved = { version: "1.0.13", formalReleaseApproved: true, publicationAuthorized: true, localReplacementAuthorized: false,
   modelDisplayNameSourceRepairVerified: true, completeSourceInventoryVerified: true, currentSourceFiles: 544 };
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+// Read-only full-chain history is fixture preparation, not a workflow assertion.
+// Reuse the same verified immutable snapshot for workflow and owned ASAR inputs.
+let sourceHistory: ReturnType<typeof readReviewedVideoAuthorizationLegacyHistoricalSnapshot>;
+beforeAll(() => { sourceHistory = readReviewedVideoAuthorizationLegacyHistoricalSnapshot(root); });
 
 describe("independent 1.0.13 display-name release verifier", () => {
   it("requires exact current publication approval, without authorizing a new local replacement", () => {
@@ -85,7 +90,7 @@ describe("independent 1.0.13 display-name release verifier", () => {
       .toEqual({ ELECTRON_RUN_AS_NODE: "1", PATH: "", TEMP: temporary, TMP: temporary, TMPDIR: temporary });
   });
   it("runs the new verifier on the same Windows/Intel/Apple-Silicon artifacts without relaxing release or signing gates", () => {
-    const historical = readReviewedVideoAuthorizationLegacyHistoricalSnapshot(root).historicalSnapshot.workflowBytes;
+    const historical = sourceHistory.historicalSnapshot.workflowBytes;
     const workflow = yaml.load(Buffer.from(historical[".github/workflows/release.yml"]).toString("utf8")) as any;
     const ci = yaml.load(Buffer.from(historical[".github/workflows/ci.yml"]).toString("utf8")) as any;
     for (const document of [workflow, ci]) {
@@ -104,16 +109,33 @@ describe("independent 1.0.13 display-name release verifier", () => {
   });
 });
 
-// Owned minimal ASAR smoke only, not approval of a distributable. The complete
-// release runner executes these exact probes from each platform's real pack.
-describe.skipIf(process.platform !== "win32")("display-name compatibility in actual current Electron ASAR", () => {
+// Owned ASAR of independently verified historical source, not today's newer
+// adapter pretending to be revision 5. The immutable old probes remain exact;
+// current 551-source native behavior has its separately pinned verifier.
+describe.skipIf(process.platform !== "win32")("display-name compatibility in exact historical Electron ASAR", () => {
   let temporary: string, archive: string, electron: string;
   const probeDirectories: string[] = [];
   beforeAll(async () => {
     const compiledRoot = path.resolve(process.env.XINYING_NATIVE_RELEASE_COMPILED_ROOT ?? root);
     temporary = fs.realpathSync.native(fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), "xinying-display-name-release-native-test-")));
     const source = path.join(temporary, "owned-source"); fs.mkdirSync(source);
-    fs.cpSync(path.join(compiledRoot, "dist-electron"), path.join(source, "dist-electron"), { recursive: true, dereference: false, errorOnExist: true });
+    const historical = sourceHistory;
+    const sources: Record<string, Uint8Array> = historical.historicalSnapshot.compatibilitySnapshot.releaseSnapshot.repairSnapshot.sourceBytes;
+    let compiledSources = 0;
+    for (const [name, bytes] of Object.entries(sources)) {
+      if (!/^src\/(?:core|main|shared|cli)\//.test(name) || !/\.(?:ts|json)$/.test(name)) continue;
+      const target = path.join(source, "dist-electron", ...name.slice(4).replace(/\.ts$/, ".js").split("/"));
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      if (name.endsWith(".json")) fs.writeFileSync(target, bytes, { flag: "wx" });
+      else {
+        const result = ts.transpileModule(Buffer.from(bytes).toString("utf8"), { fileName: name, reportDiagnostics: true,
+          compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true } });
+        expect(result.diagnostics?.filter(item => item.category === ts.DiagnosticCategory.Error)).toEqual([]);
+        fs.writeFileSync(target, result.outputText, { flag: "wx" }); compiledSources++;
+      }
+    }
+    expect(compiledSources).toBeGreaterThan(0);
+    expect(fs.readFileSync(path.join(source, "dist-electron/main/official-mcp/generation-model-catalog.js"), "utf8")).toContain("const adapterRevision = 5");
     fs.writeFileSync(path.join(source, "package.json"), JSON.stringify(metadata));
     fs.symlinkSync(path.join(compiledRoot, "node_modules"), path.join(temporary, "node_modules"), "junction");
     archive = path.join(temporary, "app.asar"); await finished(await asar.createPackage(source, archive));

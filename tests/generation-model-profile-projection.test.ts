@@ -118,11 +118,12 @@ describe("Agent and quick requests use the same explicit declaration", () => {
     expect(validDynamicModelProfile(video({ controlSupport: { smartBalance: "false" } as any }))).toBe(false);
   });
 
-  it("sends optional-prompt and unsupported parameter choices to the existing execution validator without guessing defaults", () => {
+  it("retains unsupported parameter values but does not let promptRequired:false open an unrelated empty-prompt video route", () => {
     const profile = video({ promptRequired: false, parameterSupport: { aspect: false, resolution: false, duration: false, videoFormat: false }, aspectRatios: [], resolutions: [], durations: [] }); activate(profile);
     const retained = { ...options(profile.name, -1), aspectRatio: "retained", resolution: "old-draft" };
     expect(quickOptionsIssue(retained)).toBeNull();
-    expect(quickPlanInput("", retained, []).settings).toMatchObject({ aspectRatio: "retained", resolution: "old-draft", duration: -1 });
+    expect(() => quickPlanInput("", retained, [])).toThrow("提示词");
+    expect(quickPlanInput("Explicit unchanged request", retained, []).settings).toMatchObject({ aspectRatio: "retained", resolution: "old-draft", duration: -1 });
   });
 
   it("gives the director sparse/special values and model-default container semantics, not a fabricated range", () => {

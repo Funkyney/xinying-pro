@@ -25,6 +25,17 @@ it("provides both official actions, not a generation settings edit", async () =>
   expect(upgradeDraft).toHaveBeenCalledExactlyOnceWith({ projectId: "project", taskId: 100, resolution: "4k" });
   expect(host.textContent).toContain("4K · 升级排队中"); expect(host.textContent).not.toContain("升级完成");
 });
+it("offers only 1080p for an exact Kling 4.5 source and never sends a 4K request", async () => {
+  const upgradeDraft = vi.fn(async () => job({ parameters: { draftUpgrade: { sourceTaskId: 100, resolution: "1080p" } } }));
+  (window as any).xinying = { results: { upgradeDraft } };
+  const source = resultDraftSource({ projectId: "project", mediaKind: "video", parameters: { draftMode: true, executionEngine: "official-mcp",
+    officialReceipt: { taskId: 100 }, officialAttempt: { body: { model: "kling-v4-5-preview:img2video" } } } } as any)!;
+  expect(source.modelVariant).toBe("kling-v4-5-preview:img2video");
+  await act(async () => root.render(createElement(DraftUpgradeButton, { source })));
+  expect(host.textContent).toContain("样片升级到1080p"); expect(host.textContent).not.toContain("样片升级到4K");
+  await act(async () => host.querySelector("button")!.click());
+  expect(upgradeDraft).toHaveBeenCalledExactlyOnceWith({ projectId: "project", taskId: 100, resolution: "1080p" });
+});
 it("does not show a draft action for an ordinary result or an inferred 480p URL", () => {
   expect(resultDraftSource({ mediaKind: "video", outputUrl: "https://example.com/480p.mp4" } as any)).toBeNull();
   expect(historyDraftSource("project", { mediaKind: "video", status: "completed", settings: { draftMode: false }, officialTaskId: 100 } as any)).toBeNull();

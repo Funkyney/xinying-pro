@@ -82,6 +82,7 @@ describe("draft upgrade queue and actual official worker boundary", () => {
       if (name === "blue_exec_api" && args.api_code === "t2v_session_task_create") {
         created++;
         if (scenario === "lost-response") throw Error("lost response after paid dispatch");
+        if (scenario === "alternate-response") return { data: { task_id: 200, message: "PRIVATE_RESPONSE" } };
         return { data: { id: null, data: { project_id: context.project_id, base_task_id: 200,
           task_data: { input_params: scenario === "missing-echo" ? {} : echo(scenario === "wrong-resolution" ? "1080p" : args.body.resolution) } } } };
       }
@@ -118,12 +119,20 @@ describe("draft upgrade queue and actual official worker boundary", () => {
       expect(core.listJobs()).toHaveLength(1);
     } finally { worker.stop(); }
   });
-  it.each(["lost-response", "wrong-resolution", "missing-echo"])("never replays a paid/unknown CREATE after %s", async scenario => {
+  it.each(["lost-response", "wrong-resolution", "missing-echo", "alternate-response"])("never replays a paid/unknown CREATE after %s", async scenario => {
     const h = harness(scenario), preview = await h.official.prepareDraftUpgrade({ ...input, projectId: h.project.id });
     const job = h.official.enqueueDraftUpgrade(preview.selectionId!), worker = new JobWorker(core, h.official);
     try {
       await (worker as any).processQueue(); expect(core.getJob(job.id).status).toBe("needs-human");
-      expect(core.getJob(job.id).parameters.officialAttempt).toBeTruthy();
+      const attempt = core.getJob(job.id).parameters.officialAttempt;
+      expect(attempt).toBeTruthy();
+      if (scenario === "lost-response") expect(attempt.responseInspection).toBeUndefined();
+      if (scenario === "alternate-response") {
+        expect(attempt.responseInspection).toMatchObject({ confirmed: false, category: "alternate-task-number" });
+        expect(attempt.returnedIdEvidence).toEqual({}); expect(attempt.returnedIds).toBeUndefined();
+        expect(core.getJob(job.id).parameters.officialReceipt).toBeUndefined();
+        expect(JSON.stringify(attempt.responseInspection)).not.toContain("PRIVATE_RESPONSE");
+      }
       core.resumeJob(job.id); await (worker as any).processQueue(); expect(h.created()).toBe(1);
       expect((await h.official.prepareDraftUpgrade({ ...input, projectId: h.project.id })).existingJob?.id).toBe(job.id);
     } finally { worker.stop(); }

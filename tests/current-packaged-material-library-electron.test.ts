@@ -19,13 +19,19 @@ const execute = promisify(execFile);
 // approval: the unchanged production release audit still rejects this source.
 const history = createReviewed109ReleaseMirror(root);
 const approvedVersion = auditCurrentReleasePackageTransition(history.root).version;
+let sourceRepairSnapshot: ReturnType<typeof readReviewedVideoReferencePermissionSnapshot>;
+beforeAll(() => { sourceRepairSnapshot = readReviewedVideoReferencePermissionSnapshot(root); });
 afterAll(() => history.cleanup());
 
 describe("new material-detail repair cannot inherit historical release permission", () => {
-  it("keeps source-only repair and old publication approval separate", () => {
-    expect(verifyVideoReferencePermissionBusinessSnapshot(readReviewedVideoReferencePermissionSnapshot(root))).toMatchObject({ repairOnly: true,
+  it("keeps the independently prepared source-only repair free of installation or publication permission", () => {
+    expect(verifyVideoReferencePermissionBusinessSnapshot(sourceRepairSnapshot)).toMatchObject({ repairOnly: true,
       installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
+  });
+  it("rejects the current source in the unchanged material-detail business gate", () => {
     expect(() => auditMaterialDetailBusinessTransition(root)).toThrow(/Complete material-detail src inventory differs/);
+  });
+  it("rejects the current source in the unchanged project-entry publication gate", () => {
     expect(() => auditCurrentReleasePackageTransition(root)).toThrow(/Complete project-entry src inventory differs/);
   });
 });

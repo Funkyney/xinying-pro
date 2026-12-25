@@ -14,6 +14,12 @@ import { AiChatGenerationResults } from "../src/main/ai/chat-generation-results"
 import type { AiGenerationSubmission, AiMessage } from "../src/shared/ai-contracts";
 import { resultEditLocks } from "../src/main/result-edit-locks";
 import { conversationMedia } from "../src/main/ai/conversation-media";
+import sharp from "sharp";
+import { replaceDynamicModelProfiles } from "../src/shared/model-profiles";
+import { inspectGenerationModelCatalog } from "../src/main/official-mcp/generation-model-adapter";
+import { planOfficialJob } from "../src/main/official-mcp/plan";
+import { assertNativeImageConstraints } from "../src/main/official-mcp/image-constraints";
+import { OFFICIAL_IMAGE_UPSCALE_VARIANT } from "../src/main/official-mcp/image-upscale";
 
 describe("durable chat generation results → shared result library (no network)", () => {
   let root: string, db: XinyingDatabase, core: XinyingService, store: AiStore, workspace: AiWorkspaceService;
@@ -37,7 +43,7 @@ describe("durable chat generation results → shared result library (no network)
     const plan = plans.save(conversationId, { prompt: "一张春日海边的图片", count: 1, materials: [], settings: { mode: "image-generation", modelName: "GPT Image 2.5 Sunburst", resolution: "2K", networkEnabled: false, smartBalance: false } }, 0);
     submission = runs.start(conversationId, plan.revision, true); await runs.drain(); submission = runs.latest(conversationId)!;
   });
-  afterEach(async () => { cards.close(); await runs.shutdown(); await core.shutdownResultEdits(); await workspace.drainPending(); db.close(); vi.unstubAllGlobals(); vi.restoreAllMocks();
+  afterEach(async () => { cards.close(); await runs.shutdown(); await core.shutdownResultEdits(); await workspace.drainPending(); db.close(); replaceDynamicModelProfiles(null, []); vi.unstubAllGlobals(); vi.restoreAllMocks();
     if (path.dirname(root) === os.tmpdir() && path.basename(root).startsWith("xinying-chat-results-")) fs.rmSync(root, { recursive: true, force: true }); });
   const complete = async (urls = ["https://media.bluemediacdn.com/original-image.png"]) => {
     const job = core.getJob(submission.generationJobIds[0]);
@@ -58,6 +64,38 @@ describe("durable chat generation results → shared result library (no network)
     const input = { requestId: randomUUID(), prompt: "@图1 衣服改为西装，人物和背景保持不变", modelName: "GPT Image 2.5 Sunburst", aspectRatio: "1:1", resolution: "2K" };
     return { resultId, input };
   };
+  const activateUpscale = () => {
+    const fixture = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "fixtures/official-generation-model-update-20261223.json"), "utf8"));
+    const row = fixture.models.find((item: any) => item.model_variant === OFFICIAL_IMAGE_UPSCALE_VARIANT);
+    const catalog = fixture.catalog.find((item: any) => item.id === OFFICIAL_IMAGE_UPSCALE_VARIANT);
+    const model = { ...row, __catalog: { id: catalog.id, use: catalog.use, access: catalog.access, category: catalog.category } };
+    const profile = inspectGenerationModelCatalog([model], fixture.createDocument)[0].profile!;
+    replaceDynamicModelProfiles("a".repeat(64), [profile], { projectId: "remote", sessionId: "session" });
+    return { model, profile, properties: fixture.createDocument.request_schema.properties };
+  };
+  it("quick-upscales only the confirmed actual original with no prompt and no creative parameter substitution", async () => {
+    const { resultId, input } = await quickSource(), { model, profile, properties } = activateUpscale();
+    await sharp({ create: { width: 64, height: 64, channels: 3, background: "#808080" } }).png().toFile(core.getResult(resultId).outputPath!);
+    const inspect = vi.fn(async (job: import("../src/shared/contracts").Job) => {
+      const plan = planOfficialJob(job, { context_ref: "offline", project_id: "remote", avp_session_id: "session", mode: "capability" }, [model], properties);
+      expect(plan.supported).toBe(true); if (plan.supported) expect(plan.body).not.toHaveProperty("prompt");
+      await assertNativeImageConstraints(job.references, model, () => {}, job.parameters.resolution);
+    });
+    cards.configureImageEditPreflight(inspect);
+    const value = { ...input, prompt: "", modelName: profile.name };
+    await expect(cards.quickEdit(conversationId, submission.id, resultId, value, async () => true, () => {})).resolves.toMatchObject({ submitted: true });
+    const task = core.listJobs().find(item => item.parameters.reuseResultId === resultId)!;
+    expect(task.promptSnapshot).toBe(""); expect(task.references).toHaveLength(1); expect(inspect).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("rejects nonempty clothing edits and another scope's empty-prompt upscale before importing or enqueueing", async () => {
+    const { resultId, input } = await quickSource(), { profile } = activateUpscale();
+    const preflight = vi.fn(async () => {}); cards.configureImageEditPreflight(preflight);
+    await expect(cards.quickEdit(conversationId, submission.id, resultId, { ...input, modelName: profile.name }, async () => true, () => {})).rejects.toThrow("不接受换衣");
+    replaceDynamicModelProfiles("b".repeat(64), [profile], { projectId: "other", sessionId: "session" });
+    await expect(cards.quickEdit(conversationId, submission.id, resultId, { ...input, prompt: "", modelName: profile.name }, async () => true, () => {})).rejects.toThrow("当前项目与对话");
+    expect(preflight).not.toHaveBeenCalled(); expect(importRows()).toEqual([]); expect(core.listJobs()).toHaveLength(1); expect(fetch).not.toHaveBeenCalled();
+  });
   it("journals full editor batches and collects all their outputs in this conversation, preserving drafts and the workbench", async () => {
     const [resultId] = await acceptedImages(), initial = cards.editSource(conversationId, submission.id, resultId).initial;
     const input = { ...initial, requestId: randomUUID(), count: 2, prompt: "重新编辑后的图片" }, confirm = vi.fn(async () => true);

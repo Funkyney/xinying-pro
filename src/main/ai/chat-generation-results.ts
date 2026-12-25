@@ -15,12 +15,32 @@ import { imageModelProfiles } from "../../shared/model-profiles";
 import { platformPlaybackVideoUrl } from "../../shared/platform-results";
 import { directorManifestSchema } from "../../core/director-manifest";
 import { z } from "zod";
+import { allowsPromptlessImageProcessing, imageProcessingPromptIssue, isPromptlessImageProcessingSelection } from "../../shared/promptless-image-processing";
 
 export const aiChatResultReuseSchema = directorManifestSchema.shape.settings.unwrap().omit({ name: true, description: true })
   .required({ modelName: true, mode: true, aspectRatio: true, duration: true, resolution: true, audioEnabled: true, videoFormat: true, networkEnabled: true })
-  .extend({ requestId: z.string().uuid(), prompt: z.string().min(1).max(100_000), count: z.number().int().min(1).max(20),
+  .extend({ requestId: z.string().uuid(), prompt: z.string().max(100_000), count: z.number().int().min(1).max(20),
     referenceIds: z.array(z.string().min(1).max(250)).max(256).optional(), referenceReview: z.string().max(200_000).optional(),
-    targetProjectId: z.string().uuid().optional(), targetPlatformUrl: z.string().max(4096).optional() }).strict();
+    targetProjectId: z.string().uuid().optional(), targetPlatformUrl: z.string().max(4096).optional() }).strict().superRefine((value, context) => {
+      const processingIssue = imageProcessingPromptIssue(value, value.prompt);
+      if (processingIssue) context.addIssue({ code: "custom", path: ["prompt"], message: processingIssue });
+      // Reference IDs are re-resolved to actual MIME-typed originals by core.
+      if (!value.prompt.trim() && !(isPromptlessImageProcessingSelection(value)
+        && (value.referenceIds === undefined || value.referenceIds.length >= 1 && value.referenceIds.length <= 14))) {
+        context.addIssue({ code: "custom", path: ["prompt"], message: "重新编辑前请填写提示词；仅已适配图片高清可凭 1–14 张图片直接处理" });
+      }
+    });
+
+export const aiChatImageQuickEditSchema = z.object({ requestId: z.string().uuid(), prompt: z.string().trim().max(100_000), modelName: z.string().min(1).max(200),
+  aspectRatio: z.string().min(1).max(20), resolution: z.string().min(1).max(20), imageOutputFormat: z.enum(["default", "png", "gif"]).optional() }).strict()
+  .superRefine((value, context) => {
+    const selection = { modelName: value.modelName, mode: "image-generation" as const };
+    const processingIssue = imageProcessingPromptIssue(selection, value.prompt);
+    if (processingIssue) context.addIssue({ code: "custom", path: ["prompt"], message: processingIssue });
+    if (!value.prompt && !isPromptlessImageProcessingSelection(selection)) {
+      context.addIssue({ code: "custom", path: ["prompt"], message: "请填写图片修改要求；仅已适配图片高清可直接处理当前原图" });
+    }
+  });
 
 /** Host-owned projection of approved submissions. Explicit quick edits use
  * private original imports and confirmed core reuse; passive reads never
@@ -168,8 +188,9 @@ export class AiChatGenerationResults {
       return batch;
     } finally { lock.delete(resultId); this.editRequests.delete(input.requestId); }
   }
-  async quickEdit(conversationId: string, submissionId: string, resultId: string, input: AiImageEditInput,
+  async quickEdit(conversationId: string, submissionId: string, resultId: string, raw: AiImageEditInput,
     confirm: (detail: string) => Promise<boolean>, assertWindow: () => void): Promise<AiImageEditState> {
+    const input = aiChatImageQuickEditSchema.parse(raw);
     const before = this.quickEditState(conversationId, submissionId, resultId, input.requestId);
     const previous = this.store.imageEditMessage(input.requestId);
     const same = previous && previous.imageEdit!.input.prompt === input.prompt.trim() && previous.imageEdit!.input.modelName === input.modelName
@@ -183,6 +204,8 @@ export class AiChatGenerationResults {
     const lock = resultEditLocks(this.core); lock.add(resultId); this.editRequests.add(input.requestId);
     try {
       const source = this.editSource(conversationId, submissionId, resultId);
+      if (!input.prompt && !allowsPromptlessImageProcessing({ modelName: input.modelName, mode: "image-generation" },
+        [source.result.mediaKind], source.result.parameters?.platformUrl)) throw Error("图片高清空提示词仅适用于当前项目与对话中已确认的图片原图");
       const check = () => {
         assertWindow(); const current = this.editSource(conversationId, submissionId, resultId).result;
         if (["jobId", "platformTaskId", "outputUrl"].some(key => current[key as keyof typeof current] !== source.result[key as keyof typeof current])) throw Error("当前图片原件记录已变化，请重新查看后再改图，未提交");
@@ -190,6 +213,10 @@ export class AiChatGenerationResults {
       check();
       const imported = await this.core.importResultEditImage(resultId, input.requestId, resultId, check, true);
       if (imported.length !== 1) throw Error("此改图草稿含有其他参考素材，未静默选图或提交");
+      if (!input.prompt && !allowsPromptlessImageProcessing({ modelName: input.modelName, mode: "image-generation" },
+        imported.map(item => item.mimeType.startsWith("image/") ? "image" : null), source.result.parameters?.platformUrl)) {
+        throw Error("图片高清的实际原图类型或生成目标无法确认，未提交");
+      }
       const approved: ResultReuseInput = { ...source.initial, requestId: input.requestId, prompt: input.prompt.trim(),
         modelName: input.modelName, mode: "image-generation", aspectRatio: input.aspectRatio, resolution: input.resolution,
         referenceIds: [imported[0].id], count: 1, imageBackground: "default", imageOutputFormat: input.imageOutputFormat ?? "default", networkEnabled: false,

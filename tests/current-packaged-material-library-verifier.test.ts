@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import vm from "node:vm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditCurrentReleasePackageTransition } from "../scripts/qa/release-project-entry-version-transition-20261216.mjs";
 import { auditMaterialDetailBusinessTransition } from "../scripts/qa/material-detail-transition-20261217.mjs";
 import { verifyVideoReferencePermissionBusinessSnapshot } from "../scripts/qa/video-reference-permission-transition-20261218.mjs";
@@ -19,16 +19,22 @@ const sha = (name: string) => createHash("sha256").update(fs.readFileSync(path.j
 // historical source mirror. The real runner must reject today's repair tree.
 const history = createReviewed109ReleaseMirror(root);
 const currentProof = auditCurrentReleasePackageTransition(history.root);
+let sourceRepairSnapshot: ReturnType<typeof readReviewedVideoReferencePermissionSnapshot>;
+beforeAll(() => { sourceRepairSnapshot = readReviewedVideoReferencePermissionSnapshot(root); });
 afterAll(() => history.cleanup());
 const replaceOnce = (source: string, from: string, to: string) => {
   expect(source.split(from)).toHaveLength(2); return source.replace(from, to);
 };
 
 describe("current approved packaged material-library verification", () => {
-  it("does not grant the new source repair historical package or publication approval", () => {
-    expect(verifyVideoReferencePermissionBusinessSnapshot(readReviewedVideoReferencePermissionSnapshot(root))).toMatchObject({ repairOnly: true,
+  it("does not grant the independently prepared source repair historical package or publication approval", () => {
+    expect(verifyVideoReferencePermissionBusinessSnapshot(sourceRepairSnapshot)).toMatchObject({ repairOnly: true,
       installationOrPublicationApproved: false, localReplacementAuthorized: false, publicationAuthorized: false });
+  });
+  it("rejects the current source in the unchanged material-detail business gate", () => {
     expect(() => auditMaterialDetailBusinessTransition(root)).toThrow(/Complete material-detail src inventory differs/);
+  });
+  it("rejects the current source in the unchanged project-entry publication gate", () => {
     expect(() => auditCurrentReleasePackageTransition(root)).toThrow(/Complete project-entry src inventory differs/);
   });
   it("leaves both frozen 1.0.8 verifier files byte-for-byte unchanged", () => {

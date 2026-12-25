@@ -3,6 +3,12 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AiImageQuickEdit } from "../src/renderer/AiImageQuickEdit";
+import fs from "node:fs";
+import path from "node:path";
+import { inspectGenerationModelCatalog } from "../src/main/official-mcp/generation-model-adapter";
+import { OFFICIAL_IMAGE_UPSCALE_VARIANT } from "../src/main/official-mcp/image-upscale";
+import { publishGenerationModels } from "../src/renderer/generation-model-store";
+import { replaceDynamicModelProfiles } from "../src/shared/model-profiles";
 
 let host: HTMLDivElement, root: Root, api: Record<string, ReturnType<typeof vi.fn>>;
 const identity = { conversationId: "chat", submissionId: "submission", resultId: "job:original" };
@@ -22,8 +28,26 @@ beforeEach(() => {
     quickEditChatImageState: vi.fn(async () => ({ pending: false, submitted: false })), quickEditChatImage: vi.fn(async () => ({ pending: false, submitted: true, deliveryId: "new" })) };
   (window as any).xinying = { ai: api, generationCapabilities: vi.fn(async () => ({ models: [{ name: "Seedream 5.5", autoPortraitAudit: false }, { name: "Nanobanana 2.1 稳定版", autoPortraitAudit: false }] })) };
 });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); });
+afterEach(async () => { await act(async () => root.unmount()); host.remove(); replaceDynamicModelProfiles(null, []); vi.restoreAllMocks(); });
 const mount = () => act(async () => root.render(createElement(AiImageQuickEdit, identity)));
+it("offers an explicit no-prompt upscale action and blocks clothing edits instead of ignoring them", async () => {
+  const fixture = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "fixtures/official-generation-model-update-20261223.json"), "utf8"));
+  const row = fixture.models.find((item: any) => item.model_variant === OFFICIAL_IMAGE_UPSCALE_VARIANT);
+  const item = fixture.catalog.find((item: any) => item.id === OFFICIAL_IMAGE_UPSCALE_VARIANT);
+  const model = { ...row, __catalog: { id: item.id, use: item.use, access: item.access, category: item.category } };
+  const entry = inspectGenerationModelCatalog([model], fixture.createDocument)[0];
+  publishGenerationModels({ source: "official-mcp", scopeKey: "a".repeat(64), target: { projectId: "project", sessionId: "session" },
+    autoCheck: false, checkedAt: "2026-12-23T00:00:00Z", checking: false, stale: false, items: [entry] });
+  api.editChatGenerationResult.mockResolvedValue({ result: { mediaKind: "image", name: "original.png", outputUrl: "https://example.invalid/original.png", previewUrl: null },
+    initial: { modelName: entry.name, aspectRatio: "1:1", resolution: "2K" } });
+  (window as any).xinying.generationCapabilities.mockResolvedValue({ models: [{ name: entry.name, imageConstraints: entry.profile!.imageConstraints }] });
+  await mount();
+  expect(field("图片修改要求").value).toBe(""); expect(button("提升清晰度").disabled).toBe(false);
+  await input("图片修改要求", "衣服改为西装");
+  expect(button("提升清晰度").disabled).toBe(true); expect(host.textContent).toContain("不接受换衣"); expect(api.quickEditChatImage).not.toHaveBeenCalled();
+  await input("图片修改要求", ""); await act(async () => button("提升清晰度").click());
+  expect(api.quickEditChatImage).toHaveBeenCalledOnce(); expect(api.quickEditChatImage.mock.calls[0][3].prompt).toBe("");
+});
 it.each(["missing", "reference-limit"])("explains %s model restrictions before uploading and never changes the selected model", async kind => {
   (window as any).xinying.generationCapabilities.mockResolvedValue({ models: kind === "missing" ? [] : [{ name: "Seedream 5.5", autoPortraitAudit: false, localReferenceIssue: "无法核实官方上传大小限制" }] });
   await mount(); await input("图片修改要求", "更改为西装");

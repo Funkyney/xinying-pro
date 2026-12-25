@@ -36,3 +36,5 @@ bundled-skills/** -text -whitespace
 /tests/fixtures/model-display-name-before-20261220.json -text
 /tests/fixtures/video-authorization-legacy-before-20261220.json -text
 /tests/fixtures/official-portrait-owner-declaration-20261220.json -text
+/tests/fixtures/official-model-update-source-before-20261223.json -text
+/tests/fixtures/official-model-update-release-before-20261224.json -text

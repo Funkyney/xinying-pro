@@ -22,6 +22,7 @@ import { applyPortraitVideoRange, preparePortraitVideo } from "./portrait-video"
 import { inspectOfficialOptionTransmission } from "./option-transmission";
 import { parseOfficialContextResponse } from "./context-response";
 import { officialCreateIds, officialInputMismatches, officialReturnedIdEvidence, verifyOfficialCreateReceipt, verifyOfficialTaskDetailReceipt } from "./create-receipt";
+import { inspectOfficialCreateResponse, officialCreateResponseHint, type OfficialCreateResponseInspection } from "../../shared/official-create-response-inspection";
 import type { OfficialReceiptInspection } from "../../shared/official-receipt-inspection";
 import { officialReceiptContextSession } from "../../shared/official-receipt";
 import { generationRequestIdentity, generationTargetIdentity } from "../../shared/generation-receipt-target";
@@ -51,13 +52,17 @@ import { readOfficialToolCatalog } from "./tool-catalog";
 import type { OfficialMcpToolCatalog } from "../../shared/contracts";
 import { planDraftUpgrade, validateDraftUpgradeInput } from "./draft-upgrade";
 import type { DraftUpgradeInput } from "../../shared/draft-upgrade";
+import { isKling45DraftVariant } from "../../shared/draft-upgrade";
 import type { OfficialRuntimeSetup } from "../../shared/contracts";
 import type { GenerationModelCatalogSnapshot } from "../../shared/generation-model-catalog";
 import { GenerationModelCatalog, type GenerationModelCatalogScope } from "./generation-model-catalog";
 import { inspectGenerationModelCatalog } from "./generation-model-adapter";
+import { exactActiveGenerationModel, mergeOfficialGenerationCatalog } from "./generation-catalog-source";
+import { selectGenerationProtocol, parseActiveGenerationReceipt, inspectActiveGenerationReceipt, verifyActiveGenerationTaskReceipt, readActiveGenerationTaskResult } from "./generation-protocol";
 import { XINYING_MODEL_PROFILES, modelProfile } from "../../shared/model-profiles";
 import { officialSeedancePortraitScope } from "../../shared/generation-reference-policy";
 import { assertNativeMaterialConstraints, fromVerifiedOfficialCloudMaterialDetail, type NativeMaterialMetadata } from "./native-material-constraints";
+import { imageUpscaleDimensionFailure } from "./image-upscale";
 
 type Transport = Pick<OfficialMcpTransport, "callTool" | "reset"> & Partial<Pick<OfficialMcpTransport, "listTools">>;
 type OAuth = Pick<OfficialOAuth, "store" | "connecting" | "connect" | "disconnect" | "accessToken">;
@@ -70,6 +75,16 @@ function collectObjects(value: unknown, match: (value: JsonObject) => boolean): 
   if (Array.isArray(value)) return value.flatMap(item => collectObjects(item, match));
   const object = value as JsonObject;
   return [...(match(object) ? [object] : []), ...Object.values(object).filter(item => item && typeof item === "object").flatMap(item => collectObjects(item, match))];
+}
+
+function createIdsWithResponseHint(result: JsonObject, inspection: OfficialCreateResponseInspection): ReturnType<typeof officialCreateIds> {
+  try { return officialCreateIds(result); }
+  catch (error) {
+    if (error instanceof AppError && error.code === "OFFICIAL_SUBMISSION_UNKNOWN") {
+      throw new AppError(error.code, `${error.message}。${officialCreateResponseHint(inspection)}`, error.details);
+    }
+    throw error;
+  }
 }
 
 export class OfficialMcpService {
@@ -171,8 +186,14 @@ export class OfficialMcpService {
     // humans and processing entries. Unsupported workflows stay visible with
     // their actual reason rather than disappearing from the directory.
     models.push(...await read(() => this.models(context, "全部", true, true)));
+    const catalogDocument = await read(() => this.apiDocs("model_catalog_list", context, true));
+    const query = { category: "generation", detail: true, project_id: context.project_id };
+    if (catalogDocument.operation !== "query" || validateOfficialRequest(catalogDocument.request_schema, query)) {
+      throw new AppError("OFFICIAL_MODELS_UNAVAILABLE", "官方统一模型目录查询契约不兼容，保留原目录和选择");
+    }
+    const catalog = await read(() => this.api("model_catalog_list", query, context, current));
     current();
-    return inspectGenerationModelCatalog(models, document);
+    return inspectGenerationModelCatalog(mergeOfficialGenerationCatalog(models, catalog), document);
   }
   /** Called only after checking the uploaded snapshot's bytes. Confirmation
    * and clearing its pending receipt must commit together, including wake hints.
@@ -299,7 +320,7 @@ export class OfficialMcpService {
       const models = await this.models(context, officialModelCategory("image-generation"));
       const plan = planOfficialJob(job, context, models, contract.properties, new Set());
       if (!plan.supported) throw new AppError("OFFICIAL_IMAGE_EDIT_UNAVAILABLE", plan.reason);
-      await assertNativeImageConstraints(plan.materials.flatMap(item => item.reference ? [item.reference] : []), models.find(model => model.model_variant === plan.body.model_variant), () => this.assertCapabilityScope(stamp));
+      await assertNativeImageConstraints(plan.materials.flatMap(item => item.reference ? [item.reference] : []), models.find(model => model.model_variant === plan.body.model_variant), () => this.assertCapabilityScope(stamp), job.parameters.resolution as string | undefined);
       fail(preflightOfficialRequest(document.request_schema, plan.body, plan.materials));
       const detail = await this.materialDetailDocument(context, undefined, job.references[0].mimeType, () => this.assertCapabilityScope(stamp));
       for (const item of plan.materials) if (item.reference) fail(officialMaterialDetailContractFailure(detail, undefined, item.reference.mimeType));
@@ -1931,7 +1952,7 @@ export class OfficialMcpService {
    * transport's process-local proof can distinguish token/initialization failure
    * from a possibly delivered write. Never clear a checkpoint from an HTTP
    * status, upstream claim, serialized flag, cancellation or response timeout. */
-  private async dispatchJobCreate(jobId: string, apiCode: "portrait_create" | "t2v_session_task_create", body: JsonObject,
+  private async dispatchJobCreate(jobId: string, apiCode: "portrait_create" | "t2v_session_task_create" | "generation_submit", body: JsonObject,
     context: OfficialContext, field: "officialPortraitAttempt" | "officialAttempt", attempt: JsonObject): Promise<JsonObject> {
     try { return await this.transport.callTool("blue_exec_api", { api_code: apiCode, body, context_ref: context.context_ref }); }
     catch (error) {
@@ -2036,20 +2057,38 @@ export class OfficialMcpService {
     this.busy = true;
     try {
       const verified = await this.capabilityContext(stamp); guard();
-      const detailDocument = await this.apiDocs("task_detail", verified), query = { project_id: verified.project_id, task_ids: [input.taskId] };
-      if (detailDocument.operation !== "query" || validateOfficialRequest(detailDocument.request_schema, query)) throw new AppError("DRAFT_UPGRADE_CONTRACT", "官方样片详情契约不可验证");
-      const detail = await this.api("task_detail", query, verified, guard); guard();
-      const document = await this.apiDocs("t2v_session_task_create", verified), models = await this.models(verified, "参考生视频"); guard();
-      const plan = planDraftUpgrade(input, verified, detail, models, document);
       const source = this.service.listJobs(true).find(job => (job.parameters.officialReceipt as JsonObject | undefined)?.taskId === input.taskId
         && (job.parameters.officialReceipt as JsonObject).projectId === verified.project_id
         && (job.parameters.officialAttempt as JsonObject | undefined)?.actor === actor);
+      const frozenVariant = (source?.parameters.officialReceipt as JsonObject | undefined)?.modelVariant
+        ?? (source?.parameters.officialAttempt as JsonObject | undefined)?.body?.model;
+      let queryApiCode: "task_detail" | "task_status_query" = frozenVariant === "kling-v4-5-preview:img2video" ? "task_status_query" : "task_detail";
+      const query = { project_id: verified.project_id, task_ids: [input.taskId] };
+      const readDetail = async (apiCode: typeof queryApiCode) => {
+        const detailDocument = await this.apiDocs(apiCode, verified); guard();
+        if (detailDocument.operation !== "query" || validateOfficialRequest(detailDocument.request_schema, query)) throw new AppError("DRAFT_UPGRADE_CONTRACT", "官方样片详情契约不可验证");
+        const value = await this.api(apiCode, query, verified, guard); guard(); return value;
+      };
+      let detail = await readDetail(queryApiCode);
+      // An external library entry has no local protocol receipt. Discover only
+      // the exact model ID in its read-only task snapshot, then re-read through
+      // the active query contract before planning Kling's upgrade. Names and
+      // the currently selected workspace model never choose this route.
+      const row = Array.isArray(detail.data) && detail.data.length === 1 ? detail.data[0] : undefined;
+      const discoveredVariant = row?.input_params?.model ?? row?.input_params?.model_variant
+        ?? (row?.result?.model === "kling-v4-5-preview" && row?.input_params?.inner_task_type === "img2video" ? "kling-v4-5-preview:img2video" : row?.result?.model);
+      if (queryApiCode === "task_detail" && discoveredVariant === "kling-v4-5-preview:img2video") {
+        queryApiCode = "task_status_query"; detail = await readDetail(queryApiCode);
+      }
+      const apiCode = queryApiCode === "task_status_query" ? "generation_submit" : "t2v_session_task_create";
+      const document = await this.apiDocs(apiCode, verified), models = await this.models(verified, queryApiCode === "task_status_query" ? "全部" : "参考生视频"); guard();
+      const plan = planDraftUpgrade(input, verified, detail, models, document);
       const prompt = source?.promptSnapshot ?? `样片升级至 ${input.resolution.toUpperCase()} · 原任务 ${input.taskId}（继承原样片内容）`;
       const parameters = { executionEngine: "official-mcp", mode: "reference-to-video", modelName: plan.modelName,
         resolution: input.resolution, aspectRatio: plan.aspectRatio, duration: plan.duration,
         draftMode: false, platformUrl: project.platformUrl, platformWorkspaceId: project.platformWorkspaceId,
         platformProjectId: project.platformProjectId, materialOrder: [], portraitIds: [], platformPortraits: [],
-        draftUpgrade: { sourceTaskId: input.taskId, engineId: plan.engineId, modelVariant: plan.body.model_variant,
+        draftUpgrade: { sourceTaskId: input.taskId, engineId: plan.engineId, modelVariant: plan.modelVariant, apiCode: plan.apiCode, queryApiCode: plan.queryApiCode,
           resolution: input.resolution, remoteProjectId: verified.project_id, actor } };
       const selectionId = crypto.randomUUID();
       this.draftUpgradeChoices.set(selectionId, { input: structuredClone(input), stamp, projectStamp, key, prompt, parameters, at: Date.now() });
@@ -2083,21 +2122,44 @@ export class OfficialMcpService {
     this.busy = true;
     try {
       const context = await this.capabilityContext(stamp); guard();
-      const query = { project_id: context.project_id, task_ids: [input.taskId] }, detailDoc = await this.apiDocs("task_detail", context);
+      // A missing route belongs to a frozen legacy upgrade. Never migrate an
+      // old queued/unknown task merely because the live default has changed.
+      const apiCode = source.apiCode ?? "t2v_session_task_create";
+      const queryApiCode = source.queryApiCode ?? "task_detail";
+      if (!(apiCode === "generation_submit" && queryApiCode === "task_status_query"
+        || apiCode === "t2v_session_task_create" && queryApiCode === "task_detail")) throw new AppError("DRAFT_UPGRADE_CHANGED", "原样片升级通道快照无效，未迁移或提交");
+      const query = { project_id: context.project_id, task_ids: [input.taskId] }, detailDoc = await this.apiDocs(queryApiCode, context);
       if (detailDoc.operation !== "query" || validateOfficialRequest(detailDoc.request_schema, query)) throw new AppError("DRAFT_UPGRADE_CONTRACT", "官方原样片查询契约已变化");
-      const detail = await this.api("task_detail", query, context, guard); guard();
-      const doc = await this.apiDocs("t2v_session_task_create", context), models = await this.models(context, "参考生视频"); guard();
+      const detail = await this.api(queryApiCode, query, context, guard); guard();
+      const doc = await this.apiDocs(apiCode, context), models = await this.models(context, apiCode === "generation_submit" ? "全部" : "参考生视频"); guard();
       const plan = planDraftUpgrade(input, context, detail, models, doc);
-      if (plan.engineId !== source.engineId || plan.body.model_variant !== source.modelVariant) throw new AppError("DRAFT_UPGRADE_CHANGED", "原样片模型或底层任务编号与确认时不同，未提交");
+      if (plan.engineId !== source.engineId || plan.modelVariant !== source.modelVariant || plan.apiCode !== apiCode || plan.queryApiCode !== queryApiCode) throw new AppError("DRAFT_UPGRADE_CHANGED", "原样片模型、通道或底层任务编号与确认时不同，未提交");
       const body = plan.body, attempt: JsonObject = { state: "sending", projectId: context.project_id, sessionId: context.avp_session_id,
-        contextRef: context.context_ref, body, actor: source.actor, sentAt: new Date().toISOString(), requiredReadback: plan.requiredReadback,
-        requestDigest: crypto.createHash("sha256").update(JSON.stringify({ project: context.project_id, session: context.avp_session_id, body })).digest("hex") };
+        contextRef: context.context_ref, body, apiCode: plan.apiCode, queryApiCode: plan.queryApiCode, modelVariant: plan.modelVariant,
+        actor: source.actor, sentAt: new Date().toISOString(), requiredReadback: plan.requiredReadback,
+        requestDigest: crypto.createHash("sha256").update(JSON.stringify({ project: context.project_id, session: context.avp_session_id,
+          ...(plan.apiCode === "generation_submit" ? { apiCode: plan.apiCode } : {}), body })).digest("hex") };
       guard();
       this.patch(job.id, { officialAttempt: attempt }, { platformTaskId: `official-pending:${job.id}`, progressLabel: `已提交样片升级至 ${source.resolution.toUpperCase()}，等待官方回执` });
-      const result = await this.dispatchJobCreate(job.id, "t2v_session_task_create", body, context, "officialAttempt", attempt);
-      const evidenced = { ...attempt, returnedIdEvidence: officialReturnedIdEvidence(result) };
+      const result = await this.dispatchJobCreate(job.id, plan.apiCode, body, context, "officialAttempt", attempt);
+      if (plan.apiCode === "generation_submit") {
+        const expected = { body, modelVariant: plan.modelVariant, context };
+        const activeResponseInspection = inspectActiveGenerationReceipt(result, expected);
+        this.patch(job.id, { officialAttempt: { ...attempt, activeResponseInspection } });
+        const accepted = parseActiveGenerationReceipt(result, expected);
+        const returnedIds = { taskId: accepted.taskId, ...(accepted.eventId !== undefined ? { eventId: accepted.eventId } : {}) };
+        guard();
+        this.patch(job.id, { officialReceipt: accepted, officialAttempt: { ...attempt, activeResponseInspection, returnedIds, state: "accepted" } }, {
+          status: "running", platformTaskId: `official:${accepted.taskId}`, platformExecutionId: String(accepted.taskId),
+          automationStage: "submitted", recoveryState: "none", nextRetryAt: null, lastRecoveryCode: null, errorCode: null, errorMessage: null,
+          requiresHumanReason: null, progressLabel: "原可灵样片正在转为 1080P 正式片", lastCheckedAt: new Date().toISOString() });
+        this.service.addJobEvent(job.id, "info", "DRAFT_UPGRADE_ACCEPTED", "官方已接收可灵样片转正式片任务，不代表高清文件已完成", { sourceTaskId: source.sourceTaskId, resolution: source.resolution, apiCode: plan.apiCode });
+        return { ...this.receiptOutcome(accepted), progressLabel: "原可灵样片正在转为 1080P 正式片" };
+      }
+      const responseInspection = inspectOfficialCreateResponse(result);
+      const evidenced = { ...attempt, returnedIdEvidence: officialReturnedIdEvidence(result), responseInspection };
       this.patch(job.id, { officialAttempt: evidenced });
-      const ids = officialCreateIds(result), returned = { ...evidenced, returnedIds: ids };
+      const ids = createIdsWithResponseHint(result, responseInspection), returned = { ...evidenced, returnedIds: ids };
       this.patch(job.id, { officialAttempt: returned });
       guard();
       const failure = verifiedOptionReadbackFailure(plan.requiredReadback, result, "create");
@@ -2172,6 +2234,24 @@ export class OfficialMcpService {
         if (error instanceof AppError && error.code === "OFFICIAL_MODELS_UNAVAILABLE") return this.decline(job, error.message);
         throw error;
       }
+      // A scoped catalog profile is only a discovery hint. Re-read this exact
+      // ID and its active submission contract in the original context before
+      // choosing a paid protocol; never derive it from the display name.
+      let activeSubmitDocument: JsonObject | undefined;
+      const selectedProfile = modelProfile(typeof job.parameters.modelName === "string" ? job.parameters.modelName : undefined);
+      if (selectedProfile?.officialApiCode === "generation_submit" && selectedProfile.officialModelVariant) {
+        const catalogDocument = await this.apiDocs("model_catalog_list", context);
+        const query = { id: selectedProfile.officialModelVariant, detail: true, project_id: context.project_id };
+        if (catalogDocument.operation !== "query" || validateOfficialRequest(catalogDocument.request_schema, query)) {
+          return this.decline(job, "官方当前型号的统一目录契约不兼容；未采用缓存资料提交");
+        }
+        const catalog = await this.api("model_catalog_list", query, context, assertCurrent); assertCurrent();
+        const selected = models.filter(model => model.model_variant === selectedProfile.officialModelVariant && model.model_name === job.parameters.modelName);
+        if (selected.length !== 1) return this.decline(job, "官方当前型号不能唯一确认；未更换模型");
+        const verified = exactActiveGenerationModel(selected[0], catalog);
+        models = models.map(model => model === selected[0] ? verified : model);
+        activeSubmitDocument = await this.apiDocs("generation_submit", context, true); assertCurrent();
+      }
       if (dynamicModel) {
         // Running jobs own their frozen target: validate THIS context's actual
         // schemas, never grant execution from another active scope's registry.
@@ -2185,7 +2265,7 @@ export class OfficialMcpService {
       const plan = planOfficialJob(job, context, models, requestProperties, personFree, personFreeMaterialIds);
       if (!plan.supported) return this.decline(job, plan.reason);
       if (job.parameters.mode === "image-generation") await assertNativeImageConstraints(
-        plan.materials.flatMap(item => item.reference ? [item.reference] : []), models.find(model => model.model_variant === plan.body.model_variant), assertCurrent);
+        plan.materials.flatMap(item => item.reference ? [item.reference] : []), models.find(model => model.model_variant === plan.body.model_variant), assertCurrent, job.parameters.resolution as string | undefined);
       // Portrait IDs are an explicitly documented alternative to ordinary
       // material IDs. Validate their exact slot against the original schema;
       // never infer source_asset_id from a thumbnail filename.
@@ -2194,6 +2274,11 @@ export class OfficialMcpService {
         const asset = portraitValues.get(item.value?.portrait_id);
         return asset ? { ...item, value: asset } : item;
       });
+      const requiresLegacyAssetReadback = resolvedMaterials.some(item => item.value?.source_asset_id);
+      const submissionProtocol = activeSubmitDocument && !requiresLegacyAssetReadback ? selectGenerationProtocol({ legacyBody: plan.body,
+        modelVariant: plan.body.model_variant, activeSubmitDocument, context, materials: resolvedMaterials })
+        : { apiCode: "t2v_session_task_create" as const, queryApiCode: "task_detail" as const, body: plan.body, modelVariant: plan.body.model_variant,
+          ...(requiresLegacyAssetReadback ? { reason: "所选正式人像资产沿用已验证的完整资产回显协议；未迁移或删掉审核/素材绑定控制" } : {}) };
       const preflightFailure = preflightOfficialRequest(createDoc.request_schema, plan.body, resolvedMaterials);
       if (preflightFailure) return this.decline(job, preflightFailure);
       if (plan.materials.some(item => item.reference)) {
@@ -2218,8 +2303,14 @@ export class OfficialMcpService {
         resolveOfficialMaterialDetail(document, detail, item.value.material_id, mime);
         if (dynamicModel && item.kind) materialMetadata.set(item, fromVerifiedOfficialCloudMaterialDetail(document, detail, item.value.material_id, item.kind));
       }
+      for (const item of plan.materials) if (item.value?.material_id !== undefined) {
+        const metadata = materialMetadata.get(item);
+        const failure = imageUpscaleDimensionFailure(models.find(model => model.model_variant === plan.body.model_variant),
+          job.parameters.resolution as string | undefined, metadata?.width, metadata?.height);
+        if (failure) throw new AppError("OFFICIAL_MATERIAL_CONSTRAINT", `${failure}；原素材保留，未上传或提交高清处理`);
+      }
       if (dynamicModel) {
-        const report = await assertNativeMaterialConstraints(resolvedMaterials, models.find(model => model.model_variant === plan.body.model_variant), assertCurrent, undefined, materialMetadata);
+        const report = await assertNativeMaterialConstraints(resolvedMaterials, models.find(model => model.model_variant === plan.body.model_variant), assertCurrent, undefined, materialMetadata, { apiCode: submissionProtocol.apiCode });
         if (report.deferredCloudChecks.length) this.service.addJobEvent(job.id, "info", "OFFICIAL_CLOUD_SPEC_SERVER_VALIDATION",
           "官方已入库素材的编号、媒体类型及已返回规格已核对；当前详情接口不提供字节数／帧率，这两项由官方提交时校验，未伪造数值或宣称本地已验证",
           { materials: report.deferredCloudChecks });
@@ -2256,6 +2347,7 @@ export class OfficialMcpService {
       // Pin the channel before any upload or task creation. Resume never changes it.
       this.patch(job.id, { executionEngine: "official-mcp" }, { progressLabel: "官方通道：正在准备有序素材和参数" });
       this.service.addJobEvent(job.id, "info", "OFFICIAL_ROUTE_SELECTED", "已通过官方接口能力检查，本次不操作网页表单");
+      if (submissionProtocol.reason) this.service.addJobEvent(job.id, "info", "OFFICIAL_PROTOCOL_PRESERVED", submissionProtocol.reason);
       this.service.addJobEvent(job.id, "info", "OFFICIAL_PROMPT_CONTRACT", "按官方实时单字段契约发送原始 prompt，不补入 text/input 别名或未经验证的参数");
       const requiredReadback = requiredVerifiedOptionReadback(plan.body, requestProperties);
       if (Object.keys(requiredReadback).length) this.service.addJobEvent(job.id, "info", "OFFICIAL_VERIFIED_OPTION", "采用官方目录声明且经真实 MCP 回显验证的选项；保留原接口完整校验，并要求本次正式回执再次确认", { fields: Object.keys(requiredReadback) });
@@ -2343,6 +2435,15 @@ export class OfficialMcpService {
       }
       const contractFailure = validateOfficialRequest(finalDoc.request_schema, body);
       if (contractFailure) throw new AppError("OFFICIAL_REQUEST_CONTRACT_CHANGED", `${contractFailure}；本次未发送生成请求，已确认上传记录仍保留`);
+      let dispatchBody = body;
+      if (submissionProtocol.apiCode === "generation_submit") {
+        const activeDocument = await this.apiDocs("generation_submit", context, uploaded); assertCurrent();
+        const finalProtocol = selectGenerationProtocol({ legacyBody: body, modelVariant: plan.body.model_variant, activeSubmitDocument: activeDocument, context });
+        if (finalProtocol.apiCode !== submissionProtocol.apiCode || validateOfficialRequest(activeDocument.request_schema, finalProtocol.body)) {
+          throw new AppError("OFFICIAL_REQUEST_CONTRACT_CHANGED", "官方统一提交契约在准备期间发生变化；保留已确认素材，未换通道或发送生成");
+        }
+        dispatchBody = finalProtocol.body;
+      }
       // Local uploads/metadata checks may outlive an authorization. Repeat the
       // exact read at the paid boundary, not just when the draft was selected.
       if (portraitValues.size) {
@@ -2351,17 +2452,29 @@ export class OfficialMcpService {
       }
       assertCurrent();
       // Persist before dispatch. Even a lost HTTP response must not cause another paid request.
-      const digest = crypto.createHash("sha256").update(JSON.stringify({ project: context.project_id, session: context.avp_session_id, body })).digest("hex");
-      const attempt = { state: "sending", requestDigest: digest, projectId: context.project_id, sessionId: context.avp_session_id, contextRef: context.context_ref, body, actor, historyMaterials, sentAt: new Date().toISOString(),
+      const digest = crypto.createHash("sha256").update(JSON.stringify({ project: context.project_id, session: context.avp_session_id,
+        ...(submissionProtocol.apiCode === "generation_submit" ? { apiCode: submissionProtocol.apiCode } : {}), body: dispatchBody })).digest("hex");
+      const attempt = { state: "sending", apiCode: submissionProtocol.apiCode, modelVariant: plan.body.model_variant,
+        requestDigest: digest, projectId: context.project_id, sessionId: context.avp_session_id, contextRef: context.context_ref, body: dispatchBody, actor, historyMaterials, sentAt: new Date().toISOString(),
         ...(Object.keys(requiredReadback).length ? { requiredReadback } : {}) };
       timing.start("generation-submit");
       this.patch(job.id, { officialAttempt: attempt },
         { platformTaskId: `official-pending:${job.id}`, progressLabel: "官方通道：已发送提交，正在等待正式任务回执" });
-      const result = await this.dispatchJobCreate(job.id, "t2v_session_task_create", body, context, "officialAttempt", attempt);
-      const returnedIdEvidence = officialReturnedIdEvidence(result);
-      const evidencedAttempt = Object.keys(returnedIdEvidence).length ? { ...attempt, returnedIdEvidence } : attempt;
-      if (evidencedAttempt !== attempt) this.patch(job.id, { officialAttempt: evidencedAttempt });
-      const returnedIds = officialCreateIds(result), returnedAttempt = { ...evidencedAttempt, returnedIds };
+      const result = await this.dispatchJobCreate(job.id, submissionProtocol.apiCode, dispatchBody, context, "officialAttempt", attempt);
+      const active = submissionProtocol.apiCode === "generation_submit";
+      const expected = { body: dispatchBody, modelVariant: plan.body.model_variant, context };
+      const activeResponseInspection = active ? inspectActiveGenerationReceipt(result, expected) : undefined;
+      const returnedIdEvidence = active ? {} : officialReturnedIdEvidence(result);
+      const responseInspection = active ? undefined : inspectOfficialCreateResponse(result);
+      const evidencedAttempt = { ...attempt, ...(Object.keys(returnedIdEvidence).length ? { returnedIdEvidence } : {}),
+        ...(activeResponseInspection ? { activeResponseInspection } : {}), ...(responseInspection ? { responseInspection } : {}) };
+      this.patch(job.id, { officialAttempt: evidencedAttempt });
+      const activeReceipt = active ? parseActiveGenerationReceipt(result, expected) : undefined;
+      const returnedIds = activeReceipt ? { taskId: activeReceipt.taskId, ...(activeReceipt.eventId !== undefined ? { eventId: activeReceipt.eventId } : {}) }
+        : createIdsWithResponseHint(result, responseInspection!);
+      const returnedAttempt = { ...evidencedAttempt, returnedIds,
+        ...(activeReceipt ? { returnedIdEvidence: { apiCode: "generation_submit", taskId: activeReceipt.taskId,
+          ...(activeReceipt.eventId !== undefined ? { eventId: activeReceipt.eventId } : {}) } } : {}) };
       // Preserve formal IDs before any optional readback. Neither a conflicting
       // returned session nor a failed read may turn into another paid request.
       this.patch(job.id, { officialAttempt: returnedAttempt });
@@ -2379,7 +2492,7 @@ export class OfficialMcpService {
         const readbackFailure = readbackFailures.includes("contradictory") ? "contradictory" : readbackFailures.includes("missing") ? "missing" : null;
         if (readbackFailure === "contradictory") throw new AppError("OFFICIAL_OPTION_READBACK_MISMATCH",
           "官方回显的联网、审核、均衡、格式或素材顺序与原提交矛盾；原任务编号保留，未宣称设置生效或重新生成");
-        accepted = verifyOfficialCreateReceipt(result, context, returnedIds, current, body);
+        accepted = activeReceipt ?? verifyOfficialCreateReceipt(result, context, returnedIds, current, body);
         if (readbackFailure === "missing") throw new AppError("OFFICIAL_OPTION_READBACK_PENDING",
           "官方已返回原任务编号，但尚未确认所选联网、审核、均衡、格式或有序人像资产；原回执保留，只能按该编号查询确认，不会重提扣费");
       }
@@ -2473,18 +2586,25 @@ export class OfficialMcpService {
     const evidence = attempt?.returnedIdEvidence as JsonObject | undefined;
     if (!attempt || !evidence || !Number.isSafeInteger(evidence.taskId) || evidence.taskId <= 0) return null;
     const fail = (message: string): never => { throw new AppError("OFFICIAL_SUBMISSION_UNKNOWN", `${message}；只读核对已停止，未重提生成`); };
+    const active = attempt.apiCode === "generation_submit";
+    if (attempt.apiCode !== undefined && !["generation_submit", "t2v_session_task_create"].includes(attempt.apiCode)
+      || active && evidence.apiCode !== "generation_submit" || !active && evidence.apiCode === "generation_submit") fail("原提交协议与回执证据不一致");
     if (this.busy) throw new AppError("OFFICIAL_BUSY", "官方通道忙，请稍后核对原任务");
     if (job.kind !== "generation" || job.parameters.executionEngine !== "official-mcp" || attempt.state !== "sending"
       || !["needs-human", "needs-login", "failed"].includes(job.status) || job.platformTaskId !== `official-pending:${job.id}`
       || (diagnostic ? attempt.receiptRejected !== true : attempt.receiptRejected) || evidence.rejected || evidence.invalidEventIds
       || evidence.legacyAvpEventId !== undefined && evidence.eventId !== undefined && evidence.legacyAvpEventId !== evidence.eventId) fail("原提交仍在执行、已停止或返回了矛盾证据");
-    const ids = officialCreateIds({ data: { id: evidence.eventId ?? evidence.legacyAvpEventId, avp_event_id: evidence.avpEventId, data: { base_task_id: evidence.taskId } } });
+    if (active && (evidence.avpEventId !== undefined || evidence.legacyAvpEventId !== undefined
+      || evidence.eventId !== undefined && (!Number.isSafeInteger(evidence.eventId) || evidence.eventId <= 0))) fail("新协议原事件编号无效");
+    const ids = active ? { taskId: evidence.taskId, ...(evidence.eventId !== undefined ? { eventId: evidence.eventId } : {}) }
+      : officialCreateIds({ data: { id: evidence.eventId ?? evidence.legacyAvpEventId, avp_event_id: evidence.avpEventId, data: { base_task_id: evidence.taskId } } });
     if (attempt.returnedIds && ["taskId", "eventId", "avpEventId"].some(key => attempt.returnedIds[key] !== ids[key as keyof typeof ids])) fail("已保存的原任务编号冲突");
     if (!attempt.body || typeof attempt.body !== "object" || Array.isArray(attempt.body)
       || typeof attempt.contextRef !== "string" || !attempt.contextRef || attempt.contextRef.length > 8192 || /[\r\n]/.test(attempt.contextRef)) fail("原提交的请求或上下文缺失");
     const context: OfficialContext = { context_ref: attempt.contextRef, project_id: attempt.projectId, avp_session_id: attempt.sessionId };
     const target = generationTargetIdentity(job.parameters.platformUrl);
-    const digest = crypto.createHash("sha256").update(JSON.stringify({ project: context.project_id, session: context.avp_session_id, body: attempt.body })).digest("hex");
+    const digest = crypto.createHash("sha256").update(JSON.stringify({ project: context.project_id, session: context.avp_session_id,
+      ...(active ? { apiCode: "generation_submit" } : {}), body: attempt.body })).digest("hex");
     if (!target || target.projectId !== context.project_id || target.sessionId !== context.avp_session_id || attempt.requestDigest !== digest) fail("原项目、上下文或冻结请求不一致");
     const credential = this.oauth.store.read();
     if (!credential || this.oauth.connecting || !this.read(ENABLED_KEY, true)) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先恢复原官方连接，再只读核对原任务");
@@ -2508,17 +2628,23 @@ export class OfficialMcpService {
       current();
       if (!selected || selected.context_ref !== context.context_ref || selected.project_id !== context.project_id
         || selected.avp_session_id !== context.avp_session_id || selected.mode !== "capability") fail("官方未确认原提交上下文");
-      const readbackBody = diagnostic ? attempt.body : await this.reverifiedOmniReadbackBody(context, attempt, current);
-      const document = await this.apiDocs("task_detail", context), body = { project_id: context.project_id, task_ids: [ids.taskId] };
+      const readbackBody = active || diagnostic ? attempt.body : await this.reverifiedOmniReadbackBody(context, attempt, current);
+      const queryApiCode = active ? "task_status_query" : "task_detail";
+      const document = await this.apiDocs(queryApiCode, context), body = { project_id: context.project_id, task_ids: [ids.taskId] };
       current();
       const properties = officialRequestProperties(document.request_schema);
       if (document.operation !== "query" || !properties || !Object.keys(body).every(key => Object.hasOwn(properties, key))
         || validateOfficialRequest(document.request_schema, body)) fail("官方原任务详情契约不兼容");
-      const detail = await this.transport.callTool("blue_exec_api", { api_code: "task_detail", body, context_ref: context.context_ref });
+      let detail = await this.transport.callTool("blue_exec_api", { api_code: queryApiCode, body, context_ref: context.context_ref });
+      if (active) detail = readActiveGenerationTaskResult(detail, { body: diagnostic
+        ? { project_id: context.project_id, avp_session_id: context.avp_session_id, model: attempt.modelVariant } : attempt.body,
+      modelVariant: attempt.modelVariant, context, ids }).result;
       if (diagnostic) {
         // Empty expected input validates exact task/state/project/event only;
         // contradictory input is then reported, not interpreted as acceptance.
-        verifyOfficialTaskDetailReceipt(detail, context, ids, {}, current);
+        if (active) verifyActiveGenerationTaskReceipt(detail, { body: { project_id: context.project_id,
+          avp_session_id: context.avp_session_id, model: attempt.modelVariant }, modelVariant: attempt.modelVariant, context, ids });
+        else verifyOfficialTaskDetailReceipt(detail, context, ids, {}, current);
         const inspection: OfficialReceiptInspection = { taskId: ids.taskId, status: String(detail.data[0].status).toUpperCase(),
           checkedAt: new Date().toISOString(), receiptStillRejected: true,
           mismatches: officialInputMismatches(detail.data[0].input_params, attempt.body),
@@ -2527,7 +2653,8 @@ export class OfficialMcpService {
         current();
         return this.patch(jobId, { officialReceiptInspection: inspection }, { lastCheckedAt: inspection.checkedAt });
       }
-      const accepted = verifyOfficialTaskDetailReceipt(detail, context, ids, attempt.body, current);
+      const accepted = active ? verifyActiveGenerationTaskReceipt(detail, { body: attempt.body, modelVariant: attempt.modelVariant, context, ids })
+        : verifyOfficialTaskDetailReceipt(detail, context, ids, attempt.body, current);
       if (verifiedOptionReadbackFailure(attempt.requiredReadback ?? {}, detail, "task-detail")
         || officialOrderedMaterialReadbackFailure(readbackBody, detail, "task-detail")) fail("原任务详情尚未唯一确认所选联网、审核、均衡、格式或素材顺序，原任务号保留");
       current();
@@ -2581,6 +2708,13 @@ export class OfficialMcpService {
     if (job.kind !== "generation" || job.status !== "running" || job.parameters.executionEngine !== "official-mcp" || attempt?.state !== "accepted" || attempt.actor !== actor) throw new AppError("OFFICIAL_RESULT_IDENTITY_MISMATCH", "原任务未正式接收或原连接身份不可核对，未换身份查询结果");
     if (job.platformTaskId !== `official:${receipt.taskId}` || job.platformExecutionId != null && job.platformExecutionId !== String(receipt.taskId)) throw new AppError("OFFICIAL_TASK_MISMATCH", "本地任务编号与正式官方回执不一致，未关联其他任务结果");
     if (attempt.projectId !== receipt.projectId || attempt.sessionId !== contextSession) throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "原任务回执与提交意图的项目或上下文不一致");
+    if ((attempt.apiCode === "generation_submit") !== (receipt.apiCode === "generation_submit")) throw new AppError("OFFICIAL_TASK_MISMATCH", "原回执与冻结提交协议不一致，未更换查询通道");
+    if (attempt.apiCode === "generation_submit") {
+      const requestDigest = crypto.createHash("sha256").update(JSON.stringify({ project: receipt.projectId, session: contextSession,
+        apiCode: "generation_submit", body: attempt.body })).digest("hex");
+      if (attempt.requestDigest !== requestDigest || attempt.body?.model !== attempt.modelVariant || receipt.modelVariant !== attempt.modelVariant
+        || attempt.returnedIds?.taskId !== receipt.taskId) throw new AppError("OFFICIAL_TASK_MISMATCH", "新接口原模型、请求摘要或任务编号与正式回执不一致，未查询其他结果");
+    }
     const target = generationTargetIdentity(job.parameters.platformUrl);
     if (!target || target.projectId !== receipt.projectId || target.sessionId !== contextSession) throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "原任务快照与正式回执的项目或上下文无效或不一致");
     let contextRef = attempt.contextRef;
@@ -2618,12 +2752,28 @@ export class OfficialMcpService {
       const context = parseOfficialContextResponse(selected);
       if (!context || context.context_ref !== scope.context.context_ref || context.project_id !== receipt.projectId || context.avp_session_id !== scope.context.avp_session_id || context.mode !== "capability") throw new AppError("OFFICIAL_CONTEXT_MISMATCH", "官方未确认原任务的项目和上下文，未切换或使用默认工作区");
       // Deliberately do not write CONTEXT_KEY, accountLabel, or local drafts.
-      const doc = await this.apiDocs("task_detail", context);
+      const attempt = job.parameters.officialAttempt as JsonObject, active = attempt.apiCode === "generation_submit";
+      const queryApiCode = active ? "task_status_query" : "task_detail";
+      const doc = await this.apiDocs(queryApiCode, context);
       guard();
       if (doc.operation !== "query" || !doc.request_schema.properties?.task_ids || !doc.request_schema.properties?.project_id) throw new AppError("OFFICIAL_RESULT_QUERY_UNSUPPORTED", "官方生成任务详情契约不可验证，未猜测结果字段");
-      const result = await this.api("task_detail", { task_ids: [receipt.taskId], project_id: receipt.projectId }, context, guard);
+      let result = await this.api(queryApiCode, { task_ids: [receipt.taskId], project_id: receipt.projectId }, context, guard);
       guard();
-      if (job.parameters.draftUpgrade && verifiedOptionReadbackFailure((job.parameters.officialAttempt as JsonObject).requiredReadback ?? {}, result, "task-detail")) throw new AppError("DRAFT_UPGRADE_RESULT_MISMATCH", "升级任务尚未确认原样片关联与目标分辨率，未将普通结果标为高清升级完成");
+      if (active) result = readActiveGenerationTaskResult(result, { body: attempt.body, modelVariant: attempt.modelVariant, context,
+        ids: { taskId: receipt.taskId, ...(receipt.eventId !== undefined ? { eventId: receipt.eventId } : {}) } }).result;
+      if (job.parameters.draftUpgrade) {
+        if (!active && verifiedOptionReadbackFailure(attempt.requiredReadback ?? {}, result, "task-detail")) throw new AppError("DRAFT_UPGRADE_RESULT_MISMATCH", "升级任务尚未确认原样片关联与目标分辨率，未将普通结果标为高清升级完成");
+        if (active) {
+          const source = job.parameters.draftUpgrade as JsonObject, input = result.data?.[0]?.input_params;
+          const fields = { is_final_from_draft: true, original_task_id: source.sourceTaskId, resolution: "1080p" };
+          if (!isKling45DraftVariant(attempt.modelVariant) || source.resolution !== "1080p" || !input || typeof input !== "object"
+            || Object.entries(fields).some(([key, value]) => input[key] !== value) || input.is_draft === true) {
+            if (result.data?.[0]?.status === "FAIL") return parseOfficialTaskResult(job, receipt, result, running).outcome;
+            if (result.data?.[0]?.status !== "SUCCESS") return { ...running, progressLabel: "官方样片转正处理中，等待原样片关联核实" };
+            throw new AppError("DRAFT_UPGRADE_RESULT_MISMATCH", "官方尚未确认原可灵样片关联及1080P正式片参数，未把其他视频标为升级结果");
+          }
+        }
+      }
       const parsed = parseOfficialTaskResult(job, receipt, result, running);
       if (parsed.outputs) this.patch(job.id, { officialOutputs: parsed.outputs });
       return parsed.outcome;

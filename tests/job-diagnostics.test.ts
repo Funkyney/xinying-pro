@@ -7,6 +7,7 @@ import { XinyingDatabase } from "../src/core/database";
 import { XinyingService } from "../src/core/service";
 import { createAppPaths } from "../src/core/paths";
 import type { Job, JobEvent } from "../src/shared/contracts";
+import { inspectOfficialCreateResponse } from "../src/shared/official-create-response-inspection";
 
 const id = "11111111-1111-4111-8111-111111111111", at = "2026-12-02T07:00:00.000Z";
 const job = (parameters: Record<string, unknown> = {}, patch: Partial<Job> = {}) => ({ id, kind: "generation", status: "queued", automationStage: "queued",
@@ -21,6 +22,28 @@ describe("portable job diagnostic projection", () => {
     expect(buildJobDiagnosticReport(job(), []).submission).toMatchObject({ state: "not-submitted", mayHaveSubmitted: false, automaticResubmitAllowed: false });
     expect(buildJobDiagnosticReport(job({}, { status: "submitting" }), []).submission.state).toBe("preparing");
     expect(buildJobDiagnosticReport(job({ executionEngine: "web" }), []).submission.mayHaveSubmitted).toBe(false);
+  });
+  it("reports a pristine same-batch pause as not submitted, not changed permission or a failed upload", () => {
+    const report = buildJobDiagnosticReport(job({}, { status: "needs-human", automationStage: "attention", errorCode: "REUSE_SOURCE_UNAVAILABLE" }),
+      [event({}, { code: "REUSE_SOURCE_UNAVAILABLE", level: "warning" })]);
+    expect(report.task).toMatchObject({ errorCode: "REUSE_SOURCE_UNAVAILABLE", unrecognizedErrorCode: false });
+    expect(report.submission).toMatchObject({ state: "not-submitted", mayHaveSubmitted: false, receiptConfirmed: false,
+      officialTaskIds: [], automaticResubmitAllowed: false, nextAction: "review-preflight" });
+    expect(report.events[0]).toMatchObject({ code: "REUSE_SOURCE_UNAVAILABLE", level: "warning" });
+  });
+  it("exports bounded CREATE diagnostics without promoting a candidate number into a receipt or recovery identity", () => {
+    const responseInspection = inspectOfficialCreateResponse({ code: 0, data: { task_id: 82, token: "PRIVATE_TOKEN" }, message: "PRIVATE_ERROR" });
+    const report = buildJobDiagnosticReport(job({ officialAttempt: { state: "sending", responseInspection } }, { status: "needs-human" }), []);
+    expect(report.responseInspection).toEqual(responseInspection);
+    expect(report.submission).toMatchObject({ state: "submission-unconfirmed", mayHaveSubmitted: true, receiptConfirmed: false,
+      officialTaskIds: [], automaticResubmitAllowed: false, nextAction: "verify-original-receipt" });
+    expect(JSON.stringify(report)).not.toMatch(/PRIVATE_TOKEN|PRIVATE_ERROR/);
+  });
+  it("does not export arbitrary stored response fields or change old reports without an inspection", () => {
+    const responseInspection = { ...inspectOfficialCreateResponse({ data: { task_id: 82 } }), raw: { token: "PRIVATE_TOKEN" } };
+    const report = buildJobDiagnosticReport(job({ officialAttempt: { state: "sending", responseInspection } }), []);
+    expect(report).not.toHaveProperty("responseInspection"); expect(JSON.stringify(report)).not.toContain("PRIVATE_TOKEN");
+    expect(buildJobDiagnosticReport(job(), [])).not.toHaveProperty("responseInspection");
   });
   it.each(["submitting", "needs-human"] as const)("distinguishes upload in-flight from unknown receipt: %s", status => {
     const report = buildJobDiagnosticReport(job({ officialUploadPending: { sha256: "private", returnedMaterialId: 555 } }, { status }), []);

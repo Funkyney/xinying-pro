@@ -6,7 +6,7 @@ import { XinyingDatabase } from "../src/core/database";
 import { XinyingService } from "../src/core/service";
 import { createAppPaths } from "../src/core/paths";
 import { OfficialMcpService } from "../src/main/official-mcp/service";
-import { catalogCreateDocument, catalogImageModel, catalogVideoModel } from "./generation-model-catalog-fixture";
+import { catalogCreateDocument, catalogImageModel, catalogVideoModel, catalogListDocument, catalogActiveResponse, catalogActiveSubmitDocument } from "./generation-model-catalog-fixture";
 import { context } from "./official-mcp-fixture";
 import { modelProfile, replaceDynamicModelProfiles } from "../src/shared/model-profiles";
 import { materialDetailDoc } from "./official-material-fixture";
@@ -29,6 +29,9 @@ describe("official catalog adapter boundary uses only current-scope read APIs", 
       if (tool === "get_current_context") return { active_context: currentContext };
       if (tool === "blue_query_api_docs" && args.api_code === "t2v_session_task_create") return { data: catalogCreateDocument() };
       if (tool === "blue_query_api_docs" && args.api_code === "model_list") return { data: { api_code: "model_list", operation: "query", request_schema: { type: "object", properties: { select_tag_list: { type: "array", items: { type: "string" } } } } } };
+      if (tool === "blue_query_api_docs" && args.api_code === "model_catalog_list") return { data: catalogListDocument() };
+      if (tool === "blue_query_api_docs" && args.api_code === "generation_submit") return { data: catalogActiveSubmitDocument() };
+      if (tool === "blue_exec_api" && args.api_code === "model_catalog_list") return catalogActiveResponse(models, args.body.id);
       if (tool === "blue_exec_api" && args.api_code === "model_list") {
         if (args.body.select_tag_list[0] === failCategory) throw Error("Synthetic offline read");
         return { data: { models: structuredClone(models) } };
@@ -49,7 +52,7 @@ describe("official catalog adapter boundary uses only current-scope read APIs", 
     expect(result.items).toHaveLength(2); expect(result.items.every(item => item.status === "compatible" && !item.verifiedGeneration)).toBe(true);
     expect(modelCalls().map(([, args]) => args.body.select_tag_list)).toEqual([["全部"]]);
     await official.refreshGenerationModels(); expect(modelCalls()).toHaveLength(2);
-    expect(callTool.mock.calls.every(([tool, args]) => tool === "get_current_context" || tool === "blue_query_api_docs" || tool === "blue_exec_api" && args.api_code === "model_list")).toBe(true);
+    expect(callTool.mock.calls.every(([tool, args]) => tool === "get_current_context" || tool === "blue_query_api_docs" || tool === "blue_exec_api" && ["model_list", "model_catalog_list"].includes(args.api_code))).toBe(true);
     expect(runtime.available).not.toHaveBeenCalled(); expect(runtime.upload).not.toHaveBeenCalled(); expect(runtime.install).not.toHaveBeenCalled(); expect(oauth.connect).not.toHaveBeenCalled();
     expect(core.listJobs()).toEqual([]); expect(fetch).not.toHaveBeenCalled();
   });
@@ -128,7 +131,7 @@ describe("official catalog adapter boundary uses only current-scope read APIs", 
   }
   function expectNoMutationBoundary() {
     expect(runtime.available).not.toHaveBeenCalled(); expect(runtime.upload).not.toHaveBeenCalled(); expect(runtime.install).not.toHaveBeenCalled();
-    expect(callTool.mock.calls.some(([tool, args]) => tool === "create_runtime_lease" || tool === "blue_exec_api" && args.api_code !== "model_list")).toBe(false);
+    expect(callTool.mock.calls.some(([tool, args]) => tool === "create_runtime_lease" || tool === "blue_exec_api" && !["model_list", "model_catalog_list"].includes(args.api_code))).toBe(false);
   }
   it("checks a new video model's decoded image geometry before preparing Runtime, uploading or creating", async () => {
     const m = referenceModel("image"); await official.refreshGenerationModels();
@@ -154,7 +157,7 @@ describe("official catalog adapter boundary uses only current-scope read APIs", 
     runtime.available.mockResolvedValue(false);
     await expect(official.submitIfSupported(task)).rejects.toMatchObject({ code: "OFFICIAL_ROUTE_UNAVAILABLE", message: expect.stringContaining("上传组件") });
     expect(runtime.available).toHaveBeenCalledOnce(); expect(runtime.upload).not.toHaveBeenCalled();
-    expect(callTool.mock.calls.some(([tool, args]) => tool === "create_runtime_lease" || tool === "blue_exec_api" && args.api_code !== "model_list")).toBe(false);
+    expect(callTool.mock.calls.some(([tool, args]) => tool === "create_runtime_lease" || tool === "blue_exec_api" && !["model_list", "model_catalog_list"].includes(args.api_code))).toBe(false);
     expect(core.getJob(task.id).parameters.officialAttempt).toBeUndefined(); expect(fetch).not.toHaveBeenCalled();
   });
 });

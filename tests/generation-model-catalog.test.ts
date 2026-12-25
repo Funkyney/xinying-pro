@@ -86,13 +86,13 @@ describe("scoped persistent official model declarations, never generation permis
     scan.mockResolvedValueOnce([entry(), bad]);
     const result = await catalog.refresh(); expect(result.items).toEqual(previous.items); expect(result.checkedAt).toBe(previous.checkedAt); expect(result.error).toContain("保留"); expect(write).toHaveBeenCalledOnce();
   });
-  it("rechecks an old adapter revision even inside TTL without deleting or silently rewriting its old choices", async () => {
+  it.each([4, 5])("rechecks old adapter revision %s even inside TTL without deleting or silently rewriting its old choices", async revision => {
     const saved = await catalog.refresh(), cache = structuredClone(database.get(cacheKey())) as any;
-    cache.adapterRevision = 4; delete cache.lastAttemptedAt; database.set(cacheKey(), cache);
+    cache.adapterRevision = revision; delete cache.lastAttemptedAt; database.set(cacheKey(), cache);
     const old = construct(); expect(old.status()).toMatchObject({ stale: true, checkedAt: saved.checkedAt, items: saved.items });
     expect(scan).toHaveBeenCalledOnce();
     await old.refresh({ automatic: true }); expect(scan).toHaveBeenCalledTimes(2);
-    expect(database.get(cacheKey())).toMatchObject({ adapterRevision: 5 });
+    expect(database.get(cacheKey())).toMatchObject({ adapterRevision: 6 });
     expect(old.status().stale).toBe(false);
   });
   it("keeps the latest rejection, old draft profile and last success time instead of treating an all-failed scan as success", async () => {
@@ -103,7 +103,7 @@ describe("scoped persistent official model declarations, never generation permis
     expect(result.error).toContain("1 个型号未通过兼容检查"); expect(result.error).toContain("顶层声明");
     expect(result.items[0].reason).toBe(declined().reason);
     expect(modelProfile(entry().name)).toEqual(original); expect(isDynamicGenerationModel(entry().name)).toBe(true);
-    expect(database.get(cacheKey())).toMatchObject({ adapterRevision: 5, checkedAt: previous.checkedAt, lastAttemptedAt: new Date(now).toISOString(), error: result.error });
+    expect(database.get(cacheKey())).toMatchObject({ adapterRevision: 6, checkedAt: previous.checkedAt, lastAttemptedAt: new Date(now).toISOString(), error: result.error });
     expect(construct().status()).toEqual(result);
     expect(previous.items[0].status).toBe("compatible"); expect(previous.items[0].profile).toEqual(original);
   });

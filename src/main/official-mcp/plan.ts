@@ -18,6 +18,7 @@ import { officialModelAdaptationFailure, officialRequiredModelBodyFailure } from
 import { officialDeclaredFunction, officialEffectiveParameters } from "./model-declaration";
 import { mapOfficialDuration } from "./duration-options";
 import { officialNativeReferenceVariant } from "../../shared/generation-reference-policy";
+import { officialAudioOnlyReferenceFailure } from "./video-reference-policy";
 
 export interface OfficialContext extends JsonObject {
   context_ref: string;
@@ -103,7 +104,7 @@ export function planOfficialJob(job: Job, context: OfficialContext | null, model
   if (!properties.prompt || !properties.model_variant) return decline("官方生成接口参数契约不完整");
   const historyFailure = officialPromptHistoryContractFailure(properties);
   if (historyFailure) return decline(historyFailure);
-  const promptFailure = officialPromptContractFailure(job.promptSnapshot, properties.prompt, slots);
+  const promptFailure = officialPromptContractFailure(job.promptSnapshot, properties.prompt, slots, model.model_variant);
   if (promptFailure) return decline(promptFailure);
   for (const [key, value] of Object.entries({ aspect: p.aspectRatio === "自适应" ? "adaptive" : p.aspectRatio, resolution: p.resolution })) {
     const spec = params[key];
@@ -161,6 +162,8 @@ export function planOfficialJob(job: Job, context: OfficialContext | null, model
   }
   const materialFailure = officialMaterialContractFailure(slots, materials);
   if (materialFailure) return decline(materialFailure);
+  const audioOnlyFailure = officialAudioOnlyReferenceFailure(model, materials);
+  if (audioOnlyFailure) return decline(audioOnlyFailure);
   if (model.model_variant === "pixverseV7:reference2video" && !materials.some(item => item.kind === "image" || item.kind === "video")) {
     return decline("PixVerse V7 全能参考至少需要一张图片或一段视频；不能仅使用文字或音频");
   }

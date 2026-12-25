@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { directorManifestSchema, parseDirectorManifest } from "../../core/director-manifest";
+import { directorManifestShapeSchema, parseDirectorManifest } from "../../core/director-manifest";
 import type { XinyingService } from "../../core/service";
 import type { AiGenerationContext, AiGenerationMaterialPreview, AiGenerationMaterialPreviewInput, AiGenerationPlan, AiGenerationPlanApplication, AiGenerationTarget } from "../../shared/ai-contracts";
-import type { Project } from "../../shared/contracts";
+import type { DirectorManifest, Project } from "../../shared/contracts";
 import { modelGenerationControlDefaults, resolveGenerationOptionsForOutput } from "../../shared/generation-options";
 import { modelAspectRatios, modelProfile, seedance25Edition, generationModelProfiles } from "../../shared/model-profiles";
 import { projectDraft } from "../../shared/project-draft";
@@ -20,6 +20,7 @@ import { assertAiGenerationModel, selectedAiGenerationModel } from "../../shared
 import type { VideoReferenceAuthorization } from "../../shared/video-reference-authorization";
 import { AppError } from "../../core/errors";
 import { modelReferencePolicyKey, modelUsesNativeReferenceModeration } from "../../shared/generation-reference-policy";
+import { allowsPromptlessImageProcessing, imageProcessingPromptIssue } from "../../shared/promptless-image-processing";
 
 export const aiGenerationMaterialPreviewSchema = z.object({ requestId: z.string().uuid(),
   revision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER - 1), materialIndex: z.number().int().min(0).max(49),
@@ -28,10 +29,27 @@ export const aiGenerationMaterialPreviewSchema = z.object({ requestId: z.string(
 
 // Model-created proposals cannot retarget a project/session, rename projects,
 // grant permissions, append hidden references, or authorize paid generation.
-export const aiGenerationPlanInputSchema = directorManifestSchema.omit({ version: true, projectId: true, replaceMaterials: true, execution: true }).extend({
-  prompt: z.string().min(1).max(100_000),
-  settings: directorManifestSchema.shape.settings.unwrap().omit({ name: true, description: true }).optional(),
-}).strict();
+export const aiGenerationPlanInputSchema = directorManifestShapeSchema.omit({ version: true, projectId: true, replaceMaterials: true, execution: true }).extend({
+  prompt: z.string().max(100_000),
+  settings: directorManifestShapeSchema.shape.settings.unwrap().omit({ name: true, description: true }).optional(),
+}).strict().superRefine((value, context) => {
+  const processingIssue = imageProcessingPromptIssue(value.settings, value.prompt);
+  if (processingIssue) context.addIssue({ code: "custom", path: ["prompt"], message: processingIssue });
+  if (!value.prompt.trim() && !allowsPromptlessImageProcessing(value.settings,
+    value.materials.map(material => material.kind === "file" ? referenceMediaKindForPath(material.path) : null))) {
+    context.addIssue({ code: "custom", path: ["prompt"], message: "提示词不能为空；仅已适配图片高清可凭 1–14 张图片直接处理" });
+  }
+});
+
+function assertPromptlessProcessingTarget(prompt: string, settings: NonNullable<DirectorManifest["settings"]>,
+  materials: DirectorManifest["materials"], platformUrl: unknown): void {
+  const processingIssue = imageProcessingPromptIssue(settings, prompt);
+  if (processingIssue) throw new AppError("IMAGE_PROCESSING_PROMPT_UNSUPPORTED", processingIssue);
+  if (!prompt.trim() && !allowsPromptlessImageProcessing(settings,
+    materials.map(material => material.kind === "file" ? referenceMediaKindForPath(material.path) : null), platformUrl)) {
+    throw new AppError("DIRECTOR_PROMPT_EMPTY", "图片高清空提示词仅适用于当前项目与对话已适配的图片模型及 1–14 张图片");
+  }
+}
 
 /** Keep the full local snapshots for UI/recovery, not repeated model context. */
 export function generationContextForModel(value: AiGenerationContext, choiceModelName?: string, includeModels = false, includeWorkbenchDraft = true) {
@@ -353,6 +371,7 @@ export class AiGenerationPlanService {
     if ((existing?.revision ?? 0) !== expectedRevision) throw new Error("生成方案已被修改，请重新加载后再保存，未覆盖新版本");
     const conversation = this.store.getConversation(conversationId);
     const settings = this.effectiveSaveSettings(project, existing, input.settings, expectedRevision, conversation.targetRevision ?? 0);
+    assertPromptlessProcessingTarget(input.prompt, settings, input.materials, project.platformUrl);
     if (conversation.generationModels) assertAiGenerationModel(conversation.generationModels, settings.mode ?? project.mode, settings.modelName ?? project.modelName);
     // Resolve all files through the conversation grant BEFORE core validation
     // can hash them. Cloud analysis and platform upload are separate grants.
@@ -395,6 +414,7 @@ export class AiGenerationPlanService {
     const input = aiGenerationPlanInputSchema.parse(value);
     const conversation = this.store.getConversation(conversationId), project = this.project(conversationId);
     const settings = this.effectiveSaveSettings(project, this.store.generationPlan(conversationId), input.settings, expectedRevision, conversation.targetRevision ?? 0);
+    assertPromptlessProcessingTarget(input.prompt, settings, input.materials, project.platformUrl);
     if (conversation.generationModels) assertAiGenerationModel(conversation.generationModels, settings.mode ?? project.mode, settings.modelName ?? project.modelName);
     const target = this.target(project);
     const guard = () => {

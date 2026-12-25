@@ -6,6 +6,8 @@ import { modelAspectRatios, modelDurationLabel, modelDurationValues, modelProfil
 import { generationModelDisabled, generationModelSuffix, useGenerationModelProfiles } from "./generation-model-store";
 import { validImageOutputFormat } from "../shared/image-output-format";
 import { ImageOutputFormatControl } from "./components/ImageOutputFormatControl";
+import { imageBackgroundLabel, validImageBackground } from "../shared/image-background";
+import type { ImageBackground } from "../shared/contracts";
 
 export interface AiComposerModeState {
   mode: AiComposerMode;
@@ -20,7 +22,7 @@ function savedOptions(value: unknown, mode: "text-image" | "video"): value is Ai
   if (item.mode !== mode || ![item.modelName, item.aspectRatio, item.resolution].every(field => typeof field === "string" && field.length > 0 && field.length <= 256)
     || !Number.isInteger(item.count) || item.count < 1 || item.count > 20 || typeof item.networkEnabled !== "boolean") return false;
   return item.mode === "video" ? Number.isInteger(item.duration) && item.duration >= -1 && item.duration <= 60 && typeof item.audioEnabled === "boolean" && typeof item.draftMode === "boolean" && ["mp4", "mov"].includes(item.videoFormat)
-    : ["default", "opaque", "transparent"].includes(item.imageBackground) && (item.imageOutputFormat === undefined || validImageOutputFormat(item.imageOutputFormat));
+    : validImageBackground(item.imageBackground) && (item.imageOutputFormat === undefined || validImageOutputFormat(item.imageOutputFormat));
 }
 export function readComposerMode(id?: string): AiComposerModeState {
   const fallback = defaults();
@@ -80,7 +82,7 @@ export function AiComposerModes({ value, attachments, disabled, onChange }: { va
             <label>声音<input type="checkbox" disabled={profile?.controlSupport?.audioEnabled === false} checked={options.audioEnabled} onChange={event => update({ audioEnabled: event.target.checked })} /></label>
             <label title="开启后使用 480P、MP4；关闭后可重新选择清晰度">样片 · 480P MP4<input type="checkbox" checked={options.draftMode} onChange={event => update(event.target.checked ? { draftMode: true, resolution: "480p", videoFormat: "mp4" } : { draftMode: false })} /></label>
             <label>视频格式<select aria-label="快捷视频格式" value={options.videoFormat} disabled={options.draftMode || profile?.parameterSupport?.videoFormat === false && options.videoFormat === "mp4"} onChange={event => update({ videoFormat: event.target.value as "mp4" | "mov" })}>{profile?.parameterSupport?.videoFormat === false ? <>{options.videoFormat !== "mp4" && <option value={options.videoFormat} disabled>{options.videoFormat.toUpperCase()} · 原参数保留，需核对</option>}<option value="mp4">模型默认输出</option></> : profile?.videoFormats.map(format => <option key={format} value={format}>{format.toUpperCase()}</option>)}</select></label>
-          </> : <><label>图片背景<select aria-label="快捷图片背景" value={options.imageBackground} onChange={event => update({ imageBackground: event.target.value as "default" | "opaque" | "transparent" })}><option value="default">模型默认</option>{profile?.imageBackgrounds?.map(background => <option key={background} value={background}>{background === "transparent" ? "透明" : "不透明"}</option>)}</select></label><ImageOutputFormatControl modelName={options.modelName} value={options.imageOutputFormat} label="快捷图片格式" onChange={imageOutputFormat => update({ imageOutputFormat })} /></>}
+          </> : <><label>图片背景<select aria-label="快捷图片背景" value={options.imageBackground} onChange={event => update({ imageBackground: event.target.value as ImageBackground })}><option value="default">模型默认</option>{profile?.imageBackgrounds?.map(background => <option key={background} value={background}>{imageBackgroundLabel(background)}</option>)}</select></label><ImageOutputFormatControl modelName={options.modelName} value={options.imageOutputFormat} label="快捷图片格式" onChange={imageOutputFormat => update({ imageOutputFormat })} /></>}
           <label>联网搜索<input type="checkbox" checked={options.networkEnabled} disabled={!profile?.networkSearchSupported} onChange={event => update({ networkEnabled: event.target.checked })} /></label>
           {issue && <p className="ai-quick-issue">{issue}</p>}
           <p>仅官方 MCP · 原文提交 · 确认后生成<br />数量为独立任务数，单任务出图规则以模型为准；参数提交前重查官方能力。</p>

@@ -10,7 +10,7 @@ export function ImageBackgroundControl({ modelName, value, onChange, capabilitie
   modelName: string; value?: ImageBackground; onChange(value: ImageBackground): void; capabilities?: GenerationCapabilities | null;
 }) {
   const id = useId(), selected = value ?? "default";
-  const options: ImageBackground[] = ["default", ...((imageConstraints(modelName, capabilities)?.backgrounds ?? modelProfile(modelName)?.imageBackgrounds ?? []).filter(item => item === "opaque" || item === "transparent") as ImageBackground[])];
+  const options: ImageBackground[] = ["default", ...((imageConstraints(modelName, capabilities)?.backgrounds ?? modelProfile(modelName)?.imageBackgrounds ?? []).filter(item => item === "auto" || item === "opaque" || item === "transparent") as ImageBackground[])];
   const unsupported = !options.includes(selected);
   if (options.length === 1 && !unsupported) return null;
   return <label className="image-background-control">图片背景

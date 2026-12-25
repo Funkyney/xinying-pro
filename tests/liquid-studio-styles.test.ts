@@ -279,22 +279,24 @@ describe("Liquid workbench presentation and existing controls", () => {
     expect(onRemove).toHaveBeenCalledExactlyOnceWith("audio");
   });
 
-  it("retains actual parameter onChange, tab state and a changed draft across a theme switch", () => {
-    applySourceStyles("light");
-    act(() => { duration().value = "12"; duration().dispatchEvent(new Event("change", { bubbles: true })); });
-    expect(change).toHaveBeenCalledExactlyOnceWith({ duration: 12 });
-    act(() => tab("高级选项").click()); applySourceStyles("dark");
-    expect(find<HTMLElement>(".studio-advanced-panel").hidden).toBe(false);
-    expect(find<HTMLElement>(".studio-model-panel").hidden).toBe(true);
-    // JSDOM incorrectly lets the later .studio-model-panel display:grid win
-    // over the original, stronger .studio-parameter-panel[hidden] rule. Assert
-    // the real hidden state here; native visibility stays an Electron QA item.
-    const network = [...host.querySelectorAll(".switch-row")].find(row => row.querySelector("strong")?.textContent === "联网搜索")!.querySelector<HTMLInputElement>("input")!;
-    expect(network.disabled).toBe(false); expect(network.checked).toBe(true);
-    act(() => network.click()); expect(change).toHaveBeenLastCalledWith({ networkEnabled: false });
-    act(() => tab("模型").click());
-    expect(duration().value).toBe("12");
-    expect(find<HTMLElement>(".studio-model-panel").hidden).toBe(false);
-    expect(capabilities).not.toHaveBeenCalled();
+  describe("one live workbench already displaying its initial light theme", () => {
+    beforeEach(() => { applySourceStyles("light"); });
+    it("retains actual parameter onChange, tab state and a changed draft across a theme switch", () => {
+      act(() => { duration().value = "12"; duration().dispatchEvent(new Event("change", { bubbles: true })); });
+      expect(change).toHaveBeenCalledExactlyOnceWith({ duration: 12 });
+      act(() => tab("高级选项").click()); applySourceStyles("dark");
+      expect(find<HTMLElement>(".studio-advanced-panel").hidden).toBe(false);
+      expect(find<HTMLElement>(".studio-model-panel").hidden).toBe(true);
+      // JSDOM incorrectly lets the later .studio-model-panel display:grid win
+      // over the original, stronger .studio-parameter-panel[hidden] rule. Assert
+      // the real hidden state here; native visibility stays an Electron QA item.
+      const network = [...host.querySelectorAll(".switch-row")].find(row => row.querySelector("strong")?.textContent === "联网搜索")!.querySelector<HTMLInputElement>("input")!;
+      expect(network.disabled).toBe(false); expect(network.checked).toBe(true);
+      act(() => network.click()); expect(change).toHaveBeenLastCalledWith({ networkEnabled: false });
+      act(() => tab("模型").click());
+      expect(duration().value).toBe("12");
+      expect(find<HTMLElement>(".studio-model-panel").hidden).toBe(false);
+      expect(capabilities).not.toHaveBeenCalled();
+    });
   });
 });

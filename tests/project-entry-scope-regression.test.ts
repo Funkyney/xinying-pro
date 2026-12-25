@@ -8,7 +8,7 @@ import { createAppPaths } from "../src/core/paths";
 import { OfficialMcpService } from "../src/main/official-mcp/service";
 import { DEFAULT_XINYING_MODEL, dynamicModelTargetMatches, isDynamicGenerationModel, replaceDynamicModelProfiles } from "../src/shared/model-profiles";
 import type { Project } from "../src/shared/contracts";
-import { catalogCreateDocument, catalogVideoModel } from "./generation-model-catalog-fixture";
+import { catalogCreateDocument, catalogVideoModel, catalogListDocument, catalogActiveResponse } from "./generation-model-catalog-fixture";
 
 const contextKey = "official_mcp_context_v1";
 const contextA = { context_ref: "synthetic-issued-a", project_id: "synthetic-project-a", avp_session_id: "synthetic-session-a", mode: "capability" };
@@ -55,6 +55,8 @@ describe("entering official projects while scoped model declarations are active"
         type: "object", properties: { select_tag_list: { type: "array", items: { type: "string" } } },
       } } };
       if (tool === "blue_exec_api" && args.api_code === "model_list") return { data: { models: [structuredClone(sameNameDeclaration)] } };
+      if (tool === "blue_query_api_docs" && args.api_code === "model_catalog_list") return { data: catalogListDocument() };
+      if (tool === "blue_exec_api" && args.api_code === "model_catalog_list") return catalogActiveResponse([sameNameDeclaration], args.body.id);
       throw Error(`Only read-only directory/context/model operations are allowed, not ${tool}:${args.api_code ?? ""}`);
     });
     official = new OfficialMcpService(core, { store: { available: () => true, read: () => ({ clientId: "synthetic-project-entry-account" }) }, connecting: false,
@@ -78,7 +80,7 @@ describe("entering official projects while scoped model declarations are active"
 
   function expectNoRemoteWritesOrJobs() {
     expect(callTool.mock.calls.every(([tool, args]) => tool === "browse_contexts" || tool === "get_current_context" || tool === "blue_query_api_docs"
-      || tool === "blue_exec_api" && args.api_code === "model_list")).toBe(true);
+      || tool === "blue_exec_api" && ["model_list", "model_catalog_list"].includes(args.api_code))).toBe(true);
     expect(runtime.available).not.toHaveBeenCalled(); expect(runtime.install).not.toHaveBeenCalled(); expect(runtime.upload).not.toHaveBeenCalled();
     expect(core.listJobs()).toEqual([]); expect(fetch).not.toHaveBeenCalled();
   }

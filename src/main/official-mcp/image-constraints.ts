@@ -6,6 +6,14 @@ import { AppError } from "../../core/errors";
 import { assertUploadSnapshot } from "./upload-snapshot";
 import type { JsonObject } from "./transport";
 import { officialImageFunction, officialMaterialUploadFailure, OFFICIAL_UPLOAD_MAX_SIZE_MB } from "./material-contract";
+import { imageUpscaleDimensionFailure, isOfficialImageUpscale } from "./image-upscale";
+
+export function officialImageBackgrounds(model: JsonObject | undefined): string[] {
+  const spec = model?.agent_schema?.params?.background_color, output = officialImageFunction(model)?.outputConfig?.background_color;
+  return spec?.supported !== false && (spec?.supported === true || output?.supported === true) && Array.isArray(spec?.options)
+    && spec.options.every((value: unknown) => typeof value === "string")
+    ? [...spec.options] : [];
+}
 
 export function officialImageConstraints(model: JsonObject | undefined): ImageGenerationConstraints | undefined {
   const fn = officialImageFunction(model);
@@ -28,7 +36,7 @@ export function officialImageConstraints(model: JsonObject | undefined): ImageGe
     formats: strings(input.formats), shortSide: range(input.ShortSiderange), longSide: range(input.LongSiderange),
     ...(input.minAspectRatio > 0 ? { minAspectRatio: input.minAspectRatio } : {}), ...(input.maxAspectRatio > 0 ? { maxAspectRatio: input.maxAspectRatio } : {}),
     aspectRatios: strings(params.aspect?.options), resolutions: strings(params.resolution?.options),
-    backgrounds: params.background_color?.supported === true ? strings(params.background_color.options) : [] };
+    backgrounds: officialImageBackgrounds(model) };
 }
 
 export function imageDimensionFailure(width: number, height: number, limits: ImageGenerationConstraints): string | undefined {
@@ -42,7 +50,7 @@ export function imageDimensionFailure(width: number, height: number, limits: Ima
 
 /** Validate ALL native image originals before the first lease/upload. Never resize,
  * recode or apply video portrait rules. Verify bytes against the approved snapshot. */
-export async function assertNativeImageConstraints(references: ReferenceAsset[], model: JsonObject | undefined, guard: () => void): Promise<void> {
+export async function assertNativeImageConstraints(references: ReferenceAsset[], model: JsonObject | undefined, guard: () => void, resolution?: unknown): Promise<void> {
   if (!references.length) return;
   const limits = officialImageConstraints(model), fn = officialImageFunction(model);
   if (!limits) throw new AppError("OFFICIAL_IMAGE_CONTRACT_INVALID", "官方图片素材契约不完整；未上传");
@@ -53,7 +61,7 @@ export async function assertNativeImageConstraints(references: ReferenceAsset[],
   // Without declared geometry there is no invented universal pixel policy.
   // Upload byte/format checks above use the official upload interface's total
   // cap when a model explicitly declares null, not a guessed per-model limit.
-  if (!limits.shortSide && !limits.longSide && limits.minAspectRatio === undefined && limits.maxAspectRatio === undefined) return;
+  if (!limits.shortSide && !limits.longSide && limits.minAspectRatio === undefined && limits.maxAspectRatio === undefined && !isOfficialImageUpscale(model)) return;
   for (const reference of references) {
     guard(); await assertUploadSnapshot(reference); guard();
     if (reference.fileSize > 128 * 1024 * 1024) throw new AppError("OFFICIAL_IMAGE_REFERENCE_INVALID", "参考图超过本地安全检查上限；原图保留，未上传");
@@ -67,6 +75,8 @@ export async function assertNativeImageConstraints(references: ReferenceAsset[],
       if (!format || !limits.formats.some(item => (item === "jpeg" ? "jpg" : item) === format) || (metadata.pages ?? 1) !== 1) throw new AppError("OFFICIAL_IMAGE_REFERENCE_INVALID", `${reference.name}：实际图片格式不受模型支持或包含多帧；原图保留，未转换或上传`);
       const failure = imageDimensionFailure(width ?? 0, height ?? 0, limits);
       if (failure) throw new AppError("OFFICIAL_IMAGE_REFERENCE_INVALID", `${reference.name}：${failure}；请更换参考图，未缩放、裁剪或上传`);
+      const upscaleFailure = imageUpscaleDimensionFailure(model, resolution, width, height);
+      if (upscaleFailure) throw new AppError("OFFICIAL_IMAGE_REFERENCE_INVALID", `${reference.name}：${upscaleFailure}`);
     } catch (error) {
       if (error instanceof AppError) throw error;
       throw new AppError("OFFICIAL_IMAGE_REFERENCE_INVALID", `${reference.name}：图片损坏、无法解码或超过一亿像素检查上限；原图保留，未上传`);

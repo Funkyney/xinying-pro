@@ -17,6 +17,10 @@ const nativeReferenceVariants = new Set([
   "kling-v2-1:video-to-audio", "vlc_enhance_video_hd:img2video",
   "viduq4-preview:reference2video", "viduq4-preview:img2video",
   "viduq3:reference2video", "viduq3-pro:img2video",
+  // Exact 2026-12-24 model_catalog_list + model_list declarations. These
+  // providers consume ordinary references under their own server moderation,
+  // never Seedance's private portrait registration or a no-person assertion.
+  "magi-2:reference2video", "magi-2:img2video", "kling-v4-5-preview:img2video",
 ]);
 
 export function officialNativeReferenceVariant(variant: unknown): boolean {
@@ -33,6 +37,12 @@ export function modelUsesNativeReferenceModeration(modelName: string | undefined
  * another provider's moderation. Match complete variants, never a prefix. */
 export function officialSeedancePortraitScope(variant: unknown): "seedance" | "seedance_overseas" | undefined {
   const scopes: Record<string, "seedance" | "seedance_overseas"> = {
+    "doubao-seedance-2-6-261215:reference2video": "seedance",
+    "doubao-seedance-2-6-261215:img2video": "seedance",
+    "doubao-seedance-2-6-flash-261215:reference2video": "seedance",
+    "doubao-seedance-2-6-flash-261215:img2video": "seedance",
+    "dreamina-seedance-2-6-261215:reference2video": "seedance_overseas",
+    "dreamina-seedance-2-6-261215:img2video": "seedance_overseas",
     "doubao-seedance-2-5-260628:reference2video": "seedance",
     "doubao-seedance-2-5-260628:img2video": "seedance",
     "doubao-seedance-2-5-flash-261115:reference2video": "seedance",

@@ -1,5 +1,6 @@
 import type { JsonObject } from "./transport";
 import { layerProcessingFields, officialLayerProcessingContract } from "./processing-options";
+import { isOfficialImageUpscale, officialImageUpscaleContractFailure } from "./image-upscale";
 
 const params = new Set(["aspect", "resolution", "duration", "generateAudio", "output_format", "is_draft", "image_generation_numbers", "background_color", "prompt_optimizer", "auto_portrait_audit", "enhance_video_hd"]);
 const outputs = new Set(["toolList", "auto_portrait_audit", "prompt_optimizer", "enhance_video_hd", "generateAudio", "output_format", "is_draft", "image_generation_numbers", "background_color",
@@ -9,8 +10,8 @@ const inputs = new Set(["inputMaterialType", "imageValidation", "videoValidation
 const specKeys = new Set(["type", "options", "default", "supported", "required", "list", "NumbersList", "tips", "image_options", "value"]);
 const validationKeys = new Set(["is_required", "is_required_first_frame", "maxCount", "formats", "minAspectRatio", "maxAspectRatio", "ShortSiderange", "LongSiderange", "maxSize", "minSize",
   "minDuration", "maxDuration", "limitTotalDuration", "maxTotalDuration", "minFrame", "maxFrame", "minPixels", "maxPixels"]);
-const slotKeys = new Set(["slot", "type", "required", "material_type", "max_count", "min_count", "max_length", "min_length", "tips", "requires"]);
-const modelKeys = new Set(["model_name", "model_display_name", "model_variant", "agent_schema", "function_list", "code", "url", "model_tags", "generation_flow_task_type"]);
+const slotKeys = new Set(["slot", "type", "required", "material_type", "max_count", "min_count", "max_length", "min_length", "tips", "requires", "allow_audio_only"]);
+const modelKeys = new Set(["model_name", "model_display_name", "model_variant", "agent_schema", "function_list", "code", "url", "model_tags", "generation_flow_task_type", "__catalog"]);
 const record = (v: unknown): v is JsonObject => Boolean(v) && typeof v === "object" && !Array.isArray(v);
 const primitive = (v: unknown) => v === null || typeof v === "string" || typeof v === "boolean" || typeof v === "number" && Number.isFinite(v);
 const enumParams = new Set(["aspect", "resolution", "duration", "output_format", "image_generation_numbers", "background_color"]);
@@ -21,7 +22,7 @@ const boundedText = (value: unknown, max = 16_000): value is string => typeof va
 const nonnegative = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
 const scalarList = (value: unknown, namedBackground = false) => Array.isArray(value) && value.length <= 128 && value.every(item => primitive(item)
-  || namedBackground && record(item) && Object.keys(item).length === 2 && boundedText(item.name, 256) && ["opaque", "transparent"].includes(item.value));
+  || namedBackground && record(item) && Object.keys(item).length === 2 && boundedText(item.name, 256) && ["auto", "opaque", "transparent"].includes(item.value));
 const rgba = (value: unknown) => Array.isArray(value) && value.length === 4 && value.slice(0, 3).every(channel => Number.isInteger(channel) && channel >= 0 && channel <= 255)
   && typeof value[3] === "number" && Number.isFinite(value[3]) && value[3] >= 0 && value[3] <= 1;
 const namedList = (value: unknown, valid: (item: unknown) => boolean) => Array.isArray(value) && value.length <= 128 && value.every(item => record(item)
@@ -61,6 +62,9 @@ function parameterFailure(key: string, value: unknown, parameter: boolean, stric
   if (value.type !== undefined && (typeof value.type !== "string" || !["enum", "bool", "boolean"].includes(value.type)
     || parameter && (enumParams.has(key) ? value.type !== "enum" : !["bool", "boolean"].includes(value.type)))) return "模型参数类型声明尚未适配";
   const rgbaBackground = adobe && key === "background_color";
+  if (!adobe && key === "background_color" && value.supported !== false
+    && (value.default != null && !["auto", "opaque", "transparent"].includes(value.default)
+      || Array.isArray(value.options) && value.options.some((option: unknown) => !["auto", "opaque", "transparent"].includes(String(option))))) return "图片背景模式包含尚未适配的取值";
   if (rgbaBackground && value.default != null && !rgba(value.default)) return "Adobe 背景默认值必须为明确的 RGBA 四元组";
   if (value.default !== undefined && !primitive(value.default) && !(rgbaBackground && rgba(value.default))) return "模型参数默认值不能包含未适配结构";
   if (value.value !== undefined && (parameter || !["generateAudio", "is_draft", "prompt_optimizer", "auto_portrait_audit", "enhance_video_hd"].includes(key) || typeof value.value !== "boolean")) return "模型参数调用值声明尚未适配";
@@ -89,6 +93,15 @@ export function officialModelAdaptationFailure(model: JsonObject, strict = false
   if (!record(agent) || !record(agent.params) || !Array.isArray(agent.input_slots)) return "模型输入与参数契约不完整，等待适配";
   const unknownKeys = Object.keys(model).filter(key => !modelKeys.has(key) && (strict || unknownConstraint(key, model[key])));
   if (unknownKeys.length) return `模型包含尚未适配的顶层声明（${unknownKeys.slice(0, 4).map(key => key.slice(0, 64)).join("、")}），未忽略语义`;
+  if (model.__catalog !== undefined) {
+    const catalog = model.__catalog;
+    if (!record(catalog) || Object.keys(catalog).sort().join() !== "access,category,id,use" || catalog.id !== model.model_variant
+      || !boundedText(catalog.use, 256) || !catalog.use || !boundedText(catalog.category, 256) || !catalog.category.startsWith("generation/")
+      || !Array.isArray(catalog.access) || catalog.access.length !== 1 || !record(catalog.access[0])
+      || Object.keys(catalog.access[0]).sort().join() !== "api_code,mode,model_param,model_value"
+      || catalog.access[0].api_code !== "generation_submit" || catalog.access[0].mode !== "async"
+      || catalog.access[0].model_param !== "model" || catalog.access[0].model_value !== catalog.id) return "新模型目录的型号或访问协议未精确匹配，未切换生成接口";
+  }
   // Observed in the official 2026-12-19 model_list response. Presentation only:
   // never use this label as model identity, a request value or a rule override.
   if (model.model_display_name !== undefined && !boundedText(model.model_display_name, 256)) return "模型显示名称声明无效";
@@ -96,7 +109,9 @@ export function officialModelAdaptationFailure(model: JsonObject, strict = false
   if (model.model_tags !== undefined && (!Array.isArray(model.model_tags) || model.model_tags.length > 128 || model.model_tags.some((tag: unknown) => !boundedText(tag, 256)))) return "模型分类标签声明无效";
   if (Object.keys(agent).some(key => !["input_slots", "params"].includes(key) && (strict || unknownConstraint(key, agent[key])))) return "模型包含尚未适配的输入结构声明";
   const declaredFunctions = Array.isArray(model.function_list) ? model.function_list : [];
-  const functions = strict ? declaredFunctions : declaredFunctions.filter(fn => record(fn) && typeof model.model_variant === "string" && typeof fn.inner_task_type === "string" && model.model_variant.endsWith(`:${fn.inner_task_type}`));
+  const functions = strict || isOfficialImageUpscale(model) ? declaredFunctions : declaredFunctions.filter(fn => record(fn) && typeof model.model_variant === "string" && typeof fn.inner_task_type === "string" && model.model_variant.endsWith(`:${fn.inner_task_type}`));
+  const upscaleFailure = officialImageUpscaleContractFailure(model);
+  if (upscaleFailure) return upscaleFailure;
   const layer = officialLayerProcessingContract(model);
   if (layer.declared && "failure" in layer) return layer.failure;
   const adobe = model.model_variant === "adobe_remove_bg:remove_bg" && functions.length === 1 && functions[0]?.inner_task_type === "remove_bg";
@@ -143,6 +158,7 @@ export function officialModelAdaptationFailure(model: JsonObject, strict = false
     if (strict && (slot.type !== undefined && !["text", "material"].includes(slot.type) || slot.material_type !== undefined && !["image", "video", "audio", "document"].includes(slot.material_type)
       || slot.required !== undefined && typeof slot.required !== "boolean")) return "模型素材槽位类型或必填声明无效";
     if (slot.tips !== undefined && !boundedText(slot.tips)) return "模型素材槽位说明声明无效";
+    if (slot.allow_audio_only !== undefined && (slot.slot !== "audio" || typeof slot.allow_audio_only !== "boolean")) return "纯音频参考声明必须为音频槽位的明确布尔值";
     if (slot.requires !== undefined && (slot.slot !== "tailFrame" || slot.requires !== "firstFrame" || !agent.input_slots.some((item: unknown) => record(item) && item.slot === "firstFrame"))) return "模型素材依赖尚未适配，未忽略条件";
     for (const field of ["max_count", "min_count", "max_length", "min_length"]) if (slot[field] !== undefined && !count(slot[field])) return "模型素材契约数量或长度声明无效";
     if (slot.min_count !== undefined && slot.max_count !== undefined && slot.min_count > slot.max_count || slot.min_length !== undefined && slot.max_length !== undefined && slot.min_length > slot.max_length) return "模型素材契约数量或长度的下限大于上限";
@@ -154,7 +170,7 @@ export function officialModelAdaptationFailure(model: JsonObject, strict = false
 /** Model-side required is independent of the generic CREATE JSON Schema.
  * A known name is insufficient: the actual mapper must emit its exact field. */
 export function officialRequiredModelBodyFailure(model: JsonObject, body: JsonObject): string | null {
-  const functions = Array.isArray(model.function_list) ? model.function_list.filter(fn => record(fn) && typeof model.model_variant === "string" && typeof fn.inner_task_type === "string" && model.model_variant.endsWith(`:${fn.inner_task_type}`)) : [];
+  const functions = Array.isArray(model.function_list) ? model.function_list.filter(fn => record(fn) && typeof model.model_variant === "string" && typeof fn.inner_task_type === "string" && (model.model_variant.endsWith(`:${fn.inner_task_type}`) || isOfficialImageUpscale(model) && fn.inner_task_type === "image_upscale")) : [];
   for (const container of [model.agent_schema?.params, ...functions.map(fn => fn?.outputConfig)]) {
     if (!record(container)) continue;
     const required = new Set<string>(Array.isArray(container.required) ? container.required : []);

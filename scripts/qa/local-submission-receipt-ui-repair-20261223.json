@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-submission-receipt-ui-local-repair-20261223",
+  "version": "1.0.14",
+  "authorization": {
+    "sourceRepairApproved": true,
+    "localReplacementAuthorized": false,
+    "publicationAuthorized": false,
+    "versionChangeAuthorized": false,
+    "credentialsOrProfileAccessAuthorized": false,
+    "generationOrUploadAuthorized": false
+  },
+  "before": {
+    "version": "1.0.14",
+    "commit": "d453a0df6a1db55711835f8dc4be0ccaa5ea5f47",
+    "sourceFiles": 544,
+    "sourceInventorySha256": "c5e97c3b09a8843134083135e1a394f984984186a4202b8561b955e0fc91f007",
+    "verifierPath": "scripts/qa/release-video-authorization-legacy-version-transition-20261220.mjs",
+    "verifierSha256": "4395c2c45766b3d06e2169d452f3572534836b022ed266493503bce3bedbaa18",
+    "manifestPath": "scripts/qa/release-video-authorization-legacy-version-transition-20261220.json",
+    "manifestSha256": "29e9bdfd22c115c44649dfb125ae96776f888e86ad08b0bf9463ebcb37dbffe2"
+  },
+  "after": {
+    "sourceFiles": 545,
+    "sourceInventorySha256": "6ca356dfee228c84fc507095895544a4f851981a532aab6b8f5bfd02282a66f1"
+  },
+  "changes": {
+    "src/core/job-diagnostics.ts": {
+      "beforeSha256": "ba68db2da73ca2df4f9cfbc1c573f1d2e5742c925489b1d9ca73e952db379350",
+      "afterSha256": "fa5153c4ab68b532937c521b3fd0d5bc2d32bca42b31a216364812ca1c201d4d"
+    },
+    "src/main/ai/generation-submission.ts": {
+      "beforeSha256": "548d2b8753d99d05a0bd8df1678b9d7ad75f1b4ff93b280e8f2c0db65406e32e",
+      "afterSha256": "ebb08f9468547e198dbc9be718c523806701a92d618c773eed77970f5e84a2a3"
+    },
+    "src/main/job-worker.ts": {
+      "beforeSha256": "5969be02d97890b2bfb2315e8c4585983b72b30f86bdd020412155533d6e0002",
+      "afterSha256": "7c6b0715da77338a07ed9b5f9ac070da0459ded3a97132fa91b64a2244199963"
+    },
+    "src/main/official-mcp/service.ts": {
+      "beforeSha256": "7b9c24889754c1207802747b8250b65aff48aee5f4d2a86ac716a29547e6b1f4",
+      "afterSha256": "e74f1b59cc582ed02a5bcefa9748379d9cec1896a44b240061c2bb1247ca8048"
+    },
+    "src/shared/job-diagnostics.ts": {
+      "beforeSha256": "c50ad0287e9fc3269f01f4ef25bfef7f1cd7c91ebf563684e2188c82f11a6fd3",
+      "afterSha256": "7d57920a975c01a5cb7d464b39d531fc96ab93c8ae253eca53e2ee9e7bb8021d"
+    }
+  },
+  "added": {
+    "src/shared/official-create-response-inspection.ts": {
+      "sha256": "2afe9d61ee3127a8f172330261c38f578c0247e50b3b87c335ff969b2207bc9f"
+    }
+  },
+  "beforeFixture": {
+    "path": "tests/fixtures/official-generation-submission-receipt-ui-before-20261223.json",
+    "sha256": "d2bc439fb0c3ef35177115b441b891444fa82a049c1630bae719a437cd5fc9f9"
+  }
+}

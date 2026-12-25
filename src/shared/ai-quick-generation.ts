@@ -3,6 +3,7 @@ import type { DirectorManifest, ImageBackground, ImageOutputFormat, ProjectMode,
 import { DEFAULT_XINYING_MODEL, modelAspectRatios, modelDurationSupported, modelProfile, XINYING_IMAGE_PROFILES, type XinyingModelProfile } from "./model-profiles";
 import { modelGenerationControlDefaults } from "./generation-options";
 import { modelUsesNativeReferenceModeration } from "./generation-reference-policy";
+import { allowsPromptlessImageProcessing, imageProcessingPromptIssue } from "./promptless-image-processing";
 
 export type AiComposerMode = "agent" | "text-image" | "reference-image" | "video";
 export const AI_COMPOSER_MODES = [
@@ -108,11 +109,14 @@ export function quickAttachmentsIssue(mode: AiComposerMode, items: readonly AiAt
 }
 
 /** Preserve raw prompt/order. No rewriting, file reads, model calls or uploads. */
-export function quickPlanInput(text: string, options: AiQuickGenerationOptions, attachments: readonly AiAttachment[], personChecks: AiQuickGenerationInput["personChecks"] = []): Pick<DirectorManifest, "prompt" | "count" | "settings" | "materials"> {
+export function quickPlanInput(text: string, options: AiQuickGenerationOptions, attachments: readonly AiAttachment[], personChecks: AiQuickGenerationInput["personChecks"] = [], targetUrl?: unknown): Pick<DirectorManifest, "prompt" | "count" | "settings" | "materials"> {
   const issue = quickOptionsIssue(options, attachments) ?? quickAttachmentsIssue(options.mode, attachments);
   if (issue) throw Error(issue);
   const profile = modelProfile(options.modelName)!;
-  if (profile.promptRequired !== false && !text.trim() || text.length > 100_000) throw Error("请输入生成提示词，最多100000字");
+  const processingIssue = imageProcessingPromptIssue({ modelName: options.modelName, mode: options.mode === "video" ? undefined : "image-generation" }, text);
+  if (processingIssue) throw Error(processingIssue);
+  if ((!text.trim() && !allowsPromptlessImageProcessing({ modelName: options.modelName, mode: options.mode === "video" ? undefined : "image-generation" }, attachments.map(item => item.kind), targetUrl))
+    || text.length > 100_000) throw Error("请输入生成提示词，最多100000字；仅已适配图片高清可凭 1–14 张图片直接处理");
   const selectedMode = options.mode === "video" ? quickVideoMode(profile, attachments) : "image-generation";
   if (!selectedMode || !profile.modes.includes(selectedMode)) throw Error("当前模型不支持此次快捷生成模式，请保留素材并明确选择对应模式");
   if (attachments.length > profile.materialLimits.maxTotal || (["image", "video", "audio"] as const).some(kind => attachments.filter(item => item.kind === kind).length > profile.materialLimits[kind])) throw Error("附件数量超过所选模型限制，请减少素材");

@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-official-model-protocol-update-release-20261224",
+  "version": "1.0.15",
+  "authorization": {
+    "publicationAuthorized": true,
+    "localReplacementAuthorized": false,
+    "versionChangeAuthorized": true,
+    "dependencyOrBuildPolicyChangesAuthorized": false,
+    "priorPermissionGrantsInherited": false,
+    "dependencySecurityPatchAuthorized": true,
+    "currentResidualAuditPolicyReviewAuthorized": true,
+    "credentialsOrProfileAccessAuthorized": false,
+    "generationOrUploadAuthorized": false
+  },
+  "source": {
+    "sourceFiles": 551,
+    "normalizedInventorySha256": "3254e904f915354d469f2e2e2d47b8ca97b3caedd460e8767fd3b6b0d157b136",
+    "byteExactInventorySha256": "87e6f1f861862daba1290537763d53b6cc7be0f870058aa7837234706136db60"
+  },
+  "sourceOnlyProof": {
+    "verifier": {
+      "path": "scripts/qa/official-model-update-source-transition-20261223.mjs",
+      "sha256": "b882681e98bd2c7b1ba756809c6945ee3ece369d81cfecddab56817ce6776ff0"
+    },
+    "manifest": {
+      "path": "scripts/qa/official-model-update-source-transition-20261223.json",
+      "sha256": "c8ca460a117f6c8c9bfb4eefc0ea010167ca7f5b058c6b495110a99b2ab3a50c"
+    },
+    "beforeFixture": {
+      "path": "tests/fixtures/official-model-update-source-before-20261223.json",
+      "sha256": "5c2c2eb50e6ec81cf90a0320b6ac3205145884726c68dd3e063f726f2f4adc17"
+    },
+    "diagnosticSourceFiles": 545,
+    "diagnosticSourceInventorySha256": "6ca356dfee228c84fc507095895544a4f851981a532aab6b8f5bfd02282a66f1",
+    "publicationPermissionInherited": false
+  },
+  "beforeFixture": {
+    "path": "tests/fixtures/official-model-update-release-before-20261224.json",
+    "sha256": "257591e4b3eba355a500d60e6c8c691365f9dff301a71fae0e5515b894bffa12"
+  },
+  "lockPatch": {
+    "path": "scripts/qa/release-official-model-update-lock-patch-20261224.json",
+    "sha256": "e06b4952d4fdd84c30458bb1960dcfbd479066ce78c591f154e1a0c60cb06124"
+  },
+  "securityPolicy": {
+    "exactDependencySecurityPatchOnly": true,
+    "advisory": "GHSA-wp8c-jm64-5g84",
+    "patchedVersion14LockSha256": "c079c69cf266d9d108110af9661679da7e07303d8637035776edb800ffc676bb",
+    "changedLockNodes": [
+      "node_modules/entities",
+      "node_modules/parse5"
+    ],
+    "lockNodeCount": 809,
+    "lockNodeCountIncludesRoot": true,
+    "addedLockNodes": [],
+    "removedLockNodes": [],
+    "currentResidualAuditPackages": [
+      "@electron/universal",
+      "app-builder-lib",
+      "dmg-builder",
+      "electron-builder",
+      "electron-builder-squirrel-windows",
+      "minimatch"
+    ],
+    "currentResidualAuditAdvisories": [
+      "GHSA-c859-jr93-m5j4",
+      "GHSA-g3hv-75wg-m249"
+    ],
+    "originalElevenPackageRuntimeBanUnchanged": true,
+    "highCriticalAndProductionReachabilityChecksUnchanged": true,
+    "fullLiveAuditRequired": true,
+    "signingPackagingPolicyUnchanged": true,
+    "guardInverse": [
+      {
+        "current": "./release-official-model-update-version-transition-20261224.mjs",
+        "previous": "./release-video-authorization-legacy-version-transition-20261220.mjs",
+        "count": 1
+      },
+      {
+        "current": "// Current live inventory, independently reviewed for this release. Keep the\n// broader historical package ban below for actual packaged-runtime scanning.\nexport const reviewedResidualAuditPackages = Object.freeze([\n  \"@electron/universal\", \"app-builder-lib\", \"dmg-builder\", \"electron-builder\",\n  \"electron-builder-squirrel-windows\", \"minimatch\",\n]);\nexport const reviewedResidualAuditAdvisories = Object.freeze({\n  minimatch: Object.freeze([\"GHSA-g3hv-75wg-m249\", \"GHSA-c859-jr93-m5j4\"]),\n});\nconst reviewed = new Set(reviewedMediumPackages);",
+        "previous": "const reviewed = new Set(reviewedMediumPackages);",
+        "count": 1
+      },
+      {
+        "current": "[...reviewedResidualAuditPackages].sort()",
+        "previous": "[...reviewedMediumPackages].sort()",
+        "count": 1
+      },
+      {
+        "current": "reviewedResidualAuditAdvisories[name]?.includes(id)",
+        "previous": "reviewedMediumAdvisories[name]?.includes(id)",
+        "count": 1
+      },
+      {
+        "current": "Object.values(reviewedResidualAuditAdvisories).flat().sort()",
+        "previous": "Object.values(reviewedMediumAdvisories).flat().sort()",
+        "count": 1
+      }
+    ]
+  },
+  "routing": {
+    "inverses": {
+      ".github/workflows/ci.yml": [
+        {
+          "current": "release-official-model-update-security-guard-20261224.mjs",
+          "previous": "release-video-authorization-legacy-security-guard-20261220.mjs",
+          "count": 1
+        },
+        {
+          "current": "release-official-model-update-version-transition-20261224.mjs",
+          "previous": "release-video-authorization-legacy-version-transition-20261220.mjs",
+          "count": 1
+        },
+        {
+          "current": "Verify the current official model/protocol update and immutable historical release chain",
+          "previous": "Verify the current video-authorization legacy repair and immutable historical release chain",
+          "count": 1
+        }
+      ],
+      ".github/workflows/release.yml": [
+        {
+          "current": "release-official-model-update-security-guard-20261224.mjs",
+          "previous": "release-video-authorization-legacy-security-guard-20261220.mjs",
+          "count": 1
+        },
+        {
+          "current": "release-official-model-update-version-transition-20261224.mjs",
+          "previous": "release-video-authorization-legacy-version-transition-20261220.mjs",
+          "count": 1
+        },
+        {
+          "current": "Verify the separately authorized 1.0.15 official model/protocol update and preserved historical proof chain",
+          "previous": "Verify the separately authorized 1.0.14 video-authorization legacy repair and preserved historical proof chain",
+          "count": 1
+        },
+        {
+          "current": "verify-official-model-update-release-20261224.mjs",
+          "previous": "verify-video-authorization-legacy-release-20261220.mjs",
+          "count": 3
+        }
+      ],
+      "scripts/packaging/after-pack.cjs": [
+        {
+          "current": "release-official-model-update-security-guard-20261224.mjs",
+          "previous": "release-video-authorization-legacy-security-guard-20261220.mjs",
+          "count": 1
+        }
+      ],
+      "scripts/packaging/before-pack.cjs": [
+        {
+          "current": "release-official-model-update-security-guard-20261224.mjs",
+          "previous": "release-video-authorization-legacy-security-guard-20261220.mjs",
+          "count": 1
+        }
+      ]
+    },
+    "appendedAttributes": [
+      "/tests/fixtures/official-model-update-source-before-20261223.json -text",
+      "/tests/fixtures/official-model-update-release-before-20261224.json -text"
+    ]
+  },
+  "current": {
+    "adapterRevision": 6,
+    "electronVersion": "43.9.2",
+    "files": {
+      ".gitattributes": "1538d4812f485740ddca1453ba64cd4542b42d00d2dbfeafb977cfe486320bc9",
+      ".github/workflows/ci.yml": "2b1ffa9165bbf918923b03a44556c313c351c18d894b6805b80471ae99b9c5ea",
+      ".github/workflows/release.yml": "93b63cba58542355bb5a04750ef7dc645e687d4ba64918900f780b28b65fed08",
+      "package-lock.json": "327db1131f6e247f21179efe378ce2a1bb2ee86a5c65134250cb50584ea07fe1",
+      "package.json": "d232a7c77a5b34a7db2eb47321cc774de066223f797f58e9525993555c2cfa11",
+      "scripts/packaging/after-pack.cjs": "a645a3adabdb1401861a48dcefc9da2cf2c486dbe5ce6ab9de7aca208e371cdc",
+      "scripts/packaging/before-pack.cjs": "30cd73c135c89caae19dbbae705f38a2e118992d49fab148813aa867d2ebd8d4"
+    },
+    "guard": {
+      "path": "scripts/qa/release-official-model-update-security-guard-20261224.mjs",
+      "sha256": "5e5f501d612ef1085b850427c1d88cc08083dab66f738b503b98a10d89bd81fa"
+    },
+    "nativeVerification": {
+      "scripts/fixtures/model-update-release-material-detail-20261224.cjs": "7910d063cb880fee5fb20657e58ca97e48cd3a291c0b891bd43aeaafcb72bbf1",
+      "scripts/fixtures/model-update-release-material-library-20261224.cjs": "ed187e0a52b09194674c2413d13862db1e881e99d4407b22d6bd6179c0eab832",
+      "scripts/fixtures/model-update-release-model-compatibility-20261224.cjs": "856ad93b0243d2d99961f9c1ca7bea29b0e461d7e2b61c225fd09d9f032c871b",
+      "scripts/fixtures/model-update-release-model-display-name-20261224.cjs": "303e4e8777c0390a6e42474374b10a59376235924f8ab5058d1984b720074d8a",
+      "scripts/fixtures/model-update-release-native-20261224.cjs": "84c2e9ff4f1ef3e877f7f41014d8e24d73e42b254502d15fcfb7aebf43d5c0e9",
+      "scripts/fixtures/model-update-release-video-authorization-legacy-20261224.cjs": "0465994ae0b68930d227e1e15930accd25a59da09ca63d48e1bf1c034c63f1a5",
+      "scripts/fixtures/model-update-release-video-reference-20261224.cjs": "fb50c56c0aea89898df177402e25d9be5df28165ddd25be888f50eddcf29fea4",
+      "scripts/verify-official-model-update-release-20261224.mjs": "8dd2ac34401b513917a90972051070afef0b0d39d664012122806775a826f316"
+    }
+  }
+}

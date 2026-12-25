@@ -98,13 +98,13 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
         return decline("模型素材的双重约束不一致或尚不能完整执行");
       }
     }
-    const ratios = params.aspect === undefined ? [] : strings(params.aspect.options)?.map(value => value === "adaptive" ? "自适应" : value);
-    const sizes = params.resolution === undefined ? [] : strings(params.resolution.options);
+    const ratios = params.aspect === undefined || params.aspect.supported === false ? [] : strings(params.aspect.options)?.map(value => value === "adaptive" ? "自适应" : value);
+    const sizes = params.resolution === undefined || params.resolution.supported === false ? [] : strings(params.resolution.options);
     if (!ratios || !sizes) return decline("模型比例或分辨率声明不完整");
     const withImage = officialEffectiveParameters(model, true);
-    const frameRatios = params.aspect && withImage.aspect?.options !== params.aspect.options
+    const frameRatios = params.aspect && params.aspect.supported !== false && withImage.aspect?.options !== params.aspect.options
       ? strings(withImage.aspect?.options)?.map(value => value === "adaptive" ? "自适应" : value) : undefined;
-    if (params.aspect && withImage.aspect?.options !== params.aspect.options && !frameRatios) return decline("首帧比例联动规则不能完整表达");
+    if (params.aspect && params.aspect.supported !== false && withImage.aspect?.options !== params.aspect.options && !frameRatios) return decline("首帧比例联动规则不能完整表达");
     const duration = image || params.duration === undefined ? null : parseOfficialDurationOptions(params.duration);
     if (duration?.failure || duration?.unmapped.length) return decline(duration?.failure ?? "模型包含无法准确表达的时长选项");
     // The shared duration menu currently has no first-frame-specific override.
@@ -142,8 +142,9 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
       materialLimits: { maxTotal: Math.min(50, counts.image + counts.video + counts.audio), ...counts,
         maxVideoDurationSeconds: counts.video ? videoSeconds : 0, maxAudioDurationSeconds: counts.audio ? audioSeconds : 0 },
       officialModelVariant: model.model_variant, officialTaskType: fn.inner_task_type, catalogCategory: officialDeclaredCategory(model),
+      ...(model.__catalog ? { officialApiCode: "generation_submit" as const } : {}),
       promptRequired: slots.find((slot: JsonObject) => slot.slot === "prompt")?.required === true,
-      parameterSupport: { aspect: params.aspect !== undefined, resolution: params.resolution !== undefined,
+      parameterSupport: { aspect: params.aspect !== undefined && params.aspect.supported !== false, resolution: params.resolution !== undefined && params.resolution.supported !== false,
         duration: !image && params.duration !== undefined, videoFormat: formatChoice },
       autoPortraitAuditSupported: nativeAuditSupported,
       ...(frameRatios ? { imageAspectRatios: frameRatios } : {}), ...(localReferenceIssue ? { localReferenceIssue } : {}),
@@ -152,7 +153,7 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
     if (image) {
       try {
         const limits = officialImageConstraints(model);
-        if (limits) { profile.imageConstraints = limits; profile.imageBackgrounds = limits.backgrounds.filter(value => value === "opaque" || value === "transparent") as Array<"opaque" | "transparent">; }
+        if (limits) { profile.imageConstraints = limits; profile.imageBackgrounds = limits.backgrounds.filter(value => value === "auto" || value === "opaque" || value === "transparent") as Array<"auto" | "opaque" | "transparent">; }
       } catch { return decline("图片尺寸契约损坏或有歧义"); }
     }
     if (!validDynamicModelProfile(profile)) return decline("模型参数尚不能形成完整的本地配置");
@@ -185,7 +186,7 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
       let references: ReferenceAsset[];
       try { references = referencesFor(mode, forceSlots); } catch { return "模型必填素材数量不明确"; }
       const effective = officialEffectiveParameters(model, ["image-to-video", "first-last-frame"].includes(mode));
-      const task = { id: "catalog-projection", kind: "generation", promptSnapshot: "只读参数契约校验", references,
+      const task = { id: "catalog-projection", kind: "generation", promptSnapshot: fn.inner_task_type === "image_upscale" ? "" : "只读参数契约校验", references,
         parameters: { modelName: name, mode, platformUrl: "https://blueaivideo.com/avpAgent?projectId=catalog-project&sessionId=catalog-session",
           aspectRatio: effective.aspect?.options?.[0] ?? "16:9", resolution: sizes[0] ?? "720p",
           duration: fixed[0] ?? special[0] ?? (duration?.adaptive ? 0 : 5), videoFormat: image ? "mp4" : formats![0],
@@ -222,8 +223,8 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
       const effectiveDurations = image || effective.duration === undefined ? null : parseOfficialDurationOptions(effective.duration);
       if (effectiveDurations?.failure || effectiveDurations?.unmapped.length) return decline("首帧时长联动规则尚未适配");
       const scalars: Record<string, unknown[]> = {
-        ...(effective.aspect ? { aspectRatio: effective.aspect.options } : {}),
-        ...(params.resolution ? { resolution: sizes } : {}),
+        ...(effective.aspect && effective.aspect.supported !== false ? { aspectRatio: effective.aspect.options } : {}),
+        ...(params.resolution && params.resolution.supported !== false ? { resolution: sizes } : {}),
         ...(!image && effective.duration !== undefined ? { duration: [...effectiveDurations!.fixed.map(item => item.seconds), ...effectiveDurations!.special.map(item => item.value), ...(effectiveDurations!.adaptive ? [0] : [])] } : {}),
         ...(!image && formatChoice ? { videoFormat: formats! } : {}),
         ...(imageFormats ? { imageOutputFormat: imageFormats } : {}),

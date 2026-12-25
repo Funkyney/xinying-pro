@@ -3,6 +3,8 @@ import path from "node:path";
 import { z } from "zod";
 import type { DirectorManifest } from "../shared/contracts";
 import { AppError } from "./errors";
+import { allowsPromptlessImageProcessing, imageProcessingPromptIssue } from "../shared/promptless-image-processing";
+import { referenceMediaKindForPath } from "../shared/reference-formats";
 
 const referenceRoleSchema = z.enum([
   "first-frame",
@@ -44,10 +46,12 @@ const platformPortraitMaterialSchema = z.object({
   portraitId: z.string().trim().min(1),
 }).strict();
 
-export const directorManifestSchema = z.object({
+// Unrefined shape for explicitly derived input schemas. Actual manifest
+// parsing always uses the refined directorManifestSchema below.
+export const directorManifestShapeSchema = z.object({
   version: z.literal(1),
   projectId: z.string().trim().min(1),
-  prompt: z.string().min(1),
+  prompt: z.string(),
   count: z.number().int().min(1).max(20).optional().default(1),
   replaceMaterials: z.boolean().optional().default(true),
   execution: z.object({ conversationScope: z.literal("pro-local"), webCompatibility: z.literal("new-owned-session") }).strict().optional(),
@@ -62,7 +66,7 @@ export const directorManifestSchema = z.object({
     audioEnabled: z.boolean().optional(),
     videoFormat: z.enum(["mp4", "mov"]).optional(),
     networkEnabled: z.boolean().optional(),
-    imageBackground: z.enum(["default", "opaque", "transparent"]).optional(),
+    imageBackground: z.enum(["default", "auto", "opaque", "transparent"]).optional(),
     imageOutputFormat: z.enum(["default", "png", "gif"]).optional(),
     autoPortraitAudit: z.boolean().optional(),
     promptOptimizer: z.boolean().optional(),
@@ -72,6 +76,15 @@ export const directorManifestSchema = z.object({
   }).strict().optional(),
   materials: z.array(z.discriminatedUnion("kind", [fileMaterialSchema, platformPortraitMaterialSchema])).max(50),
 }).strict();
+
+export const directorManifestSchema = directorManifestShapeSchema.superRefine((value, context) => {
+  const processingIssue = imageProcessingPromptIssue(value.settings, value.prompt);
+  if (processingIssue) context.addIssue({ code: "custom", path: ["prompt"], message: processingIssue });
+  if (!value.prompt.trim() && !allowsPromptlessImageProcessing(value.settings,
+    value.materials.map(material => material.kind === "file" ? referenceMediaKindForPath(material.path) : null))) {
+    context.addIssue({ code: "custom", path: ["prompt"], message: "提示词不能为空；仅已适配图片高清可凭 1–14 张图片直接处理" });
+  }
+});
 
 export function parseDirectorManifest(value: unknown, baseDir = process.cwd()): DirectorManifest {
   const parsed = directorManifestSchema.safeParse(value);

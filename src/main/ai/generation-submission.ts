@@ -27,8 +27,22 @@ export interface AiGenerationReceiptGateway {
 }
 const noPaidEvidence = (job: Job): boolean => !job.platformTaskId && !job.platformExecutionId
   && !job.parameters.officialAttempt && !job.parameters.officialReceipt && !job.parameters.officialUploadPending;
-const pristine = (job: Job): boolean => (job.status === "queued" || job.status === "needs-human" && job.errorCode === "AI_SUBMISSION_PERMISSION_CHANGED")
-  && !job.submittedAt && noPaidEvidence(job);
+/** Only the worker's wholly untouched dependency pause is eligible. The
+ * error code alone is never proof that an upload/CREATE did not occur. A fresh
+ * explicit continuation still owns dispatch and rechecks current permission. */
+const unsentDependencyPause = (job: Job): boolean => job.kind === "generation" && job.status === "needs-human"
+  && job.errorCode === "REUSE_SOURCE_UNAVAILABLE" && job.lastRecoveryCode === "REUSE_SOURCE_UNAVAILABLE"
+  && job.automationStage === "attention" && job.recoveryState === "manual" && job.retryCount === 0 && job.nextRetryAt === null
+  && job.submittedAt === null && job.platformTaskId === null && job.platformExecutionId === null && job.outputPath === null && job.outputUrl === null
+  && typeof job.parameters.batchId === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(job.parameters.batchId)
+  && Number.isSafeInteger(job.parameters.takeNumber) && Number(job.parameters.takeNumber) > 1
+  && Number.isSafeInteger(job.parameters.takeCount) && Number(job.parameters.takeCount) >= Number(job.parameters.takeNumber) && Number(job.parameters.takeCount) <= 20
+  && (job.parameters.executionEngine === undefined || job.parameters.executionEngine === "official-mcp")
+  && job.parameters.webCompatibilitySession === undefined
+  && !Object.keys(job.parameters).some(key => key.startsWith("official"));
+const pristine = (job: Job): boolean => job.errorCode === "REUSE_SOURCE_UNAVAILABLE" || job.lastRecoveryCode === "REUSE_SOURCE_UNAVAILABLE"
+  ? unsentDependencyPause(job)
+  : (job.status === "queued" || job.status === "needs-human" && job.errorCode === "AI_SUBMISSION_PERMISSION_CHANGED") && !job.submittedAt && noPaidEvidence(job);
 
 /** Native consent covers the remaining immutable takes, not heartbeat/result
  * observations for already accepted takes. Keep every receipt, input, scope

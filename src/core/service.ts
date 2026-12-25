@@ -77,6 +77,7 @@ import { downloadManagedOriginal, downloadPlatformOriginal, platformOriginalUrl,
 import { recoverableOfficialAcceptance } from "./official-accepted-recovery";
 import { portraitReviewRecovery, portraitReviewRecoveryMessage } from "../shared/portrait-review-recovery";
 import { VideoReferenceAuthorizations } from "./video-reference-authorization";
+import { allowsPromptlessImageProcessing, imageProcessingPromptIssue } from "../shared/promptless-image-processing";
 
 const REFERENCE_EXTENSIONS = new Set(REFERENCE_FILE_EXTENSIONS.map(extension => `.${extension}`));
 const PORTRAIT_EXTENSIONS = new Set(PORTRAIT_FILE_EXTENSIONS.map(extension => `.${extension}`));
@@ -814,6 +815,8 @@ export class XinyingService {
     }
     const settings = manifest.settings ?? {};
     const targetModelName = settings.modelName ?? project.modelName;
+    const processingIssue = imageProcessingPromptIssue({ modelName: targetModelName, mode: settings.mode ?? project.mode }, manifest.prompt);
+    if (processingIssue) throw new AppError("IMAGE_PROCESSING_PROMPT_UNSUPPORTED", processingIssue);
     if (typeof manifest.prompt !== "string" || modelProfile(targetModelName)?.promptRequired !== false && !manifest.prompt.trim()) throw new AppError("DIRECTOR_PROMPT_EMPTY", "导演任务提示词不能为空");
     const nativeImageAudit = this.directorUsesDirectImageReferences(manifest);
 
@@ -1953,6 +1956,13 @@ export class XinyingService {
     const references = input.referenceIds === undefined ? source.references : input.referenceIds.map((id, position) => ({ ...available.get(id)!, position }));
     const materialOrder = input.referenceIds === undefined ? p.materialOrder : references.map(reference => `reference:${reference.id}`);
     const kinds = references.map(reference => mediaKindFromMime(reference.mimeType));
+    const processingSelection = { modelName: input.modelName, mode: input.mode };
+    const processingIssue = imageProcessingPromptIssue(processingSelection, input.prompt);
+    if (processingIssue) throw new AppError("IMAGE_PROCESSING_PROMPT_UNSUPPORTED", processingIssue);
+    if (!input.prompt.trim() && !allowsPromptlessImageProcessing(processingSelection, kinds,
+      input.targetProjectId === undefined ? p.platformUrl : project.platformUrl)) {
+      throw new AppError("PROMPT_REQUIRED", "重新编辑前请填写提示词；空提示词仅适用于当前项目与对话已适配的图片高清和 1–14 张实际图片");
+    }
     const materialWarnings = materialLimitWarnings(input.modelName, kinds);
     if (materialWarnings.length) throw new AppError("RESULT_REFERENCE_LIMIT", materialWarnings.join("；"));
     const totals = { image: kinds.filter(kind => kind === "image").length, video: kinds.filter(kind => kind === "video").length, audio: kinds.filter(kind => kind === "audio").length };

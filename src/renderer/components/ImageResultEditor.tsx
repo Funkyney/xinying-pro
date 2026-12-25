@@ -19,6 +19,7 @@ import { imageConstraints, imageFileIssue, imageGenerationIssues, imageNetworkAv
 import { ImageModelLimits } from "./ImageModelLimits";
 import { GenerationDurationControl } from "./GenerationDurationControl";
 import { useImageCapabilities } from "../hooks/use-image-capabilities";
+import { allowsPromptlessImageProcessing, imageProcessingPromptIssue } from "../../shared/promptless-image-processing";
 
 function ImageReference({ id, reference, label, index, count, disabled, loading, move, replace, remove }: {
   id: string; reference?: ReferenceAsset; label: string; index: number; count: number; disabled: boolean; loading: boolean;
@@ -174,6 +175,11 @@ export function ImageResultEditor({ result, initial, onClose, onSubmitted, onImp
   const profile = modelProfile(value.modelName);
   const limits = image ? imageConstraints(value.modelName, capabilities) : undefined;
   const compatibilityIssues = image ? imageGenerationIssues(value, value.referenceIds.length, capabilities) : [];
+  const processingIssue = imageProcessingPromptIssue(value, value.prompt);
+  if (processingIssue) compatibilityIssues.push(processingIssue);
+  const promptAllowed = profile?.officialTaskType === "image_upscale"
+    ? !value.prompt.trim() && allowsPromptlessImageProcessing(value, value.referenceIds.map(id => references.has(id) ? mediaKindFromMime(references.get(id)!.mimeType) : null), targetUrl)
+    : profile?.promptRequired === false || Boolean(value.prompt.trim());
   if (limits) for (const id of value.referenceIds) { const ref = references.get(id); if (ref) { const issue = imageFileIssue(ref, limits); if (issue) compatibilityIssues.push(issue); } }
   const hasFirstFrame = (value.mode === "image-to-video" || value.mode === "first-last-frame") && value.referenceIds.some(id => references.get(id)?.mimeType.startsWith("image/"));
   const aspectRatios = limits?.aspectRatios ?? modelAspectRatios(profile, value.mode, hasFirstFrame) ?? [];
@@ -254,7 +260,7 @@ export function ImageResultEditor({ result, initial, onClose, onSubmitted, onImp
     {(draft.attempted || (!ready && !busy)) && !queued && <button className="button secondary" disabled={busy} onClick={() => { void check().catch(cause => setError(userFacingError(cause))); }}>核对本次提交</button>}
     <div className="result-reuse-actions">
       <button className="button ghost" disabled={busy} onClick={onClose}>收起编辑</button>
-      <button className="button primary" disabled={disabled || cacheError || reviewPending || targetChanged || Boolean(modelIssue) || compatibilityIssues.length > 0 || profile?.promptRequired !== false && !value.prompt.trim() || !Number.isInteger(value.count) || value.count < 1 || value.count > 20 || value.referenceIds.some(id => !references.has(id))} onClick={() => void submit()}><Send size={16} />{busy ? "正在准备素材与提交…" : `提交生成 ${value.count} 条`}</button>
+      <button className="button primary" disabled={disabled || cacheError || reviewPending || targetChanged || Boolean(modelIssue) || compatibilityIssues.length > 0 || !promptAllowed || !Number.isInteger(value.count) || value.count < 1 || value.count > 20 || value.referenceIds.some(id => !references.has(id))} onClick={() => void submit()}><Send size={16} />{busy ? "正在准备素材与提交…" : `提交生成 ${value.count} 条`}</button>
       <button className="button ghost image-edit-discard" disabled={disabled || cacheError} onClick={() => void discard()}>放弃草稿</button>
     </div>
     <p className="result-detail-empty">草稿已独立保存在本机；收起或关闭结果后可继续编辑。移除参考图不会删除原文件。</p>

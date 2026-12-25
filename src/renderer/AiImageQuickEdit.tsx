@@ -11,6 +11,7 @@ import { quickOptionsIssue } from "../shared/ai-quick-generation";
 import { validImageOutputFormat } from "../shared/image-output-format";
 import { ImageOutputFormatControl } from "./components/ImageOutputFormatControl";
 import { imageResultReferenceIssue } from "../shared/image-result-reference";
+import { allowsPromptlessImageProcessing, imageProcessingPromptIssue, isPromptlessImageProcessingSelection } from "../shared/promptless-image-processing";
 
 interface Draft extends AiImageEditInput { attempted: boolean }
 const empty = (): Draft => ({ requestId: crypto.randomUUID(), prompt: "", modelName: "", aspectRatio: "1:1", resolution: "2K", attempted: false });
@@ -98,12 +99,15 @@ export function AiImageQuickEdit({ conversationId, submissionId, resultId }: { c
   const constraints = imageConstraints(draft.modelName, capabilities);
   const issues = imageGenerationIssues(draft, 1, capabilities);
   const quickIssue = ready ? quickEditOptionsIssue(draft) : null;
-  const valid = !referenceIssue && !availabilityIssue && issues.length === 0 && !quickIssue;
+  const processing = isPromptlessImageProcessingSelection({ modelName: draft.modelName, mode: "image-generation" });
+  const processingIssue = imageProcessingPromptIssue({ modelName: draft.modelName, mode: "image-generation" }, draft.prompt);
+  const promptAllowed = Boolean(draft.prompt.trim()) || allowsPromptlessImageProcessing({ modelName: draft.modelName, mode: "image-generation" }, ["image"]);
+  const valid = !referenceIssue && !availabilityIssue && issues.length === 0 && !quickIssue && !processingIssue;
   return <section className="ai-image-quick-edit" aria-label="直接修改当前图片">
     <header><strong>改这张图</strong><small>自动引用当前原图</small></header>
     {referenceIssue && <p className="ai-caption" role="status">{referenceIssue}</p>}
     <label className="ai-image-edit-prompt"><span className="sr-only">修改要求</span><textarea aria-label="图片修改要求" rows={3} maxLength={100_000}
-      placeholder="例如：衣服改为黑色西装，人物、姿势和背景保持不变。" value={draft.prompt} disabled={locked} onChange={event => change({ prompt: event.target.value })} /></label>
+      placeholder={processing ? "图片高清仅提升清晰度，请保持提示词为空；修改服装或画面请选择图片生成模型。" : "例如：衣服改为黑色西装，人物、姿势和背景保持不变。"} value={draft.prompt} disabled={locked} onChange={event => change({ prompt: event.target.value })} /></label>
     <div className="ai-image-edit-options"><select aria-label="改图模型" value={draft.modelName} disabled={locked} onChange={event => change({ modelName: event.target.value })}>
       {!profile && <option value={draft.modelName}>{draft.modelName || "读取模型…"}</option>}
       {images.map(item => <option key={item.name} value={item.name} disabled={generationModelDisabled(item.name)}>{item.name.replace("Nanobanana", "Banana")}{generationModelSuffix(item.name)}</option>)}
@@ -120,12 +124,13 @@ export function AiImageQuickEdit({ conversationId, submissionId, resultId }: { c
     {availabilityIssue && <p className="ai-caption" role="status">{availabilityIssue}，请选择其他模型；未自动替换。</p>}
     {capabilityError && <small className="ai-caption">模型目录暂未核实；生成前仍须通过官方检查。{capabilityError}</small>}
     {quickIssue && <small className="ai-caption" role="status">{quickIssue}</small>}
+    {processingIssue && <small className="ai-caption" role="status">{processingIssue}</small>}
     {!valid && ready && !referenceIssue && <small role="status">请为所选模型明确选择支持的比例和分辨率或图片格式。</small>}
     <div className="ai-image-edit-actions">{state?.submitted
       ? <button type="button" disabled={busy} onClick={() => { try { save({ ...current.current, requestId: crypto.randomUUID(), attempted: false }); setState(null); setNote("这是新的一次改图，再次生成可能扣费；参考图仍为上方这张原图。"); } catch (cause) { setError(userFacingError(cause)); } }}><RotateCcw size={14} />开始新的改图</button>
       : draft.attempted || state?.pending
         ? <button type="button" disabled={busy || !ready} onClick={() => void run("check")}>{busy ? "处理中…" : "核对原提交（不重提）"}</button>
-        : <button type="button" className="primary" disabled={locked || profile?.promptRequired !== false && !draft.prompt.trim() || !valid} onClick={() => void run("submit")}><ArrowUp size={15} />{busy ? "核验并准备原图…" : "生成修改版"}</button>}</div>
+        : <button type="button" className="primary" disabled={locked || !promptAllowed || !valid} onClick={() => void run("submit")}><ArrowUp size={15} />{busy ? "核验并准备原图…" : processing ? "提升清晰度" : "生成修改版"}</button>}</div>
     {note && <small role="status">{note}</small>}{error && <p className="ai-error" role="alert">{error}</p>}
   </section>;
 }

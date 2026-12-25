@@ -22,3 +22,20 @@ export const catalogCreateDocument = (): JsonObject => ({ api_code: "t2v_session
     project_id: { type: "string" }, avp_session_id: { type: "string" }, image: { type: "array", items: { type: "object" } }, image_generation_numbers: { type: "integer", const: 1 },
     duration: { type: "integer" }, generateAudio: { type: "boolean" }, is_draft: { type: "boolean" }, output_format: { type: "string" } }, additionalProperties: false,
 } });
+
+/** Independent synthetic active-directory endpoint, not a hidden CREATE. */
+export const catalogListDocument = (): JsonObject => ({ api_code: "model_catalog_list", operation: "query", request_schema: {
+  type: "object", properties: { category: { type: "string" }, detail: { type: "boolean" }, id: { type: "string" }, project_id: { type: "string" } }, additionalProperties: false,
+} });
+export const catalogActiveSubmitDocument = (): JsonObject => {
+  const old = catalogCreateDocument(), { model_variant, ...properties } = old.request_schema.properties;
+  return { ...old, api_code: "generation_submit", status: "active", request_schema: { ...old.request_schema,
+    properties: { ...properties, model: model_variant }, required: ["model", "project_id"] } };
+};
+export const catalogActiveResponse = (models: JsonObject[], id?: string): JsonObject => {
+  const selected = id === undefined ? models : models.filter(model => model.model_variant === id);
+  const items = selected.map(model => ({ id: model.model_variant, name: model.model_name, use: model.function_list?.[0]?.inner_task_type ?? "unmapped",
+    category: model.function_list?.[0]?.inner_task_type === "txt2img" ? "generation/image" : "generation/video", params: { agent_schema: structuredClone(model.agent_schema) },
+    access: [{ api_code: "generation_submit", mode: "async", model_param: "model", model_value: model.model_variant }] }));
+  return { code: 0, data: { total: items.length, items } };
+};

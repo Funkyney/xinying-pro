@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "kind": "official-model-update-installed-base-20261223",
+  "version": "1.0.13",
+  "sourceBaselineVersion": "1.0.14",
+  "installedVersion": "1.0.13",
+  "candidateVersion": "1.0.13",
+  "installRoot": "C:\\Users\\liam\\AppData\\Local\\Programs\\xinying-director",
+  "installedSourceCorrespondence": "not-established-by-package-version",
+  "authorization": {
+    "candidateBuildApproved": false,
+    "localReplacementAuthorized": false,
+    "publicationAuthorized": false,
+    "versionChangeAuthorized": false,
+    "credentialsOrProfileAccessAuthorized": false,
+    "generationOrUploadAuthorized": false
+  },
+  "baseProgram": {
+    "fileCount": 3768,
+    "inventorySha256": "779178f667f4ddfa7d1ab6c650fe13beae8472057eb329cd7564d2821a6b53ec",
+    "asarSha256": "7d496d6d870e2c3bf5c04007558cf4bf20b635caadca1c7a7b7a386d6eefae8e",
+    "exeSha256": "71ab2dbf0ce5882c894e0da75c1eaeeef5fa877de4f0f0697b3e4e57e4b56bda",
+    "packageIdentity": {
+      "name": "xinying-director",
+      "version": "1.0.13",
+      "main": "dist-electron/main/main.js",
+      "appPackageSha256": "65dfddcf825e99342a0d0276c5a8596621c86fe24a076c19c1d9719647b75be2"
+    }
+  }
+}

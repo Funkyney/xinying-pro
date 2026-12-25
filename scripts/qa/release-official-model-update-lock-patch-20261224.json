@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "kind": "official-model-update-release-parse5-security-patch-20261224",
+  "version": "1.0.15",
+  "advisory": "GHSA-wp8c-jm64-5g84",
+  "beforeLockSha256": "3c6e4e1d14d41b2ea5a50f99ff45a3275b23bcc061210346fac8b92de0c98b7b",
+  "patchedVersion14LockSha256": "c079c69cf266d9d108110af9661679da7e07303d8637035776edb800ffc676bb",
+  "lockNodeCount": 809,
+  "changedNodes": [
+    {
+      "path": "node_modules/entities",
+      "before": {
+        "version": "8.0.0",
+        "resolved": "https://registry.npmjs.org/entities/-/entities-8.0.0.tgz",
+        "integrity": "sha512-zwfzJecQ/Uej6tusMqwAqU/6KL2XaB2VZ2Jg54Je6ahNBGNH6Ek6g3jjNCF0fG9EWQKGZNddNjU5F1ZQn/sBnA==",
+        "dev": true,
+        "license": "BSD-2-Clause",
+        "engines": {
+          "node": ">=20.19.0"
+        },
+        "funding": {
+          "url": "https://github.com/fb55/entities?sponsor=1"
+        }
+      },
+      "after": {
+        "version": "9.0.0",
+        "resolved": "https://registry.npmjs.org/entities/-/entities-9.0.0.tgz",
+        "integrity": "sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==",
+        "dev": true,
+        "license": "BSD-2-Clause",
+        "engines": {
+          "node": ">=20.19.0"
+        },
+        "funding": {
+          "url": "https://github.com/fb55/entities?sponsor=1"
+        }
+      },
+      "beforeRaw": {
+        "sha256": "150e262d8173ea1c8518c5d9841bcb1e276e2069b5a0f6b19d9b8f54aef78bbe",
+        "entryBlock": "    \"node_modules/entities\": {\n      \"version\": \"8.0.0\",\n      \"resolved\": \"https://registry.npmjs.org/entities/-/entities-8.0.0.tgz\",\n      \"integrity\": \"sha512-zwfzJecQ/Uej6tusMqwAqU/6KL2XaB2VZ2Jg54Je6ahNBGNH6Ek6g3jjNCF0fG9EWQKGZNddNjU5F1ZQn/sBnA==\",\n      \"dev\": true,\n      \"license\": \"BSD-2-Clause\",\n      \"engines\": {\n        \"node\": \">=20.19.0\"\n      },\n      \"funding\": {\n        \"url\": \"https://github.com/fb55/entities?sponsor=1\"\n      }\n    },\n"
+      },
+      "afterRaw": {
+        "sha256": "9b9c9719c8f6fb70cdd651da33aa28eb9d2295659b0449f371cb79042bd0a481",
+        "entryBlock": "    \"node_modules/entities\": {\n      \"version\": \"9.0.0\",\n      \"resolved\": \"https://registry.npmjs.org/entities/-/entities-9.0.0.tgz\",\n      \"integrity\": \"sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==\",\n      \"dev\": true,\n      \"license\": \"BSD-2-Clause\",\n      \"engines\": {\n        \"node\": \">=20.19.0\"\n      },\n      \"funding\": {\n        \"url\": \"https://github.com/fb55/entities?sponsor=1\"\n      }\n    },\n"
+      }
+    },
+    {
+      "path": "node_modules/parse5",
+      "before": {
+        "version": "8.0.1",
+        "resolved": "https://registry.npmjs.org/parse5/-/parse5-8.0.1.tgz",
+        "integrity": "sha512-z1e/HMG90obSGeidlli3hj7cbocou0/wa5HacvI3ASx34PecNjNQeaHNo5WIZpWofN9kgkqV1q5YvXe3F0FoPw==",
+        "dev": true,
+        "license": "MIT",
+        "dependencies": {
+          "entities": "^8.0.0"
+        },
+        "funding": {
+          "url": "https://github.com/inikulin/parse5?sponsor=1"
+        }
+      },
+      "after": {
+        "version": "8.1.1",
+        "resolved": "https://registry.npmjs.org/parse5/-/parse5-8.1.1.tgz",
+        "integrity": "sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==",
+        "dev": true,
+        "license": "MIT",
+        "dependencies": {
+          "entities": "^9.0.0"
+        },
+        "funding": {
+          "url": "https://github.com/inikulin/parse5?sponsor=1"
+        }
+      },
+      "beforeRaw": {
+        "sha256": "6706ca0e49e3d2e43d9b138a6b11f72d8878e0442a1b5cf7a26b2f7ea40f1a9f",
+        "entryBlock": "    \"node_modules/parse5\": {\n      \"version\": \"8.0.1\",\n      \"resolved\": \"https://registry.npmjs.org/parse5/-/parse5-8.0.1.tgz\",\n      \"integrity\": \"sha512-z1e/HMG90obSGeidlli3hj7cbocou0/wa5HacvI3ASx34PecNjNQeaHNo5WIZpWofN9kgkqV1q5YvXe3F0FoPw==\",\n      \"dev\": true,\n      \"license\": \"MIT\",\n      \"dependencies\": {\n        \"entities\": \"^8.0.0\"\n      },\n      \"funding\": {\n        \"url\": \"https://github.com/inikulin/parse5?sponsor=1\"\n      }\n    },\n"
+      },
+      "afterRaw": {
+        "sha256": "cd985d59dcb606b4bf59d07f3e284539117f19167c5c4cc3373f0ce0765f3ca7",
+        "entryBlock": "    \"node_modules/parse5\": {\n      \"version\": \"8.1.1\",\n      \"resolved\": \"https://registry.npmjs.org/parse5/-/parse5-8.1.1.tgz\",\n      \"integrity\": \"sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==\",\n      \"dev\": true,\n      \"license\": \"MIT\",\n      \"dependencies\": {\n        \"entities\": \"^9.0.0\"\n      },\n      \"funding\": {\n        \"url\": \"https://github.com/inikulin/parse5?sponsor=1\"\n      }\n    },\n"
+      }
+    }
+  ],
+  "officialMetadata": [
+    {
+      "name": "parse5",
+      "version": "8.1.1",
+      "license": "MIT",
+      "resolved": "https://registry.npmjs.org/parse5/-/parse5-8.1.1.tgz",
+      "integrity": "sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==",
+      "dependencies": {
+        "entities": "^9.0.0"
+      },
+      "engines": null
+    },
+    {
+      "name": "entities",
+      "version": "9.0.0",
+      "license": "BSD-2-Clause",
+      "resolved": "https://registry.npmjs.org/entities/-/entities-9.0.0.tgz",
+      "integrity": "sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==",
+      "dependencies": {},
+      "engines": {
+        "node": ">=20.19.0"
+      }
+    }
+  ],
+  "addedNodes": [],
+  "removedNodes": []
+}

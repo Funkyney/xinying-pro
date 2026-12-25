@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "kind": "official-model-update-candidate-build-approval-20261223",
+  "sourceBaselineVersion": "1.0.14",
+  "candidateVersion": "1.0.13",
+  "baseReviewSha256": "917e2422c3e6aed93ec32d7cafa53520f48796b36623741fe612bc15947b75eb",
+  "authorization": {
+    "candidateBuildApproved": true,
+    "localReplacementAuthorized": false,
+    "publicationAuthorized": false,
+    "versionChangeAuthorized": false,
+    "credentialsOrProfileAccessAuthorized": false,
+    "generationOrUploadAuthorized": false
+  }
+}

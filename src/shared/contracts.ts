@@ -1,6 +1,6 @@
 export type ProjectMode = "text-to-video" | "image-to-video" | "reference-to-video" | "first-last-frame" | "image-generation";
 export type VideoFormat = "mp4" | "mov";
-export type ImageBackground = "default" | "opaque" | "transparent";
+export type ImageBackground = "default" | "auto" | "opaque" | "transparent";
 export type ImageOutputFormat = "default" | "png" | "gif";
 export interface GenerationOptions {
   /** Image-only. Omitted/default preserves the model's original default. */

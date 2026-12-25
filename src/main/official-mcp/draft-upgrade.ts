@@ -1,5 +1,5 @@
 import { AppError } from "../../core/errors";
-import { validDraftResolution, validDraftTaskId, type DraftUpgradeInput } from "../../shared/draft-upgrade";
+import { isKling45DraftVariant, validDraftResolution, validDraftTaskId, type DraftUpgradeInput } from "../../shared/draft-upgrade";
 import type { OfficialContext } from "./plan";
 import { officialRequestProperties, validateOfficialRequest } from "./request-contract";
 import type { JsonObject } from "./transport";
@@ -27,20 +27,34 @@ export function planDraftUpgrade(input: DraftUpgradeInput, context: OfficialCont
     || [detail, row, original].some(value => value.project_id != null && value.project_id !== context.project_id)) fail("原样片的项目或参数无法核实");
   if (row.is_draft !== true || original.is_draft !== true) fail("该任务不是官方样片");
   if (row.status !== "SUCCESS" || row.current_draft_valid !== true) fail(row.current_draft_valid === false ? "样片已超过有效期，不能升级" : "样片尚未成功或有效期尚未确认");
-  const engineId = row.result?.id, code = row.result?.model, mode = original.inner_task_type;
-  if (typeof engineId !== "string" || !engineId || engineId.length > 256 || typeof code !== "string" || typeof mode !== "string") fail("原样片的模型或底层任务编号缺失");
-  const variants = models.filter(model => model.code === code && model.model_variant === `${code}:${mode}`);
+  const active = document.api_code === "generation_submit", code = row.result?.model, mode = original.inner_task_type;
+  if (typeof original.model === "string" && typeof original.model_variant === "string" && original.model !== original.model_variant) fail("原样片的两个明确模型字段互相矛盾");
+  const explicit = typeof original.model === "string" ? original.model : typeof original.model_variant === "string" ? original.model_variant : undefined;
+  const normalized = typeof code === "string" ? code.includes(":") ? code : typeof mode === "string" ? `${code}:${mode}` : undefined : undefined;
+  if (explicit && normalized && explicit !== normalized) fail("原样片模型的明确编号与任务回显矛盾");
+  const modelVariant = explicit ?? normalized;
+  if (!modelVariant || typeof mode === "string" && !modelVariant.endsWith(`:${mode}`)) fail("原样片的模型或模式编号缺失／冲突");
+  const variants = models.filter(model => model.model_variant === modelVariant);
   if (variants.length !== 1) fail("模型目录未唯一确认原样片模型，不能更换模型升级");
   const model = variants[0], params = model.agent_schema?.params;
+  if (typeof code === "string" && !code.includes(":") && typeof model.code === "string" && model.code !== code) fail("原样片模型编号与当前精确目录矛盾");
+  const kling = isKling45DraftVariant(model.model_variant);
+  if (active && document.status !== "active") fail("官方当前未声明该样片升级通道处于 active 状态");
+  if (kling && input.resolution !== "1080p") fail("可灵 4.5 样片转正式片固定为 1080p，不支持 4K 升级");
+  if (kling !== active) fail(kling ? "可灵 4.5 样片升级需使用已核实的 generation_submit 通道" : "原 Seedance 样片保留已核实的旧升级通道，未迁移旧任务");
+  const engineId = active ? undefined : row.result?.id;
+  if (!active && (typeof engineId !== "string" || !engineId || engineId.length > 256 || typeof code !== "string" || typeof mode !== "string")) fail("原样片的模型或底层任务编号缺失");
   if (params?.is_draft?.supported !== true || !Array.isArray(params.resolution?.options)
     || !params.resolution.options.some((value: unknown) => typeof value === "string" && value.toLowerCase() === input.resolution)) fail("原模型当前未声明所选升级分辨率");
-  const body = { model_variant: model.model_variant, project_id: context.project_id, avp_session_id: context.avp_session_id,
+  const apiCode = active ? "generation_submit" as const : "t2v_session_task_create" as const;
+  const body: JsonObject = { [active ? "model" : "model_variant"]: model.model_variant, project_id: context.project_id, avp_session_id: context.avp_session_id,
     is_final_from_draft: true, original_task_id: input.taskId, resolution: input.resolution };
   const properties = officialRequestProperties(document.request_schema);
   if (document.operation !== "create" || !properties || !Object.keys(body).every(key => Object.hasOwn(properties, key))
     || validateOfficialRequest(document.request_schema, body)) fail("官方样片升级请求契约不支持当前参数");
-  return { body, engineId, modelName: model.model_name as string,
+  return { body, apiCode, queryApiCode: active ? "task_status_query" as const : "task_detail" as const, modelVariant: model.model_variant as string,
+    engineId: engineId as string | undefined, modelName: model.model_name as string,
     aspectRatio: typeof original.aspect === "string" ? original.aspect : "",
-    duration: typeof row.result.duration === "number" ? row.result.duration : undefined,
-    requiredReadback: { draft_upgrade: { engineId, resolution: input.resolution } } };
+    duration: typeof row.result?.duration === "number" ? row.result.duration : undefined,
+    requiredReadback: active ? {} : { draft_upgrade: { engineId, resolution: input.resolution } } };
 }

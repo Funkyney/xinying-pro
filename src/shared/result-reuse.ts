@@ -3,6 +3,7 @@ import { validImageBackground } from "./image-background";
 import { validImageOutputFormat } from "./image-output-format";
 import { officialReceiptContextSession } from "./official-receipt";
 import { generationOptions } from "./generation-options";
+import { isPromptlessImageProcessingSelection } from "./promptless-image-processing";
 
 /** A review marker, not execution authority. Any subsequent prompt/order edit
  * invalidates it. Source hashes prevent a stale draft accepting new bytes. */
@@ -21,7 +22,7 @@ export function resultReuseInput(result: PlatformResult): ResultReuseInput {
   const issue = resultReuseIssue(result); if (issue) throw Error(issue);
   const p = result.parameters!;
   return {
-    prompt: result.prompt || result.name,
+    prompt: isPromptlessImageProcessingSelection({ modelName: p.modelName as string, mode: p.mode as ResultReuseInput["mode"] }) ? result.prompt : result.prompt || result.name,
     modelName: p.modelName as string, mode: p.mode as ResultReuseInput["mode"],
     aspectRatio: p.aspectRatio as string, resolution: p.resolution as string,
     duration: Number.isInteger(p.duration) ? Number(p.duration) : 5,

@@ -2,6 +2,8 @@ import type { Job, JobEvent } from "../shared/contracts";
 import type { DiagnosticPhase, DiagnosticSubmissionState, JobDiagnosticReport } from "../shared/job-diagnostics";
 import { diagnosticPhaseLabels } from "../shared/job-diagnostics";
 import { officialReceiptContextSession } from "../shared/official-receipt";
+import { safeOfficialCreateResponseInspection } from "../shared/official-create-response-inspection";
+import { safeActiveGenerationReceiptEvidence } from "../shared/active-generation-receipt-evidence";
 
 const object = (value: unknown): value is Record<string, any> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
@@ -23,7 +25,7 @@ const codes = new Set([
   "OFFICIAL_PORTRAIT_PROJECT_UNVERIFIED",
   "OFFICIAL_MCP_REJECTED", "OFFICIAL_PORTRAIT_VIDEO_CONSTRAINT", "OFFICIAL_PORTRAIT_VIDEO_INVALID", "PORTRAIT_REVIEW_QUEUED",
   "OFFICIAL_HISTORY_BINDING_INVALID", "OFFICIAL_MATERIAL_DETAIL_INVALID", "OFFICIAL_UPLOAD_CONTENT_CHANGED",
-  "AI_SUBMISSION_PERMISSION_CHANGED", "OFFICIAL_REJECTED", "OFFICIAL_REQUEST_REJECTED", "OFFICIAL_TRANSPORT_ERROR",
+  "AI_SUBMISSION_PERMISSION_CHANGED", "REUSE_SOURCE_UNAVAILABLE", "OFFICIAL_REJECTED", "OFFICIAL_REQUEST_REJECTED", "OFFICIAL_TRANSPORT_ERROR", "OFFICIAL_GENERATION_PROTOCOL_INVALID",
 ]);
 const slots = ["image", "video", "audio", "firstFrame", "tailFrame", "document"] as const;
 
@@ -41,6 +43,7 @@ export function buildJobDiagnosticReport(job: Job, events: JobEvent[], generated
   const accepted = attempt.state === "accepted" && positive(receipt.taskId) && taskIds.length === 1
     && typeof attempt.projectId === "string" && attempt.projectId.length > 0 && receipt.projectId === attempt.projectId
     && typeof attempt.sessionId === "string" && attempt.sessionId.length > 0 && officialReceiptContextSession(receipt) === attempt.sessionId
+    && (attempt.apiCode === "generation_submit") === (receipt.apiCode === "generation_submit")
     && !attempt.receiptRejected;
   const portraitAccepted = portraitAttempt.state === "accepted" && digest(portraitAttempt.actor) !== null && portraitAttempt.actor === portraitReceipt.actor
     && object(portraitAttempt.context) && object(portraitReceipt.context)
@@ -98,6 +101,8 @@ export function buildJobDiagnosticReport(job: Job, events: JobEvent[], generated
   if (attempt.receiptRejected || p.officialReceipt && !accepted || job.kind === "generation" && taskIds.length > 1
     || snapshotRequestMatch === false) state = "inconsistent";
   const knownError = typeof job.errorCode === "string" && codes.has(job.errorCode);
+  const responseInspection = safeOfficialCreateResponseInspection(attempt.responseInspection);
+  const activeResponseInspection = safeActiveGenerationReceiptEvidence(attempt.activeResponseInspection);
   const retainedEvents = events.slice(-200);
   const clientTimings: JobDiagnosticReport["clientTimings"] = retainedEvents.flatMap(event => {
     const value = object(event.metadata) ? event.metadata : {};
@@ -117,6 +122,8 @@ export function buildJobDiagnosticReport(job: Job, events: JobEvent[], generated
       nextAction: job.status === "needs-login" ? "restore-official-connection" : hasSubmission && (state === "inconsistent" || !(accepted || portraitAccepted)) ? "verify-original-receipt"
         : p.officialUploadPending ? "verify-upload" : legacy || job.status === "failed" && hasSubmission ? "inspect-existing-task"
           : ["needs-human", "failed"].includes(job.status) && !hasSubmission ? "review-preflight" : "none" },
+    ...(responseInspection ? { responseInspection } : {}),
+    ...(activeResponseInspection ? { activeResponseInspection } : {}),
     snapshot: { localReferenceCount: Array.isArray(job.references) ? job.references.length : 0,
       promptCharacters: typeof job.promptSnapshot === "string" ? job.promptSnapshot.length : 0, inputs, inputListTruncated, snapshotRequestMatch,
       requestedFlags: Object.fromEntries(["audioEnabled", "networkEnabled", "autoPortraitAudit", "promptOptimizer", "draftMode", "smartBalance"]

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { DraftUpgradeResolution, DraftUpgradeSource } from "../../shared/draft-upgrade";
+import { draftUpgradeResolutions } from "../../shared/draft-upgrade";
 import type { Job } from "../../shared/contracts";
 import { userFacingError } from "../interaction";
 import { DraftUpgradeStatus, useDraftUpgrades } from "./DraftUpgradeStatus";
@@ -31,8 +32,7 @@ function DraftUpgradeAction({ source }: { source: DraftUpgradeSource }) {
   return <div className="draft-upgrade-action" onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
     <details ref={menu}><summary aria-label="样片升级" className="button ghost" aria-disabled={pending} onClick={event => { if (pending) event.preventDefault(); }}>{pending ? "正在核对样片…" : "样片升级"}</summary>
       <div className="draft-upgrade-menu" aria-label="选择样片升级分辨率">
-        <button type="button" className="button ghost" disabled={pending} onClick={() => void upgrade("1080p")}>样片升级到1080p</button>
-        <button type="button" className="button ghost" disabled={pending} onClick={() => void upgrade("4k")}>样片升级到4K</button>
+        {draftUpgradeResolutions(source).map(resolution => <button key={resolution} type="button" className="button ghost" disabled={pending} onClick={() => void upgrade(resolution)}>样片升级到{resolution === "4k" ? "4K" : "1080p"}</button>)}
       </div>
     </details>
     <DraftUpgradeStatus source={source} receipt={receipt} />{error && <small role="alert">{error}</small>}

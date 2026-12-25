@@ -1,0 +1,173 @@
+import fs from "node:fs";
+import path from "node:path";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
+import { officialModelUpdateReleaseBeforePath, officialModelUpdateReleaseLockPatchPath, officialModelUpdateReleaseReviewPath,
+  officialModelUpdateReleaseSource, officialModelUpdateReleasePermissions, officialModelUpdateReleaseRouteInverses,
+  officialModelUpdateReleaseGuardInverse, officialModelUpdateReleaseAttributeRules, officialModelUpdateReleaseSecurityPolicy,
+  readOfficialModelUpdateReleaseBefore, readOfficialModelUpdateReleaseLockPatch, rewriteOfficialModelUpdateReleaseRootVersion,
+  projectOfficialModelUpdateReleasePackages, projectOfficialModelUpdateReleaseRoute, projectOfficialModelUpdateReleaseAttributes,
+  readOfficialModelUpdateReleaseSnapshot, proposeOfficialModelUpdateRelease, inspectOfficialModelUpdateReleaseSnapshot,
+  verifyOfficialModelUpdateReleaseSnapshot, reviewedOfficialModelUpdateReleaseManifestSha256, reviewedOfficialModelUpdateReleaseBeforeSha256,
+} from "../scripts/qa/release-official-model-update-version-transition-20261224.mjs";
+import { verifyOfficialModelUpdateSourceSnapshot } from "../scripts/qa/official-model-update-source-transition-20261223.mjs";
+
+const root = path.resolve(import.meta.dirname, ".."), hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
+const bytes = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
+let beforeBytes: Buffer, patchBytes: Buffer, before: any, patch: any, actual: any, proposal: any, inspected: any;
+beforeAll(() => {
+  beforeBytes = fs.readFileSync(path.join(root, officialModelUpdateReleaseBeforePath)); before = readOfficialModelUpdateReleaseBefore(beforeBytes);
+  patchBytes = fs.readFileSync(path.join(root, officialModelUpdateReleaseLockPatchPath)); patch = readOfficialModelUpdateReleaseLockPatch(patchBytes);
+  proposal = proposeOfficialModelUpdateRelease(root); actual = readOfficialModelUpdateReleaseSnapshot(root, bytes(proposal.review));
+  inspected = inspectOfficialModelUpdateReleaseSnapshot(actual);
+});
+const mutateReview = (snapshot: any, mutate: (review: any) => void) => {
+  const review = JSON.parse(Buffer.from(snapshot.manifestBytes).toString("utf8")); mutate(review); snapshot.manifestBytes = bytes(review);
+};
+describe("new independent 1.0.15 exact release/security proposal, without rewriting historical gates", () => {
+  it("captures original 14 config/route bytes and all 551 canonical/raw source hashes without duplicating assets", () => {
+    expect(before.fixture.source.sourceFiles).toBe(551); expect(before.fixture.source.normalizedInventorySha256).toBe(officialModelUpdateReleaseSource.normalizedInventorySha256);
+    expect(before.fixture.source.byteExactInventorySha256).toBe("87e6f1f861862daba1290537763d53b6cc7be0f870058aa7837234706136db60");
+    expect(Object.keys(before.files)).toHaveLength(8);
+    expect(JSON.parse(before.files["package.json"].toString("utf8")).version).toBe("1.0.14");
+    const lock = JSON.parse(before.files["package-lock.json"].toString("utf8")); expect(lock.version).toBe("1.0.14"); expect(lock.packages[""].version).toBe("1.0.14");
+    expect(hash(before.files["package-lock.json"])).toBe("3c6e4e1d14d41b2ea5a50f99ff45a3275b23bcc061210346fac8b92de0c98b7b");
+  });
+  it("inverts exactly three lexical root version tokens and two complete audited lock nodes", () => {
+    const current = Object.fromEntries(["package-lock.json", "package.json"].map(name => [name, actual.currentBytes[name]]));
+    const old = Object.fromEntries(["package-lock.json", "package.json"].map(name => [name, before.files[name]]));
+    expect(projectOfficialModelUpdateReleasePackages(current, old, patchBytes)).toEqual(old);
+    expect(rewriteOfficialModelUpdateReleaseRootVersion(current["package.json"], "package.json", "1.0.15", "1.0.14")).toEqual(before.files["package.json"]);
+    expect(patch.changedNodes.map((node: any) => node.path)).toEqual(["node_modules/entities", "node_modules/parse5"]);
+    expect(patch.changedNodes.map((node: any) => node.after.version)).toEqual(["9.0.0", "8.1.1"]);
+    expect(patch.addedNodes).toEqual([]); expect(patch.removedNodes).toEqual([]);
+  });
+  it.each(["wrong-root-version", "escaped-root-version", "duplicate-key", "dependency", "build-config", "lock-whitespace", "lock-integrity", "lock-runtime", "omit-security-patch", "extra-lock-node"])("rejects package/lock drift: %s", issue => {
+    const current: any = { "package.json": Buffer.from(actual.currentBytes["package.json"]), "package-lock.json": Buffer.from(actual.currentBytes["package-lock.json"]) };
+    const old = { "package.json": before.files["package.json"], "package-lock.json": before.files["package-lock.json"] };
+    const edit = (name: string, from: string, to: string) => { const text = current[name].toString("utf8"); expect(text).toContain(from); current[name] = Buffer.from(text.replace(from, to)); };
+    if (issue === "wrong-root-version") edit("package.json", '"version": "1.0.15"', '"version": "1.0.16"');
+    if (issue === "escaped-root-version") edit("package.json", '"version": "1.0.15"', '"version": "1.0.1\\u0035"');
+    if (issue === "duplicate-key") edit("package.json", '"version": "1.0.15"', '"version": "1.0.15", "version": "1.0.15"');
+    if (issue === "dependency") edit("package.json", '"dependencies": {', '"dependencies": { "unreviewed": "*",');
+    if (issue === "build-config") edit("package.json", '"asar": true', '"asar": false');
+    if (issue === "lock-whitespace") current["package-lock.json"] = Buffer.concat([current["package-lock.json"], Buffer.from(" ")]);
+    if (issue === "lock-integrity") edit("package-lock.json", patch.changedNodes[0].after.integrity, "sha512-unreviewed");
+    if (issue === "lock-runtime") edit("package-lock.json", '"version": "43.9.2"', '"version": "43.9.1"');
+    if (issue === "omit-security-patch") current["package-lock.json"] = rewriteOfficialModelUpdateReleaseRootVersion(before.files["package-lock.json"], "package-lock.json", "1.0.14", "1.0.15");
+    if (issue === "extra-lock-node") edit("package-lock.json", '"packages": {', '"packages": { "node_modules/unreviewed": {"version":"1"},');
+    expect(() => projectOfficialModelUpdateReleasePackages(current, old, patchBytes)).toThrow();
+  });
+  it.each(["node-version", "node-raw-block", "node-integrity", "metadata-integrity", "extra-node", "removed-node", "high-advisory", "lock-before", "lock-after"])("rejects security proposal tampering: %s", issue => {
+    const candidate = structuredClone(patch);
+    if (issue === "node-version") candidate.changedNodes[1].after.version = "8.1.2";
+    if (issue === "node-raw-block") candidate.changedNodes[0].afterRaw.entryBlock += " ";
+    if (issue === "node-integrity") candidate.changedNodes[0].after.integrity = "sha512-other";
+    if (issue === "metadata-integrity") candidate.officialMetadata[0].integrity = "sha512-other";
+    if (issue === "extra-node") candidate.changedNodes.push(candidate.changedNodes[0]);
+    if (issue === "removed-node") candidate.removedNodes.push("node_modules/runtime");
+    if (issue === "high-advisory") candidate.advisory = "unreviewed";
+    if (issue === "lock-before") candidate.beforeLockSha256 = hash("other before");
+    if (issue === "lock-after") candidate.patchedVersion14LockSha256 = hash("other after");
+    expect(() => readOfficialModelUpdateReleaseLockPatch(bytes(candidate))).toThrow();
+  });
+  it.each(Object.keys(officialModelUpdateReleaseRouteInverses))("allows only the enumerated route inverse for %s", name => {
+    expect(projectOfficialModelUpdateReleaseRoute(actual.currentBytes[name], officialModelUpdateReleaseRouteInverses[name], before.files[name])).toEqual(before.files[name]);
+    expect(() => projectOfficialModelUpdateReleaseRoute(Buffer.concat([actual.currentBytes[name], Buffer.from("# unreviewed\n")]), officialModelUpdateReleaseRouteInverses[name], before.files[name])).toThrow();
+  });
+  it("allows exactly two appended byte-preserving fixture attributes, not a blanket source exemption", () => {
+    expect(projectOfficialModelUpdateReleaseAttributes(actual.currentBytes[".gitattributes"], before.files[".gitattributes"])).toEqual(before.files[".gitattributes"]);
+    expect(officialModelUpdateReleaseAttributeRules).toHaveLength(2);
+    for (const suffix of ["/src/** -text\n", " ", "\n"]) expect(() => projectOfficialModelUpdateReleaseAttributes(Buffer.concat([actual.currentBytes[".gitattributes"], Buffer.from(suffix)]), before.files[".gitattributes"])).toThrow();
+  });
+  it("retains the old .gitattributes CRLF allowance through the full 15→14→c8→545 historical chain", () => {
+    const candidate: any = structuredClone(actual);
+    const crlf = Buffer.from(Buffer.from(candidate.currentBytes[".gitattributes"]).toString("utf8").replaceAll("\r\n", "\n").replaceAll("\n", "\r\n"));
+    candidate.currentBytes[".gitattributes"] = crlf;
+    candidate.sourceSnapshot.predecessorSnapshot.releaseSnapshot.historicalSnapshot.attributesBytes = crlf;
+    const result = inspectOfficialModelUpdateReleaseSnapshot(candidate);
+    expect(result.report).toMatchObject({ version: "1.0.15", currentSourceFiles: 551, diagnosticSourceFiles: 545, historicalReleaseChainVerified: true });
+    expect(verifyOfficialModelUpdateSourceSnapshot(result.historicalSourceSnapshot)).toMatchObject({ version: "1.0.14", currentSourceFiles: 551, diagnosticSourceFiles: 545 });
+    expect(projectOfficialModelUpdateReleaseAttributes(crlf, before.files[".gitattributes"])).toEqual(before.files[".gitattributes"]);
+  });
+  it.each(["content", "space", "lone-cr", "invalid-utf8", "repeated-evidence-disagreement"])("does not let attribute CRLF normalization hide %s", issue => {
+    const candidate: any = structuredClone(actual);
+    const crlf = Buffer.from(Buffer.from(candidate.currentBytes[".gitattributes"]).toString("utf8").replaceAll("\r\n", "\n").replaceAll("\n", "\r\n"));
+    candidate.currentBytes[".gitattributes"] = crlf;
+    candidate.sourceSnapshot.predecessorSnapshot.releaseSnapshot.historicalSnapshot.attributesBytes = issue === "repeated-evidence-disagreement"
+      ? Buffer.from(crlf.toString("utf8").replaceAll("\r\n", "\n")) : crlf;
+    if (issue === "content") candidate.currentBytes[".gitattributes"] = Buffer.concat([crlf, Buffer.from("/src/** -text\r\n")]);
+    if (issue === "space") candidate.currentBytes[".gitattributes"] = Buffer.concat([crlf, Buffer.from(" ")]);
+    if (issue === "lone-cr") candidate.currentBytes[".gitattributes"] = Buffer.concat([crlf, Buffer.from("\r")]);
+    if (issue === "invalid-utf8") candidate.currentBytes[".gitattributes"] = Buffer.concat([crlf, Buffer.from([0xff])]);
+    expect(() => inspectOfficialModelUpdateReleaseSnapshot(candidate)).toThrow();
+  });
+  it.each(["package.json", "package-lock.json", ".github/workflows/ci.yml", ".github/workflows/release.yml", "scripts/packaging/before-pack.cjs", "scripts/packaging/after-pack.cjs"])("does not extend attribute-only EOL handling to protected %s", name => {
+    const candidate: any = structuredClone(actual);
+    candidate.currentBytes[name] = Buffer.from(Buffer.from(candidate.currentBytes[name]).toString("utf8").replaceAll("\r\n", "\n").replaceAll("\n", "\r\n"));
+    expect(() => inspectOfficialModelUpdateReleaseSnapshot(candidate)).toThrow();
+  });
+  it("proves new guard policy differs only by the fixed current-inventory policy and proof routing", () => {
+    expect(projectOfficialModelUpdateReleaseRoute(actual.guardBytes, officialModelUpdateReleaseGuardInverse, before.files["scripts/qa/release-video-authorization-legacy-security-guard-20261220.mjs"]))
+      .toEqual(before.files["scripts/qa/release-video-authorization-legacy-security-guard-20261220.mjs"]);
+    expect(officialModelUpdateReleaseSecurityPolicy.originalElevenPackageRuntimeBanUnchanged).toBe(true);
+    expect(officialModelUpdateReleaseSecurityPolicy.highCriticalAndProductionReachabilityChecksUnchanged).toBe(true);
+  });
+  it("validates the actual 551→545 diagnostic→immutable14 chain as a proposal without operational grants", () => {
+    expect(inspected.report).toMatchObject({ version: "1.0.15", currentSourceFiles: 551, currentSourceInventorySha256: officialModelUpdateReleaseSource.normalizedInventorySha256,
+      diagnosticSourceFiles: 545, diagnosticPredecessorVerified: true, historicalReleaseChainVerified: true, formalReleaseApproved: false,
+      publicationAuthorized: false, localReplacementAuthorized: false, versionChangeAuthorized: false, proposalOnly: true,
+      sourceOnlyPublicationPermissionInherited: false, historicalPublicationPermissionInherited: false, dependencySecurityPatchVerified: true,
+      signingAndSecurityPolicyUnchanged: true, fullActualLiveAuditRequired: true, nativePackageVerificationRequired: true });
+    expect(verifyOfficialModelUpdateSourceSnapshot(inspected.historicalSourceSnapshot)).toMatchObject({ version: "1.0.14", currentSourceFiles: 551, diagnosticSourceFiles: 545, publicationAuthorized: false });
+    expect(() => verifyOfficialModelUpdateSourceSnapshot(actual.sourceSnapshot)).toThrow();
+  });
+  it("does not read or write during in-memory complete proposal verification", () => {
+    const read = vi.spyOn(fs, "readFileSync").mockImplementation(() => { throw Error("pure check read"); });
+    const write = vi.spyOn(fs, "writeFileSync").mockImplementation(() => { throw Error("pure check write"); });
+    try { expect(inspectOfficialModelUpdateReleaseSnapshot(actual).report.publicationAuthorized).toBe(false); expect(read).not.toHaveBeenCalled(); expect(write).not.toHaveBeenCalled(); }
+    finally { read.mockRestore(); write.mockRestore(); }
+  });
+  it("permits only the predecessor's known-text CRLF normalization rather than requiring this Windows raw inventory on every checkout", () => {
+    const candidate: any = structuredClone(actual);
+    const sources = candidate.sourceSnapshot.predecessorSnapshot.releaseSnapshot.historicalSnapshot.historicalSnapshot.compatibilitySnapshot.releaseSnapshot.repairSnapshot.sourceBytes;
+    const name = "src/shared/active-generation-receipt-evidence.ts";
+    sources[name] = Buffer.from(Buffer.from(sources[name]).toString("utf8").replaceAll("\r\n", "\n").replaceAll("\n", "\r\n"));
+    expect(inspectOfficialModelUpdateReleaseSnapshot(candidate).report).toMatchObject({ currentSourceFiles: 551,
+      currentSourceInventorySha256: officialModelUpdateReleaseSource.normalizedInventorySha256, onlyPreviouslyReviewedSourceEolNormalization: true,
+      rawSourceInventoryMatchesCapture: false, publicationAuthorized: false });
+  });
+  it.each(["source", "source-crlf-content", "source-manifest", "source-before", "source-verifier", "diagnostic-manifest", "lock-patch", "guard", "native", "extra-native", "root-package", "nested-package", "nested-hooks", "attributes", "unlisted-current-file", "local-grant", "generation-grant", "security-policy", "runtime-version", "extra-field"])("fails closed for full snapshot tampering: %s", issue => {
+    const candidate: any = structuredClone(actual), append = (value: Uint8Array) => Buffer.concat([value, Buffer.from("\n ")]);
+    const sources = candidate.sourceSnapshot.predecessorSnapshot.releaseSnapshot.historicalSnapshot.historicalSnapshot.compatibilitySnapshot.releaseSnapshot.repairSnapshot.sourceBytes;
+    if (issue === "source") sources["src/core/service.ts"] = append(sources["src/core/service.ts"]);
+    if (issue === "source-crlf-content") sources["src/core/service.ts"] = Buffer.from(Buffer.from(sources["src/core/service.ts"]).toString("utf8").replace("import", "//changed\r\nimport"));
+    if (issue === "source-manifest") candidate.sourceSnapshot.manifestBytes = append(candidate.sourceSnapshot.manifestBytes);
+    if (issue === "source-before") candidate.sourceSnapshot.beforeBytes = append(candidate.sourceSnapshot.beforeBytes);
+    if (issue === "source-verifier") candidate.sourceVerifierBytes = append(candidate.sourceVerifierBytes);
+    if (issue === "diagnostic-manifest") candidate.sourceSnapshot.predecessorSnapshot.manifestBytes = append(candidate.sourceSnapshot.predecessorSnapshot.manifestBytes);
+    if (issue === "lock-patch") candidate.lockPatchBytes = append(candidate.lockPatchBytes);
+    if (issue === "guard") candidate.guardBytes = append(candidate.guardBytes);
+    if (issue === "native") { const name = Object.keys(candidate.nativeBytes)[0]; candidate.nativeBytes[name] = append(candidate.nativeBytes[name]); }
+    if (issue === "extra-native") candidate.nativeBytes["scripts/fixtures/not-reviewed.cjs"] = Buffer.from("");
+    if (issue === "root-package") candidate.currentBytes["package.json"] = append(candidate.currentBytes["package.json"]);
+    if (issue === "nested-package") candidate.sourceSnapshot.predecessorSnapshot.releaseSnapshot.historicalSnapshot.historicalSnapshot.packageBytes["package.json"] = append(candidate.currentBytes["package.json"]);
+    if (issue === "nested-hooks") candidate.sourceSnapshot.predecessorSnapshot.releaseSnapshot.historicalSnapshot.historicalSnapshot.routingBytes["scripts/packaging/before-pack.cjs"] = append(candidate.currentBytes["scripts/packaging/before-pack.cjs"]);
+    if (issue === "attributes") candidate.currentBytes[".gitattributes"] = append(candidate.currentBytes[".gitattributes"]);
+    if (issue === "unlisted-current-file") candidate.currentBytes["src/extra.ts"] = Buffer.from("");
+    if (issue === "local-grant") mutateReview(candidate, review => { review.authorization.localReplacementAuthorized = true; });
+    if (issue === "generation-grant") mutateReview(candidate, review => { review.authorization.generationOrUploadAuthorized = true; });
+    if (issue === "security-policy") mutateReview(candidate, review => { review.securityPolicy.originalElevenPackageRuntimeBanUnchanged = false; });
+    if (issue === "runtime-version") mutateReview(candidate, review => { review.current.electronVersion = "43.4.1"; });
+    if (issue === "extra-field") candidate.skipHistoricalGate = true;
+    expect(() => inspectOfficialModelUpdateReleaseSnapshot(candidate)).toThrow();
+  });
+  it("requires separate exact-byte pins rather than treating a generated proposal or local installed candidate as publication approval", () => {
+    expect(proposal.proposalOnly).toBe(true); expect(proposal.publicationAuthorized).toBe(false); expect(proposal.localReplacementAuthorized).toBe(false);
+    expect(officialModelUpdateReleasePermissions.priorPermissionGrantsInherited).toBe(false);
+    const pinned = /^[a-f0-9]{64}$/.test(reviewedOfficialModelUpdateReleaseManifestSha256) && /^[a-f0-9]{64}$/.test(reviewedOfficialModelUpdateReleaseBeforeSha256);
+    if (!pinned) expect(() => verifyOfficialModelUpdateReleaseSnapshot(actual)).toThrow(/not pinned/);
+    else expect(verifyOfficialModelUpdateReleaseSnapshot(readOfficialModelUpdateReleaseSnapshot(root))).toMatchObject({ formalReleaseApproved: true, publicationAuthorized: true, localReplacementAuthorized: false });
+    expect(officialModelUpdateReleaseReviewPath).toBe("scripts/qa/release-official-model-update-version-transition-20261224.json");
+  });
+});

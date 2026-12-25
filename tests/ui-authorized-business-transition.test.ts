@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import ts from "typescript";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { auditAuthorizedBusinessTransition, projectAuthorizedCoverMain, transitionManifestPath } from "../scripts/qa/ui-authorized-business-transition.mjs";
 import { auditModelAdaptationBusinessTransition, verifyModelAdaptationBusinessSnapshot, modelAdaptationTransitionPath } from "../scripts/qa/model-adaptation-business-transition.mjs";
 import { verifyBusinessSourceBytes } from "../scripts/qa/ui-window-presentation-contract.mjs";
@@ -96,17 +96,29 @@ describe("clean-checkout transition contracts without private historical evidenc
     expect(() => verifyModelAdaptationBusinessSnapshot(snapshot)).toThrow(reason);
   });
 
-  it("proves exact historical legacy main bytes only after validating the complete successor, without a local baseline", () => {
-    // The complete current successor is checked first; only its enumerated
-    // integration delta is reversed, never arbitrary legacy main mutations.
-    const name = "src/main/main.ts", bytes = readReviewedMaterialSnapshot(repository).sourceBytes[name], expected = manifest.changed[name].beforeSha256;
-    expect(sha(priorManifestBytes)).toBe(adaptationManifest.previous.sha256);
-    expect(sha(fs.readFileSync(path.join(repository, "scripts/qa/ui-authorized-business-transition.mjs")))).toBe(adaptationManifest.previous.verifierSha256);
-    expect(sha(Buffer.from(projectAuthorizedCoverMain(bytes)))).toBe(expected);
-    const changed = bytes.toString("utf8").replace("worker?.start();", "worker?.stop();"); expect(changed).not.toBe(bytes.toString("utf8"));
-    expect(sha(Buffer.from(projectAuthorizedCoverMain(Buffer.from(changed))))).not.toBe(expected);
-    const current = fs.readFileSync(path.join(repository, name));
-    expect(sha(Buffer.from(projectAuthorizedCoverMain(current)))).not.toBe(expected);
+  describe("reviewed historical legacy main projection without a local baseline", () => {
+    const name = "src/main/main.ts", expected = manifest.changed[name].beforeSha256;
+    let bytes: Buffer;
+    beforeAll(() => {
+      // Validate the complete current successor once as fixture preparation.
+      // Only its reviewed integration delta is reversed; the strict helper
+      // must still reject drift before any legacy byte assertion can run.
+      bytes = Buffer.from(readReviewedMaterialSnapshot(repository).sourceBytes[name]);
+    });
+    it("proves exact legacy bytes with the immutable transition and verifier anchors", () => {
+      expect(sha(priorManifestBytes)).toBe(adaptationManifest.previous.sha256);
+      expect(sha(fs.readFileSync(path.join(repository, "scripts/qa/ui-authorized-business-transition.mjs")))).toBe(adaptationManifest.previous.verifierSha256);
+      expect(sha(Buffer.from(projectAuthorizedCoverMain(bytes)))).toBe(expected);
+    });
+    it("does not hide an unrelated historical worker mutation in the projection", () => {
+      const changed = bytes.toString("utf8").replace("worker?.start();", "worker?.stop();");
+      expect(changed).not.toBe(bytes.toString("utf8"));
+      expect(sha(Buffer.from(projectAuthorizedCoverMain(Buffer.from(changed))))).not.toBe(expected);
+    });
+    it("does not present current main bytes as that exact historical baseline", () => {
+      const current = fs.readFileSync(path.join(repository, name));
+      expect(sha(Buffer.from(projectAuthorizedCoverMain(current)))).not.toBe(expected);
+    });
   });
 
   it("records exact typed new bridge methods and fixed sandbox IPC names", () => {

@@ -12,6 +12,7 @@ import { ImageOutputFormatControl } from "./ImageOutputFormatControl";
 import { useImageCapabilities } from "../hooks/use-image-capabilities";
 import { imageConstraints, imageGenerationIssues, imageNetworkAvailable } from "../../shared/image-generation-constraints";
 import { ImageModelLimits } from "./ImageModelLimits";
+import { isKling45DraftVariant } from "../../shared/draft-upgrade";
 
 const modes: Record<Project["mode"], string> = { "text-to-video": "文生视频", "image-to-video": "图生视频", "reference-to-video": "全能参考", "first-last-frame": "首尾帧", "image-generation": "图片生成（可选参考图）" };
 const tabs = [{ id: "model", label: "模型", icon: Settings2 }, { id: "advanced", label: "高级选项", icon: SlidersHorizontal }] as const;
@@ -75,7 +76,7 @@ export function StudioParameters({ value, project, onChange, onModelChange, mode
         {!inspector && formatControl}
         {image && <ImageBackgroundControl modelName={modelName} value={resolved.imageBackground} capabilities={capabilities} onChange={next => update("imageBackground", next)} />}
         {image && <ImageOutputFormatControl modelName={modelName} value={resolved.imageOutputFormat} onChange={next => update("imageOutputFormat", next)} />}
-        {!image && resolved.draftMode && <p className="studio-draft-note">样片模式使用 480P MP4；可在高级选项中关闭。</p>}
+        {!image && resolved.draftMode && <p className="studio-draft-note">样片模式使用 480P MP4；{isKling45DraftVariant(profile?.officialModelVariant) ? "可灵 4.5 正式片固定为 1080p；" : ""}可在高级选项中关闭。</p>}
       </div>
       {image && !hideImageLimits && <ImageModelLimits modelName={modelName} capabilities={capabilities} />}
       {!!issues.length && <div role="status" aria-label="图片参数需要调整">{issues.map(issue => <p className="studio-draft-note" key={issue}>{issue}</p>)}</div>}

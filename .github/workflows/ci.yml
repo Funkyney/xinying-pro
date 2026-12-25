@@ -28,10 +28,10 @@ jobs:
           npm audit --json --ignore-scripts > "$RUNNER_TEMP/xinying-npm-audit.json"
           AUDIT_EXIT=$?
           set -e
-          node scripts/qa/release-video-authorization-legacy-security-guard-20261220.mjs --audit-file "$RUNNER_TEMP/xinying-npm-audit.json" --audit-exit-code "$AUDIT_EXIT"
+          node scripts/qa/release-official-model-update-security-guard-20261224.mjs --audit-file "$RUNNER_TEMP/xinying-npm-audit.json" --audit-exit-code "$AUDIT_EXIT"
       - run: npm run typecheck
-      - name: Verify the current video-authorization legacy repair and immutable historical release chain
-        run: node scripts/qa/release-video-authorization-legacy-version-transition-20261220.mjs --verify
+      - name: Verify the current official model/protocol update and immutable historical release chain
+        run: node scripts/qa/release-official-model-update-version-transition-20261224.mjs --verify
       - run: npm run build:python -- --target win32-x64
       - run: npm run verify:python-bundle -- --target win32-x64
       - run: npm run build:media

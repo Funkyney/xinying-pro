@@ -9,18 +9,28 @@ import type { AiGenerationPlanService } from "./generation-plan";
 import type { AiGenerationSubmissionService } from "./generation-submission";
 import { throwIfAiAborted } from "./cancellation";
 import { redactAiError } from "./security";
+import { imageProcessingPromptIssue, isPromptlessImageProcessingSelection } from "../../shared/promptless-image-processing";
 
 const common = { modelName: z.string().min(1).max(200), aspectRatio: z.string().min(1).max(30), resolution: z.string().min(1).max(30), count: z.number().int().min(1).max(20), networkEnabled: z.boolean() };
 export const aiQuickGenerationSchema = z.object({
-  conversationId: z.string().uuid(), requestId: z.string().uuid(), text: z.string().min(1).max(100_000),
+  conversationId: z.string().uuid(), requestId: z.string().uuid(), text: z.string().max(100_000),
   attachmentIds: z.array(z.string().uuid()).max(50), expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 2),
   options: z.union([
-    z.object({ ...common, mode: z.enum(["text-image", "reference-image"]), imageBackground: z.enum(["default", "opaque", "transparent"]), imageOutputFormat: z.enum(["default", "png", "gif"]).optional() }).strict(),
+    z.object({ ...common, mode: z.enum(["text-image", "reference-image"]), imageBackground: z.enum(["default", "auto", "opaque", "transparent"]), imageOutputFormat: z.enum(["default", "png", "gif"]).optional() }).strict(),
     // Shape validation only. quickPlanInput still checks the exact selected
     // model profile; -1 is never an alias of the existing adaptive 0 choice.
     z.object({ ...common, mode: z.literal("video"), duration: z.union([z.literal(-1), z.literal(0), z.number().int().min(2).max(60)]), audioEnabled: z.boolean(), draftMode: z.boolean(), videoFormat: z.enum(["mp4", "mov"]) }).strict(),
   ]), personChecks: z.array(z.object({ attachmentId: z.string().uuid(), containsPerson: z.boolean() }).strict()).max(10).optional(),
-}).strict();
+}).strict().superRefine((value, context) => {
+  const processingIssue = imageProcessingPromptIssue({ modelName: value.options.modelName, mode: value.options.mode === "video" ? undefined : "image-generation" }, value.text);
+  if (processingIssue) context.addIssue({ code: "custom", path: ["text"], message: processingIssue });
+  // IDs alone prove no media kind. This is only a bounded preliminary gate;
+  // run() checks the actual selected attachments and exact project target.
+  if (!value.text.trim() && !(value.options.mode === "reference-image" && value.attachmentIds.length >= 1 && value.attachmentIds.length <= 14
+    && isPromptlessImageProcessingSelection({ modelName: value.options.modelName, mode: "image-generation" }))) {
+    context.addIssue({ code: "custom", path: ["text"], message: "请输入生成提示词；仅已适配图片高清可凭 1–14 张图片直接处理" });
+  }
+});
 
 /** Direct-to-existing-executor path. No API key, agent runtime, Skill loading,
  * model rewriting, remote target switch, or alternative web route. */
@@ -50,8 +60,8 @@ export class AiQuickGeneration {
     }
     throwIfAiAborted(signal); assertOwner();
     const items = this.attachments.forSend(input.conversationId, input.attachmentIds);
-    const proposal = quickPlanInput(input.text, input.options, items, input.personChecks);
     const before = this.plans.context(input.conversationId);
+    const proposal = quickPlanInput(input.text, input.options, items, input.personChecks, before.project.platformUrl);
     // The existing context reader pins a legacy chat's current project target
     // locally. Snapshot only after that normalization, never before it.
     const conversation = this.store.getConversation(input.conversationId);
@@ -91,7 +101,7 @@ export class AiQuickGeneration {
       message.quickGeneration = { ...message.quickGeneration!, revision: message.quickGeneration!.revision! + 1, status: "submitted", message: "已交给官方 MCP 提交流程" };
       this.store.consumeSubmittedDraft(input.conversationId, input.text.trim(), conversation.draftVersion, input.attachmentIds);
       const current = this.store.getConversation(input.conversationId);
-      if (current.title === "新的导演对话") this.store.update(input.conversationId, { title: input.text.trim().slice(0, 32) });
+      if (current.title === "新的导演对话" && input.text.trim()) this.store.update(input.conversationId, { title: input.text.trim().slice(0, 32) });
       publish(); return { ...result(message), submission };
     } catch (error) {
       if (!persisted) throw error;

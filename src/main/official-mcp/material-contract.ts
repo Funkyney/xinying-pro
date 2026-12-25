@@ -1,5 +1,6 @@
 import type { ReferenceAsset } from "../../shared/contracts";
 import type { JsonObject } from "./transport";
+import { officialDeclaredFunction } from "./model-declaration";
 
 /** material_upload_proxy read-only declaration; pinned evidence is retained in
  * tests/fixtures/official-generation-upload-20261214.json. */
@@ -58,10 +59,9 @@ export function officialMaterialUploadFailure(reference: Pick<ReferenceAsset, "n
 /** Select an image-producing function by its declared task, never by a guessed
  * model family. Processing output handling is a separate execution boundary. */
 export function officialImageFunction(model: JsonObject | undefined, taskType?: string): JsonObject | undefined {
-  const imageTasks = new Set(["txt2img", "img2layer", "remove_bg"]);
-  const functions = Array.isArray(model?.function_list) ? model.function_list.filter((fn: JsonObject) => fn && typeof fn.inner_task_type === "string"
-    && imageTasks.has(fn.inner_task_type) && (taskType ? fn.inner_task_type === taskType : typeof model?.model_variant === "string" && model.model_variant.endsWith(`:${fn.inner_task_type}`))) : [];
-  return functions.length === 1 ? functions[0] : undefined;
+  if (!model) return;
+  const fn = officialDeclaredFunction(model), imageTasks = new Set(["txt2img", "img2layer", "remove_bg", "image_upscale"]);
+  return fn && imageTasks.has(fn.inner_task_type) && (!taskType || fn.inner_task_type === taskType) ? fn : undefined;
 }
 
 /** Directory-only preflight for the picker, not approval of an actual file. */

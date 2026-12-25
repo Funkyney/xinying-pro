@@ -82,6 +82,25 @@ describe("durable official task receipts and no-replay recovery", () => {
     expect((await h.make().submitIfSupported(h.task))?.status).toBe("running");
     expect(core.getJob(h.task.id).parameters.officialReceipt).toMatchObject({ contextSessionId: context.avp_session_id, sessionId: "server-session" });
   });
+  it("persists a new-position response only as unconfirmed diagnostics, never as an accepted or recoverable receipt", async () => {
+    const h = setup(), original = h.callTool.getMockImplementation()!;
+    h.callTool.mockImplementation(async (name: string, args: any = {}) => {
+      const response = await original(name, args);
+      return name === "blue_exec_api" && args.api_code === "t2v_session_task_create"
+        ? { code: 0, data: { task_id: 81, private_token: "PRIVATE_TOKEN", prompt: "PRIVATE_PROMPT" }, message: "PRIVATE_MESSAGE" } : response;
+    });
+    await expect(h.make().submitIfSupported(h.task)).rejects.toMatchObject({ code: "OFFICIAL_SUBMISSION_UNKNOWN", message: expect.stringContaining("data.task_id") });
+    const saved = core.updateJob(h.task.id, { status: "needs-human" }), attempt = saved.parameters.officialAttempt;
+    expect(attempt.responseInspection).toMatchObject({ confirmed: false, category: "alternate-task-number" });
+    expect(attempt.responseInspection.identifierObservations[1]).toEqual({ path: "data.task_id", valueType: "number", positiveInteger: 81 });
+    expect(attempt.returnedIdEvidence).toBeUndefined(); expect(attempt.returnedIds).toBeUndefined();
+    expect(saved.parameters.officialReceipt).toBeUndefined(); expect(hasConfirmedGenerationReceipt(saved)).toBe(false);
+    expect(JSON.stringify(attempt.responseInspection)).not.toMatch(/PRIVATE_TOKEN|PRIVATE_PROMPT|PRIVATE_MESSAGE/);
+    const calls = h.callTool.mock.calls.length;
+    await expect(h.make().recoverKnownReceipt(saved.id)).resolves.toBeNull();
+    await expect(h.make().submitIfSupported(saved)).rejects.toMatchObject({ code: "OFFICIAL_SUBMISSION_UNKNOWN" });
+    expect(h.callTool).toHaveBeenCalledTimes(calls); expect(h.counts()).toEqual({ creates: 1, queries: 0 }); expect(h.runtime.upload).not.toHaveBeenCalled();
+  });
   it("rejects explicit project contradiction durably and cannot recover it as success", async () => {
     const h = setup(); h.create.data.data.project_id = "different";
     await expect(h.make().submitIfSupported(h.task)).rejects.toMatchObject({ code: "OFFICIAL_SUBMISSION_UNKNOWN" });

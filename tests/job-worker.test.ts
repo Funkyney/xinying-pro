@@ -9,6 +9,12 @@ import { JobWorker } from "../src/main/job-worker";
 import type { AdapterOutcome, PlaywrightXinyingAdapter } from "../src/main/playwright-adapter";
 import type { Job } from "../src/shared/contracts";
 import { AppError } from "../src/core/errors";
+import { AiStore } from "../src/main/ai/store";
+import { AiWorkspaceService } from "../src/main/ai/workspace";
+import { AiGenerationPlanService } from "../src/main/ai/generation-plan";
+import { AiGenerationSubmissionService } from "../src/main/ai/generation-submission";
+import { officialCreateIds } from "../src/main/official-mcp/create-receipt";
+import { pngImageFixture } from "./fixtures/png-image";
 
 describe("JobWorker", () => {
   let tempDir: string;
@@ -28,6 +34,27 @@ describe("JobWorker", () => {
       inspect: vi.fn(async (job: Job): Promise<AdapterOutcome> => ({ status: "completed", platformTaskId: job.platformTaskId!,
         platformExecutionId: job.platformExecutionId!, progress: 100, outputUrl: "https://media.example/original.mp4", message: "官方已完成" })),
     };
+  }
+
+  function aiBatchDriver(submit: (job: Job) => Promise<AdapterOutcome>, count = 5) {
+    const project = service.createProject({ name: "同批暂停归因", prompt: "@图1 固定镜头", mode: "reference-to-video" });
+    const store = new AiStore(database, { available: () => false, encrypt: value => value, decrypt: value => value });
+    const conversationId = store.create(project.id).conversation.id, workspace = new AiWorkspaceService(store, database);
+    workspace.grant(conversationId, { root: tempDir, mode: "read-only", cloudAnalysis: false, platformUpload: true });
+    const source = path.join(tempDir, "reference.png"); fs.writeFileSync(source, pngImageFixture("batch-dependency"));
+    const plans = new AiGenerationPlanService(store, workspace, service);
+    const plan = plans.save(conversationId, { prompt: "@图1 固定镜头", count, materials: [{ kind: "file", path: source }],
+      settings: { mode: "reference-to-video", networkEnabled: false } }, 0);
+    const controls = { waitOnly: false };
+    const options: ConstructorParameters<typeof AiGenerationSubmissionService>[4] = { ensureAppReady: async () => ({ ready: true }), timeoutMs: 2_000, sleep: async () => {
+      if (controls.waitOnly) await new Promise(resolve => setTimeout(resolve, 1));
+      else await (worker as unknown as { processQueue(): Promise<void> }).processQueue();
+    } };
+    const runs = new AiGenerationSubmissionService(store, workspace, plans, service, options);
+    const official = { submitIfSupported: vi.fn(submit), inspect: vi.fn(), submitPortraitReview: vi.fn() };
+    const worker = new JobWorker(service, official, job => runs.assertJobAllowed(job));
+    return { store, conversationId, workspace, plans, plan, controls, runs, official, worker, options,
+      async close() { worker.stop(); await worker.drain(); await runs.shutdown(); plans.workbench.close(); } };
   }
 
   beforeEach(() => {
@@ -598,6 +625,99 @@ describe("JobWorker", () => {
     expect(service.getJob(batch.jobs[1].id).status).toBe("needs-human");
     expect(service.getJob(batch.jobs[1].id).requiresHumanReason).toContain("无法安全复用");
     expect(service.listJobEvents(batch.jobs[1].id).at(-1)?.code).toBe("REUSE_SOURCE_UNAVAILABLE");
+  });
+
+  it("pauses all four untouched AI siblings after one UNKNOWN receipt without misreporting permission loss or uploading again", async () => {
+    const network = vi.spyOn(globalThis, "fetch").mockImplementation(async () => { throw Error("Synthetic batch must not contact a real service"); });
+    const uploads = vi.fn(async () => 41), dispatches = vi.fn(async () => ({ code: 0, data: {} }));
+    const h = aiBatchDriver(async job => {
+      await uploads();
+      service.recordJobExecutionState(job.id, { executionEngine: "official-mcp", officialAttempt: { state: "sending", body: { prompt: job.promptSnapshot } } },
+        { platformTaskId: `official-pending:${job.id}` });
+      officialCreateIds(await dispatches()); // The real strict parser produces the screenshot's first error.
+      throw Error("A missing task receipt must not be accepted");
+    });
+    try {
+      const grantBefore = structuredClone(h.store.getConversation(h.conversationId).workspace);
+      const submission = h.runs.start(h.conversationId, h.plan.revision, true);
+      await h.runs.drain(); // The real AI executor ends because the first take is blocked; no restart or revocation.
+      expect(h.runs.latest(h.conversationId)).toMatchObject({ id: submission.id, status: "attention", successBoundary: null });
+      expect(h.store.getConversation(h.conversationId).workspace).toEqual(grantBefore);
+      const jobs = service.listJobsByKind("generation").sort((a, b) => Number(a.parameters.takeNumber) - Number(b.parameters.takeNumber));
+      expect(jobs).toHaveLength(5);
+      const first = service.getJob(jobs[0].id);
+      expect(first).toMatchObject({ status: "needs-human", errorCode: "OFFICIAL_SUBMISSION_UNKNOWN", parameters: { officialAttempt: { state: "sending" } } });
+      h.worker.start(); // Exercise the real event-driven sibling wake chain after the AI owner has ended.
+      await vi.waitFor(() => expect(jobs.slice(1).map(job => service.getJob(job.id).status)).toEqual(Array(4).fill("needs-human")));
+      for (const sibling of jobs.slice(1).map(job => service.getJob(job.id))) {
+        expect(sibling).toMatchObject({ status: "needs-human", errorCode: "REUSE_SOURCE_UNAVAILABLE", submittedAt: null, platformTaskId: null,
+          platformExecutionId: null, progressLabel: "同批前序结果待核对 · 本条未提交", retryCount: 0 });
+        expect(sibling.errorMessage).toContain("本条尚未上传或提交");
+        expect(sibling.errorMessage).not.toMatch(/权限|授权执行|重启/);
+        expect(sibling.parameters.officialAttempt).toBeUndefined(); expect(sibling.parameters.officialUploadPending).toBeUndefined();
+        expect(service.listJobEvents(sibling.id).at(-1)?.code).toBe("REUSE_SOURCE_UNAVAILABLE");
+      }
+      expect(service.getJob(first.id)).toEqual(first);
+      expect(h.runs.start(h.conversationId, h.plan.revision, true).id).toBe(submission.id);
+      await (h.worker as unknown as { processQueue(): Promise<void> }).processQueue();
+      expect(uploads).toHaveBeenCalledOnce(); expect(dispatches).toHaveBeenCalledOnce(); expect(h.official.submitIfSupported).toHaveBeenCalledOnce();
+      expect(h.official.submitPortraitReview).not.toHaveBeenCalled(); expect(h.official.inspect).not.toHaveBeenCalled();
+      expect(network).not.toHaveBeenCalled();
+    } finally { try { await h.close(); } finally { network.mockRestore(); } }
+  });
+
+  it.each(["revoked", "restarted"] as const)("retains the real AI permission error for an independent %s first take", async change => {
+    const dispatch = vi.fn(async (): Promise<AdapterOutcome> => { throw Error("No upload or submit is permitted"); });
+    const h = aiBatchDriver(dispatch, 1); h.controls.waitOnly = true;
+    let restarted: AiGenerationSubmissionService | undefined;
+    try {
+      h.runs.start(h.conversationId, h.plan.revision, true);
+      await vi.waitFor(() => expect(service.listJobsByKind("generation")).toHaveLength(1));
+      let worker = h.worker;
+      if (change === "revoked") h.workspace.grant(h.conversationId, { ...h.store.getConversation(h.conversationId).workspace!, platformUpload: false });
+      else {
+        await h.runs.shutdown();
+        restarted = new AiGenerationSubmissionService(h.store, h.workspace, h.plans, service, h.options);
+        worker = new JobWorker(service, h.official, job => restarted!.assertJobAllowed(job));
+      }
+      await (worker as unknown as { processQueue(): Promise<void> }).processQueue();
+      const job = service.listJobsByKind("generation")[0];
+      expect(job).toMatchObject({ status: "needs-human", errorCode: "AI_SUBMISSION_PERMISSION_CHANGED", submittedAt: null, platformTaskId: null });
+      expect(job.errorMessage).toContain(change === "revoked" ? "心影上传权限" : "APP 已重启");
+      expect(dispatch).not.toHaveBeenCalled(); expect(h.official.submitIfSupported).not.toHaveBeenCalled();
+    } finally { await restarted?.shutdown(); await h.close(); }
+  });
+
+  it("still checks a later take's current permission when its predecessor has a valid receipt", async () => {
+    const project = service.createProject({ name: "真实后续撤权", prompt: "固定镜头", mode: "text-to-video" });
+    const batch = service.submitGenerationBatch(project.id, 2), official = officialExecutor();
+    await (new JobWorker(service, official) as unknown as { processQueue(): Promise<void> }).processQueue();
+    const guard = vi.fn(() => { throw new AppError("AI_SUBMISSION_PERMISSION_CHANGED", "fixture upload permission revoked"); });
+    const worker = new JobWorker(service, official, guard);
+    await (worker as unknown as { processQueue(): Promise<void> }).processQueue();
+    expect(guard).toHaveBeenCalledOnce(); expect(official.submitIfSupported).toHaveBeenCalledOnce();
+    expect(service.getJob(batch.jobs[1].id)).toMatchObject({ status: "needs-human", errorCode: "AI_SUBMISSION_PERMISSION_CHANGED" });
+  });
+
+  it.each(["attempt", "receipt", "upload", "false-upload", "submitted", "task", "execution", "output", "retry", "web-session"])("does not label a sibling's own %s evidence as an unsent dependency pause", async evidence => {
+    const project = service.createProject({ name: "保留本条提交证据", prompt: "固定镜头", mode: "text-to-video" });
+    const batch = service.submitGenerationBatch(project.id, 2), [first, sibling] = batch.jobs;
+    service.updateJob(first.id, { status: "needs-human", errorCode: "OFFICIAL_SUBMISSION_UNKNOWN" });
+    const patch = evidence === "attempt" ? { officialAttempt: {} } : evidence === "receipt" ? { officialReceipt: {} }
+      : evidence === "upload" ? { officialUploadPending: {} } : evidence === "false-upload" ? { officialUploadPending: false } : {};
+    service.recordJobExecutionState(sibling.id, patch, { ...(evidence === "submitted" ? { submittedAt: new Date().toISOString() } : {}),
+      ...(evidence === "task" ? { platformTaskId: `official-pending:${sibling.id}` } : {}), ...(evidence === "execution" ? { platformExecutionId: "1002" } : {}),
+      ...(evidence === "output" ? { outputPath: "retained-output.mp4" } : {}), ...(evidence === "retry" ? { retryCount: 1 } : {}) });
+    if (evidence === "web-session") database.db.prepare("UPDATE jobs SET parameters_json=? WHERE id=?").run(
+      JSON.stringify({ ...service.getJob(sibling.id).parameters, webCompatibilitySession: { version: 1, state: "ready", ownerJobId: first.id,
+        batchId: batch.batchId, projectId: "remote-project", contextSessionId: "remote-session", sessionId: "owned-web-session" } }), sibling.id);
+    const before = service.getJob(sibling.id), official = officialExecutor();
+    const guard = vi.fn(() => { throw new AppError("AI_SUBMISSION_PERMISSION_CHANGED", "fixture owner ended"); });
+    await (new JobWorker(service, official, guard) as unknown as { processQueue(): Promise<void> }).processQueue();
+    expect(guard).toHaveBeenCalledOnce(); expect(official.submitIfSupported).not.toHaveBeenCalled();
+    expect(service.getJob(sibling.id)).toMatchObject({ errorCode: "AI_SUBMISSION_PERMISSION_CHANGED", submittedAt: before.submittedAt,
+      platformTaskId: before.platformTaskId, platformExecutionId: before.platformExecutionId, parameters: before.parameters, outputPath: before.outputPath,
+      retryCount: before.retryCount });
   });
 
   it.each(["missing", "null", "unsupported", "unclassified-error", "auth-required"])("never falls back or retries a new generation when the official executor is %s", async scenario => {
