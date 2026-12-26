@@ -100,11 +100,10 @@ describe("new model source-only successor scaffold preserves the diagnostic pred
   it("audits the owned exact 1.0.14 source bytes under the unchanged separately pinned proof", () => {
     expect(auditOfficialModelUpdateSource(owned.root).manifestSha256).toBe(reviewedOfficialModelUpdateSourceManifestSha256);
   });
-  it("keeps the unchanged source-only gate rejecting current 1.0.15 release configuration", () => {
-    const current = readOfficialModelUpdateSourceSnapshot(repository);
-    const version = JSON.parse(Buffer.from(current.predecessorSnapshot.releaseSnapshot.historicalSnapshot.historicalSnapshot.packageBytes["package.json"]).toString("utf8")).version;
-    if (version === "1.0.15") expect(() => verifyOfficialModelUpdateSourceSnapshot(current)).toThrow();
-    else expect(verifyOfficialModelUpdateSourceSnapshot(current).version).toBe("1.0.14");
+  it("keeps the unchanged source-only gate rejecting every newer release configuration, including 1.0.16", () => {
+    const version = JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version;
+    if (version !== "1.0.14") expect(() => verifyOfficialModelUpdateSourceSnapshot(readOfficialModelUpdateSourceSnapshot(repository))).toThrow();
+    else expect(verifyOfficialModelUpdateSourceSnapshot(readOfficialModelUpdateSourceSnapshot(repository)).version).toBe("1.0.14");
   });
   it.each(["new-source", "unchanged-diagnostic-worker", "added-helper", "removed-diagnostic-helper", "before-bytes", "manifest", "predecessor-verifier", "predecessor-proof", "predecessor-before", "package", "workflow", "declaration", "extra-declaration", "extra-field"])("rejects tampered current or predecessor bytes: %s", issue => {
     const snapshot: any = structuredClone(actualSnapshot);

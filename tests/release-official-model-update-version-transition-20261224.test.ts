@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { officialModelUpdateReleaseBeforePath, officialModelUpdateReleaseLockPatchPath, officialModelUpdateReleaseReviewPath,
   officialModelUpdateReleaseSource, officialModelUpdateReleasePermissions, officialModelUpdateReleaseRouteInverses,
@@ -14,16 +14,26 @@ import { officialModelUpdateReleaseBeforePath, officialModelUpdateReleaseLockPat
 } from "../scripts/qa/release-official-model-update-version-transition-20261224.mjs";
 import { verifyOfficialModelUpdateSourceSnapshot } from "../scripts/qa/official-model-update-source-transition-20261223.mjs";
 import * as preAtomic from "../scripts/qa/release-official-model-update-pre-atomic-20261225.mjs";
+import { createReviewedOfficialModelUpdateReleaseMirror } from "./helpers/submission-receipt-ui-historical-snapshot";
 
-const root = path.resolve(import.meta.dirname, ".."), hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
+const repository = path.resolve(import.meta.dirname, ".."), hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
+let root = repository, owned: ReturnType<typeof createReviewedOfficialModelUpdateReleaseMirror> | undefined;
 const bytes = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
 let beforeBytes: Buffer, patchBytes: Buffer, before: any, patch: any, actual: any, proposal: any, inspected: any;
 beforeAll(() => {
+  if (JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version === "1.0.16") {
+    owned = createReviewedOfficialModelUpdateReleaseMirror(repository); root = owned.root;
+  }
   beforeBytes = fs.readFileSync(path.join(root, officialModelUpdateReleaseBeforePath)); before = readOfficialModelUpdateReleaseBefore(beforeBytes);
   patchBytes = fs.readFileSync(path.join(root, officialModelUpdateReleaseLockPatchPath)); patch = readOfficialModelUpdateReleaseLockPatch(patchBytes);
-  proposal = proposeOfficialModelUpdateRelease(root); actual = readOfficialModelUpdateReleaseSnapshot(root, bytes(proposal.review));
+  proposal = proposeOfficialModelUpdateRelease(root);
+  // The proposer above still reads and independently checks the owned tree.
+  // Its in-memory negative cases can reuse the already verified predecessor
+  // snapshot instead of reading that complete 551-source tree a third time.
+  actual = owned ? { ...owned.snapshot, manifestBytes: bytes(proposal.review) } : readOfficialModelUpdateReleaseSnapshot(root, bytes(proposal.review));
   inspected = inspectOfficialModelUpdateReleaseSnapshot(actual);
 });
+afterAll(() => { owned?.cleanup(); });
 const mutateReview = (snapshot: any, mutate: (review: any) => void) => {
   const review = JSON.parse(Buffer.from(snapshot.manifestBytes).toString("utf8")); mutate(review); snapshot.manifestBytes = bytes(review);
 };

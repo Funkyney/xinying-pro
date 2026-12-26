@@ -6,7 +6,10 @@ import { projectReviewedSubmissionReceiptUiReleaseSnapshot, sha256, submissionRe
 import { officialModelUpdateSourceBaseline, readReviewedOfficialModelUpdatePredecessorSnapshot as readSourceOnlyPredecessor,
   readOfficialModelUpdateSourceSnapshot, projectReviewedOfficialModelUpdateSourceSnapshot,
   officialModelUpdateSourceReviewPath, officialModelUpdateSourceBeforePath } from "../../scripts/qa/official-model-update-source-transition-20261223.mjs";
-import { readOfficialModelUpdateReleaseSnapshot, projectReviewedOfficialModelUpdateReleaseSourceSnapshot } from "../../scripts/qa/release-official-model-update-version-transition-20261224.mjs";
+import { readOfficialModelUpdateReleaseSnapshot, projectReviewedOfficialModelUpdateReleaseSourceSnapshot,
+  officialModelUpdateReleaseBeforePath, officialModelUpdateReleaseLockPatchPath, officialModelUpdateReleaseReviewPath,
+  atomicSubmissionBeforePath, preAtomicReleaseVerifierPath } from "../../scripts/qa/release-official-model-update-version-transition-20261224.mjs";
+import { readModelSwitchReleaseSnapshot, projectReviewedModelSwitchReleaseSourceSnapshot } from "../../scripts/qa/release-model-switch-version-transition-20261225.mjs";
 import { projectReviewedVideoAuthorizationLegacyReleaseSnapshot, releaseVideoAuthorizationLegacyTransitionPath,
   videoAuthorizationLegacyBeforePath } from "../../scripts/qa/release-video-authorization-legacy-version-transition-20261220.mjs";
 import { modelDisplayNameBeforePath, releaseModelDisplayNameTransitionPath } from "../../scripts/qa/release-model-display-name-version-transition-20261220.mjs";
@@ -14,12 +17,22 @@ import { modelCompatibilityBeforePath, modelCompatibilityTransitionPath } from "
 import { releaseVideoReferenceVersionTransitionPath } from "../../scripts/qa/release-video-reference-version-transition-20261218.mjs";
 import { videoReferencePermissionBeforePath, videoReferencePermissionTransitionPath } from "../../scripts/qa/video-reference-permission-transition-20261218.mjs";
 
-/** Current 551-source model changes pass their independent proof first. Only
- * its exact 545-source predecessor can enter the unchanged diagnostic gate. */
+/** A new release passes its independently pinned proof before historical
+ * consumers receive the unchanged, complete 1.0.15 snapshot. Never treat the
+ * live 1.0.16 sources or its release configuration as approved 1.0.15 bytes. */
+export function readReviewedOfficialModelUpdateReleaseSnapshot(repository: string) {
+  const version = JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version;
+  return version === "1.0.16"
+    ? projectReviewedModelSwitchReleaseSourceSnapshot(readModelSwitchReleaseSnapshot(repository)).predecessorSnapshot
+    : readOfficialModelUpdateReleaseSnapshot(repository);
+}
+
+/** Current changes pass their independent proof first. Only the exact
+ * 545-source predecessor can enter the unchanged diagnostic gate. */
 function readReviewedOfficialModelUpdatePredecessorSnapshot(repository: string) {
   const version = JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version;
-  if (version !== "1.0.15") return readSourceOnlyPredecessor(repository);
-  const release = projectReviewedOfficialModelUpdateReleaseSourceSnapshot(readOfficialModelUpdateReleaseSnapshot(repository));
+  if (version !== "1.0.15" && version !== "1.0.16") return readSourceOnlyPredecessor(repository);
+  const release = projectReviewedOfficialModelUpdateReleaseSourceSnapshot(readReviewedOfficialModelUpdateReleaseSnapshot(repository));
   return projectReviewedOfficialModelUpdateSourceSnapshot(release.historicalSourceSnapshot).predecessorSnapshot;
 }
 function readReviewedSubmissionReceiptUiReleaseSnapshot(repository: string) {
@@ -40,10 +53,15 @@ export function createReviewedVideoAuthorizationLegacyReleaseMirror(repository: 
   return createReleaseMirror(readReviewedSubmissionReceiptUiReleaseSnapshot(repository));
 }
 function createReleaseMirror(snapshot: any) {
+  return writeReleaseMirror(releaseMirrorFiles(snapshot));
+}
+/** Assemble the verified historical layers in memory. A later layer may
+ * replace an older byte at the same path before the owned tree is written. */
+function releaseMirrorFiles(snapshot: any): Record<string, Uint8Array> {
   const display = snapshot.historicalSnapshot;
   const previous = display.historicalSnapshot, current = previous.compatibilitySnapshot;
   const release = current.releaseSnapshot, repair = release.repairSnapshot;
-  const files: Record<string, Uint8Array> = {
+  return {
     ...repair.sourceBytes, ...repair.evidenceBytes, ...release.packageBytes, ...release.routingBytes,
     ...current.declarationBytes, ...previous.packageBytes, ...previous.routingBytes, ...previous.workflowBytes, ...previous.verificationBytes,
     ...display.nativeBytes, ...display.officialBytes, ...snapshot.nativeBytes, ...snapshot.officialBytes,
@@ -62,6 +80,8 @@ function createReleaseMirror(snapshot: any) {
     [releaseVideoAuthorizationLegacyTransitionPath]: snapshot.manifestBytes, [videoAuthorizationLegacyBeforePath]: snapshot.beforeBytes,
     ".gitattributes": display.attributesBytes,
   };
+}
+function writeReleaseMirror(files: Record<string, Uint8Array>) {
   const parent = fs.realpathSync(os.tmpdir()), prefix = "xinying-submission-receipt-ui-release-history-";
   const root = fs.mkdtempSync(path.join(parent, prefix));
   const cleanup = () => {
@@ -108,28 +128,58 @@ export function createReviewedSubmissionReceiptUiRepairMirror(repository: string
  * an owned exact 1.0.14 source-only view is exposed to historical consumers. */
 export function createReviewedOfficialModelUpdateSourceReleaseMirror(repository: string) {
   const version = JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version;
-  const sourceSnapshot = version === "1.0.15"
-    ? projectReviewedOfficialModelUpdateReleaseSourceSnapshot(readOfficialModelUpdateReleaseSnapshot(repository)).historicalSourceSnapshot
+  const sourceSnapshot = version === "1.0.15" || version === "1.0.16"
+    ? projectReviewedOfficialModelUpdateReleaseSourceSnapshot(readReviewedOfficialModelUpdateReleaseSnapshot(repository)).historicalSourceSnapshot
     : readOfficialModelUpdateSourceSnapshot(repository);
+  return writeReleaseMirror(sourceReleaseMirrorFiles(repository, sourceSnapshot));
+}
+
+function sourceReleaseMirrorFiles(repository: string, sourceSnapshot: any): Record<string, Uint8Array> {
   const predecessor = projectReviewedOfficialModelUpdateSourceSnapshot(sourceSnapshot).predecessorSnapshot;
-  const owned = createReleaseMirror(projectReviewedSubmissionReceiptUiReleaseSnapshot(predecessor).historicalSnapshot);
-  try {
-    const sourceVerifierPath = "scripts/qa/official-model-update-source-transition-20261223.mjs";
-    const sourceVerifier = fs.readFileSync(path.join(repository, sourceVerifierPath));
-    if (sha256(sourceVerifier) !== "b882681e98bd2c7b1ba756809c6945ee3ece369d81cfecddab56817ce6776ff0") throw Error("Source-only verifier changed");
-    const diagnosticVerifier = fs.readFileSync(path.join(repository, officialModelUpdateSourceBaseline.predecessorVerifierPath));
-    if (sha256(diagnosticVerifier) !== officialModelUpdateSourceBaseline.predecessorVerifierSha256) throw Error("Diagnostic verifier changed");
-    const sources = sourceSnapshot.predecessorSnapshot.releaseSnapshot.historicalSnapshot.historicalSnapshot.compatibilitySnapshot.releaseSnapshot.repairSnapshot.sourceBytes;
-    const files: Record<string, Uint8Array> = { ...sources, ...sourceSnapshot.newDeclarationBytes,
-      [sourceVerifierPath]: sourceVerifier, [officialModelUpdateSourceReviewPath]: sourceSnapshot.manifestBytes,
-      [officialModelUpdateSourceBeforePath]: sourceSnapshot.beforeBytes,
-      [submissionReceiptUiBaseline.verifierPath]: predecessor.previousVerifierBytes,
-      [officialModelUpdateSourceBaseline.predecessorVerifierPath]: diagnosticVerifier,
-      [submissionReceiptUiReviewPath]: predecessor.manifestBytes, [submissionReceiptUiBeforePath]: predecessor.beforeBytes };
-    for (const [name, bytes] of Object.entries(files)) {
-      if (path.isAbsolute(name) || /[\\\p{Cc}]/u.test(name) || name.split("/").some(part => !part || part === "." || part === "..")) throw Error("Unexpected source-only historical path");
-      const target = path.join(owned.root, ...name.split("/")); fs.mkdirSync(path.dirname(target), { recursive: true }); fs.writeFileSync(target, bytes);
-    }
-    return owned;
-  } catch (error) { owned.cleanup(); throw error; }
+  const historical = projectReviewedSubmissionReceiptUiReleaseSnapshot(predecessor).historicalSnapshot;
+  const sourceVerifierPath = "scripts/qa/official-model-update-source-transition-20261223.mjs";
+  const sourceVerifier = fs.readFileSync(path.join(repository, sourceVerifierPath));
+  if (sha256(sourceVerifier) !== "b882681e98bd2c7b1ba756809c6945ee3ece369d81cfecddab56817ce6776ff0") throw Error("Source-only verifier changed");
+  const diagnosticVerifier = fs.readFileSync(path.join(repository, officialModelUpdateSourceBaseline.predecessorVerifierPath));
+  if (sha256(diagnosticVerifier) !== officialModelUpdateSourceBaseline.predecessorVerifierSha256) throw Error("Diagnostic verifier changed");
+  const sources = sourceSnapshot.predecessorSnapshot.releaseSnapshot.historicalSnapshot.historicalSnapshot.compatibilitySnapshot.releaseSnapshot.repairSnapshot.sourceBytes;
+  return { ...releaseMirrorFiles(historical), ...sources, ...sourceSnapshot.newDeclarationBytes,
+    [sourceVerifierPath]: sourceVerifier, [officialModelUpdateSourceReviewPath]: sourceSnapshot.manifestBytes,
+    [officialModelUpdateSourceBeforePath]: sourceSnapshot.beforeBytes,
+    [submissionReceiptUiBaseline.verifierPath]: predecessor.previousVerifierBytes,
+    [officialModelUpdateSourceBaseline.predecessorVerifierPath]: diagnosticVerifier,
+    [submissionReceiptUiReviewPath]: predecessor.manifestBytes, [submissionReceiptUiBeforePath]: predecessor.beforeBytes };
+}
+
+/** Keep all positive and tamper-negative tests of the frozen 1.0.15 proposer
+ * runnable on a verified, owned old tree. Its bytes come only from the new
+ * proof's exact predecessor snapshot, never a version-only rewrite or a
+ * permissive source exception. No installed dependencies/profile are copied. */
+export function createReviewedOfficialModelUpdateReleaseMirror(repository: string) {
+  const snapshot = readReviewedOfficialModelUpdateReleaseSnapshot(repository);
+  if (JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version !== "1.0.16") {
+    projectReviewedOfficialModelUpdateReleaseSourceSnapshot(snapshot);
+  }
+  // The reader above has already executed the independently pinned new gate
+  // and the complete unchanged 1.0.15 pure verifier. This mirror needs the
+  // CURRENT raw 1.0.15 evidence, not another inverse to 1.0.14 and 1.0.13.
+  // Collect their retained metadata directly from that verified same snapshot;
+  // the old proposer and every tamper-negative case still verify it again.
+  const sourceSnapshot = snapshot.sourceSnapshot, diagnostic = sourceSnapshot.predecessorSnapshot;
+  const sources = snapshot.sourceSnapshot.predecessorSnapshot.releaseSnapshot.historicalSnapshot.historicalSnapshot.compatibilitySnapshot.releaseSnapshot.repairSnapshot.sourceBytes;
+  const owned = writeReleaseMirror({ ...releaseMirrorFiles(diagnostic.releaseSnapshot), ...sources, ...sourceSnapshot.newDeclarationBytes,
+    [officialModelUpdateSourceReviewPath]: sourceSnapshot.manifestBytes,
+    [officialModelUpdateSourceBeforePath]: sourceSnapshot.beforeBytes,
+    [officialModelUpdateSourceBaseline.predecessorVerifierPath]: sourceSnapshot.predecessorVerifierBytes,
+    [submissionReceiptUiBaseline.verifierPath]: diagnostic.previousVerifierBytes,
+    [submissionReceiptUiReviewPath]: diagnostic.manifestBytes, [submissionReceiptUiBeforePath]: diagnostic.beforeBytes,
+    ...snapshot.currentBytes, ...snapshot.nativeBytes,
+    "scripts/qa/official-model-update-source-transition-20261223.mjs": snapshot.sourceVerifierBytes,
+    "scripts/qa/release-official-model-update-security-guard-20261224.mjs": snapshot.guardBytes,
+    [officialModelUpdateReleaseBeforePath]: snapshot.beforeBytes,
+    [officialModelUpdateReleaseLockPatchPath]: snapshot.lockPatchBytes,
+    [officialModelUpdateReleaseReviewPath]: snapshot.manifestBytes,
+    [atomicSubmissionBeforePath]: snapshot.atomicBeforeBytes,
+    [preAtomicReleaseVerifierPath]: snapshot.baseVerifierBytes });
+  return { ...owned, snapshot };
 }

@@ -1,0 +1,213 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-model-switch-release-20261225",
+  "version": "1.0.16",
+  "before": {
+    "commit": "16cfb2eb4f7c05f8e6fb0a768c24949b28b85bef",
+    "version": "1.0.15",
+    "sourceFiles": 551,
+    "sourceInventorySha256": "c27c2b1106d9ccc395827178c0e73ef1fc09a11e9db11041bf1ee4300d3ae3a7",
+    "gate": {
+      "path": "scripts/qa/release-official-model-update-version-transition-20261224.mjs",
+      "sha256": "a0dc04843dfc449a62694b57b63b8baab2733affd96a439ae1d10885fa7698bd"
+    },
+    "manifest": {
+      "path": "scripts/qa/release-official-model-update-version-transition-20261224.json",
+      "sha256": "4020def23b7bc49a1e84ebe08a34ca87b886bb1d29de56aa90770a0c2d6e9d72"
+    },
+    "guard": {
+      "path": "scripts/qa/release-official-model-update-security-guard-20261224.mjs",
+      "sha256": "5e5f501d612ef1085b850427c1d88cc08083dab66f738b503b98a10d89bd81fa"
+    }
+  },
+  "authorization": {
+    "sourceRepairApproved": true,
+    "modelSwitchAdaptationAuthorized": true,
+    "publicationAuthorized": true,
+    "versionChangeAuthorized": true,
+    "localReplacementAuthorized": false,
+    "dependencyOrBuildPolicyChangesAuthorized": false,
+    "signingPolicyChangesAuthorized": false,
+    "credentialsOrProfileAccessAuthorized": false,
+    "generationOrUploadAuthorized": false,
+    "priorPermissionGrantsInherited": false
+  },
+  "beforeFixture": {
+    "path": "tests/fixtures/official-generation-model-switch-release-before-20261225.json",
+    "sha256": "3f20f5328c30bf8a99aa5a25de4d8344f3738017691f7d5687521a5004b4d47c"
+  },
+  "changes": {
+    "src/main/ai/generation-plan.ts": {
+      "beforeSha256": "790304dbce1f702b89230b1df8310d2395f16283fb7452ecce411178321fc243",
+      "afterSha256": "49e15cc02a065fb011b1f634a591c74e53541a02edbc94fdc2a663d6e58515c0"
+    },
+    "src/main/ai/generation-submission.ts": {
+      "beforeSha256": "ebb08f9468547e198dbc9be718c523806701a92d618c773eed77970f5e84a2a3",
+      "afterSha256": "cb6d965e258075e5f7183c41808dcd97737a0d137987fcd09559cdc0733f69a8"
+    },
+    "src/main/ai/service.ts": {
+      "beforeSha256": "d18fb5ff9d3e1d8ad5aaf2d12d8ccc68a5774c63a8f6d80c672862c0aecaef45",
+      "afterSha256": "2e1a97042f740aa423922d523eeca6bda30466d6494bafa5c051fe79767cff1e"
+    },
+    "src/main/ai/tool-server.ts": {
+      "beforeSha256": "3f5d36c9620119227ee5eceac58c4e777a9be3a9d8121e54b5aae7f9a9a275c2",
+      "afterSha256": "95c44e726f5f8f34fc1b29c2aa92f5bb78ed5fa2d2101dbc43c5e67cf7bc9665"
+    },
+    "src/main/official-mcp/generation-model-adapter.ts": {
+      "beforeSha256": "c58de8bee4a1b7f6a4f543728a6d72d2b0575a6b773afede9c37d51e24d9df81",
+      "afterSha256": "fa2c7dcba98cbbd4431b4dd308660f25b9e78b890e9f9d788dce759b82425027"
+    },
+    "src/renderer/AiComposerModes.tsx": {
+      "beforeSha256": "6466dc9370066f396de4888894248dcb208f6d69c5a3bfb38a703d39efbef901",
+      "afterSha256": "21b66cbac6ae8865192b9cfa522b9bca6690aa8f12aa8206a009a7ccf111299c"
+    },
+    "src/renderer/AiDirectorPage.tsx": {
+      "beforeSha256": "5dd4b5bd5b658d68a747dc0fb529f242d5e65d8bc9cbbfbf8459e237f786ca7d",
+      "afterSha256": "f1c16ddad6a3abc7d3cf1440e8cd0f9a95d870f6df574e3628cb1e17555bf6a1"
+    },
+    "src/renderer/AiGenerationPlanPanel.tsx": {
+      "beforeSha256": "c32f98fbcf9834647778e84b4d641a8ff6252957eb466e7a20e217daf1e7b5b1",
+      "afterSha256": "492b9fbda6b20004128a73cd697c2e4b41c87e36da983efe0a8aff5deaaf2f7c"
+    },
+    "src/renderer/AiImageQuickEdit.tsx": {
+      "beforeSha256": "426f416993c0e632f761e685b6bc8b29db17bfb575421ff6fdb403e8d10793fd",
+      "afterSha256": "43bb494dadd7847673ed7f54dfdbbc599c95b10196b66ba72127daf14699ee7b"
+    },
+    "src/renderer/App.tsx": {
+      "beforeSha256": "fc45a574250d27290304d1810b48dbc82b0da7b176db08a68ef96d926435e764",
+      "afterSha256": "509f0a8d1372ae651bafdad87bc7a55f8a9d9ea2d29ba9e4a7be3cb35e8678b8"
+    },
+    "src/renderer/ai-director.css": {
+      "beforeSha256": "cf41264b1f4e46e2c5a6189d10ac8ce15e3b00542a9d9dd422384247c37cc10e",
+      "afterSha256": "070a742226f2d0c29d88bebb73e70e0c414186c49af119dfacc2cfb732866411"
+    },
+    "src/renderer/components/ImageResultEditor.tsx": {
+      "beforeSha256": "e0977a9efe4f700a1a9570c5b454a737ae672aafd1644f85662f4f17ddba6581",
+      "afterSha256": "0b05a5e6635f2bd7bd4f71d30f95241b357126315af38d7a355ec0f7e2efb878"
+    },
+    "src/renderer/components/StudioParameters.tsx": {
+      "beforeSha256": "9b61b656510db12f6da7235d005c3de9c0d1e8ec672056b56de357c1c33f58c2",
+      "afterSha256": "e2e80f8dffbc421f77cdeeaf30257ce3b2fea988f17046ed0eb2b0efc9b1b530"
+    },
+    "src/shared/ai-contracts.ts": {
+      "beforeSha256": "e570e0f1ade1f96b844aceda989c203b7b628498e8a8359dba05eb5bf45a79db",
+      "afterSha256": "a51f0ac4e5a56bc4881bd7af500ecdd49ec52cb39399b9da14c005e805f33c8c"
+    },
+    "src/shared/ai-plan-references.ts": {
+      "beforeSha256": "d5dac93648a99f011ef1035a58c610bb768bda832d15e5a3f2c3cd2e8bf6f081",
+      "afterSha256": "a103e3466ac8f4a8784ad661698a75c5403ced46a7f9a42c45f408790a99b1cc"
+    },
+    "src/shared/ai-quick-generation.ts": {
+      "beforeSha256": "561c4895ec32764da81ed15344975921ff57a372b215083c6191611bf578cd03",
+      "afterSha256": "ecf8858afb20e6606533bbfcf3a3e453c0e255cc87119022c6773555eccda06f"
+    },
+    "src/shared/model-profiles.ts": {
+      "beforeSha256": "e6eb7549ed1fab646fc576b78f9dcaa334e992364f01648c74344ae5e5ed1474",
+      "afterSha256": "5c1ae1145e66fa8af55063b1f4a0ae39b8759eae735a3b1980bd9e1704dee0f0"
+    },
+    "src/shared/project-draft.ts": {
+      "beforeSha256": "c45f09cd0a68198afaa6c9680a783fe144f537f606ae191417bae4c4db277041",
+      "afterSha256": "83574c64956addd02dda8a37fed0f7f9948a7de82fb9876430c689d5dae4f86a"
+    }
+  },
+  "added": {
+    "src/main/ai/generation-submission-error.ts": {
+      "sha256": "35e38d56a2ef54172d47d631ff503663914ee112946bce32241b96683190e86b"
+    },
+    "src/renderer/generation-model-adaptation-note.ts": {
+      "sha256": "7848fb8a937b0d9dad8ddff15975a282dada67f7628d29c1ffa9d899d01befed"
+    },
+    "src/shared/generation-model-switch.ts": {
+      "sha256": "d57c1f6d4359621ba2724f252338f03a7d8fd2a13ca7968b8d68077c1d4b7319"
+    }
+  },
+  "removed": [],
+  "after": {
+    "sourceFiles": 554,
+    "sourceInventorySha256": "92d18eca8a1bfa78f2ac507776868fec637de9fec5cd71f1aa9b6b483ecb5dea"
+  },
+  "routing": {
+    ".github/workflows/ci.yml": [
+      {
+        "current": "release-model-switch-security-guard-20261225.mjs",
+        "previous": "release-official-model-update-security-guard-20261224.mjs",
+        "count": 1
+      },
+      {
+        "current": "release-model-switch-version-transition-20261225.mjs",
+        "previous": "release-official-model-update-version-transition-20261224.mjs",
+        "count": 1
+      },
+      {
+        "current": "Verify the current model-switch update and immutable historical release chain",
+        "previous": "Verify the current official model/protocol update and immutable historical release chain",
+        "count": 1
+      }
+    ],
+    ".github/workflows/release.yml": [
+      {
+        "current": "release-model-switch-security-guard-20261225.mjs",
+        "previous": "release-official-model-update-security-guard-20261224.mjs",
+        "count": 1
+      },
+      {
+        "current": "release-model-switch-version-transition-20261225.mjs",
+        "previous": "release-official-model-update-version-transition-20261224.mjs",
+        "count": 1
+      },
+      {
+        "current": "Verify the separately authorized 1.0.16 model-switch update and preserved historical proof chain",
+        "previous": "Verify the separately authorized 1.0.15 official model/protocol update and preserved historical proof chain",
+        "count": 1
+      },
+      {
+        "current": "verify-model-switch-release-20261225.mjs",
+        "previous": "verify-official-model-update-release-20261224.mjs",
+        "count": 3
+      }
+    ],
+    "scripts/packaging/after-pack.cjs": [
+      {
+        "current": "release-model-switch-security-guard-20261225.mjs",
+        "previous": "release-official-model-update-security-guard-20261224.mjs",
+        "count": 1
+      }
+    ],
+    "scripts/packaging/before-pack.cjs": [
+      {
+        "current": "release-model-switch-security-guard-20261225.mjs",
+        "previous": "release-official-model-update-security-guard-20261224.mjs",
+        "count": 1
+      }
+    ]
+  },
+  "securityPolicy": {
+    "dependencyGraphAndLockNodesUnchanged": true,
+    "buildConfigurationAndSigningUnchanged": true,
+    "guardOnlyProofImportChanged": true,
+    "inheritedRuntimePackageBanUnchanged": true,
+    "highCriticalAndProductionReachabilityChecksUnchanged": true,
+    "nativePackageVerificationRequired": true
+  },
+  "current": {
+    "adapterRevision": 6,
+    "electronVersion": "43.9.2",
+    "files": {
+      ".gitattributes": "1538d4812f485740ddca1453ba64cd4542b42d00d2dbfeafb977cfe486320bc9",
+      ".github/workflows/ci.yml": "f71c38967c6f76e8576da7db66c6153c729981ebfe27ef16e4af44a3670e7bac",
+      ".github/workflows/release.yml": "ab4afbe692a694fabc48de4f0f03da3aa38dc1160978ceddbbb2c37f587d59cd",
+      "package-lock.json": "9630e2df2beacb350eb8a716365f0e6b775fa3d0fc918c57b770fa7d64779840",
+      "package.json": "8c9d236f8c0b838d340bade52778c7a647da02c6258ef07195dec82484d22966",
+      "scripts/packaging/after-pack.cjs": "c307315dcc5e2d6a5827a34d0910d273dceaaab2df71257692e3c2ca7f50da30",
+      "scripts/packaging/before-pack.cjs": "a92514da98774bd27731f4671fd14da190c23e7e8e87264855b76292f970b254"
+    },
+    "guard": {
+      "path": "scripts/qa/release-model-switch-security-guard-20261225.mjs",
+      "sha256": "047b0820f664d2e325f147a27f587acb380d6cf436f60091de30692741a31298"
+    },
+    "nativeVerification": {
+      "scripts/fixtures/model-switch-release-native-20261225.cjs": "3b86da58b7d5a4545b67ed3ed3dffae940dcea1c59dcf100b75b23bba1b69a76",
+      "scripts/verify-model-switch-release-20261225.mjs": "ca73bcd00d8d1b2b43db2d4c928f88b53408a9a50a87006a0aaafa2e8b272724"
+    }
+  }
+}
