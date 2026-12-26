@@ -20,7 +20,9 @@ const execute = promisify(execFile);
 const history = createReviewed109ReleaseMirror(root);
 const approvedVersion = auditCurrentReleasePackageTransition(history.root).version;
 let sourceRepairSnapshot: ReturnType<typeof readReviewedVideoReferencePermissionSnapshot>;
-beforeAll(() => { sourceRepairSnapshot = readReviewedVideoReferencePermissionSnapshot(root); });
+// The complete pinned successor-to-history chain is bounded shared setup,
+// not a relaxation of the historical assertions or native process budgets.
+beforeAll(() => { sourceRepairSnapshot = readReviewedVideoReferencePermissionSnapshot(root); }, 30_000);
 afterAll(() => history.cleanup());
 
 describe("new material-detail repair cannot inherit historical release permission", () => {

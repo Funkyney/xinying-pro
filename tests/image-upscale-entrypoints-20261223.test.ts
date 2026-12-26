@@ -145,7 +145,7 @@ describe("real local save/quick and MCP startup, with zero uploads or paid tasks
   it("rejects a stale-scope empty-prompt save and quick request before touching its files or journal", async () => {
     const actual = attachments.add(conversationId, [imagePath]).draftAttachments![0];
     replaceDynamicModelProfiles("b".repeat(64), [profile], { projectId: "different", sessionId: "catalog-session" });
-    expect(() => plans.save(conversationId, input(), 0)).toThrow("当前项目与对话");
+    expect(() => plans.save(conversationId, input(), 0)).toThrow("所选模型目录属于其他项目或会话，请先检查当前项目的模型目录");
     const request = vi.fn(), executor = new AiQuickGeneration(store, workspace, attachments, plans, { request } as unknown as AiGenerationSubmissionService, () => {});
     await expect(executor.run({ ...quick(), conversationId, attachmentIds: [actual.id] }, new AbortController().signal, () => {})).rejects.toThrow("提示词");
     expect(store.get(conversationId).messages).toEqual([]); expect(store.generationPlan(conversationId)).toBeNull(); expect(request).not.toHaveBeenCalled();

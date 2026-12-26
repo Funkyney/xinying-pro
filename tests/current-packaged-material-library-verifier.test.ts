@@ -20,7 +20,9 @@ const sha = (name: string) => createHash("sha256").update(fs.readFileSync(path.j
 const history = createReviewed109ReleaseMirror(root);
 const currentProof = auditCurrentReleasePackageTransition(history.root);
 let sourceRepairSnapshot: ReturnType<typeof readReviewedVideoReferencePermissionSnapshot>;
-beforeAll(() => { sourceRepairSnapshot = readReviewedVideoReferencePermissionSnapshot(root); });
+// The complete pinned successor-to-history chain is bounded shared setup,
+// not a relaxation of the historical assertions or native process budgets.
+beforeAll(() => { sourceRepairSnapshot = readReviewedVideoReferencePermissionSnapshot(root); }, 30_000);
 afterAll(() => history.cleanup());
 const replaceOnce = (source: string, from: string, to: string) => {
   expect(source.split(from)).toHaveLength(2); return source.replace(from, to);

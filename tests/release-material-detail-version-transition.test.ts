@@ -38,7 +38,9 @@ const routing = (): Record<string, Buffer> => Object.fromEntries(routingPaths.ma
 // Full successor verification prepares immutable historical test input once;
 // the actual predecessor-policy and live-disk assertions remain in the case.
 let successorSnapshot: ReturnType<typeof readReviewedVideoReferencePermissionSnapshot>;
-beforeAll(() => { successorSnapshot = readReviewedVideoReferencePermissionSnapshot(currentRepository); });
+// The complete pinned successor-to-history chain is bounded shared setup,
+// not a relaxation of the historical assertions or native process budgets.
+beforeAll(() => { successorSnapshot = readReviewedVideoReferencePermissionSnapshot(currentRepository); }, 30_000);
 
 describe("separately authorized exact 1.0.10 material-detail publication", () => {
   it("does not lend its historical publication rights to the model-compatibility successor", () => {

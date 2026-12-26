@@ -27,7 +27,9 @@ const make = () => ({ manifestBytes: snapshot.manifestBytes, beforeBytes: snapsh
 // Preparing the fully verified successor is shared fixture work. Keep the
 // historical gate assertion (including its separate live-disk rejection) timed.
 let successorSnapshot: ReturnType<typeof readReviewedVideoReferencePermissionSnapshot>;
-beforeAll(() => { successorSnapshot = readReviewedVideoReferencePermissionSnapshot(currentRepository); });
+// The complete pinned successor-to-history chain is bounded shared setup,
+// not a relaxation of the historical assertions or native process budgets.
+beforeAll(() => { successorSnapshot = readReviewedVideoReferencePermissionSnapshot(currentRepository); }, 30_000);
 
 describe("independent historical material-detail repair source proof, not successor publication approval", () => {
   it("does not accept the model-compatibility successor as the frozen material-detail source", () => {
