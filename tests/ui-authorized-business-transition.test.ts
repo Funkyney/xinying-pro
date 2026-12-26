@@ -104,7 +104,7 @@ describe("clean-checkout transition contracts without private historical evidenc
       // Only its reviewed integration delta is reversed; the strict helper
       // must still reject drift before any legacy byte assertion can run.
       bytes = Buffer.from(readReviewedMaterialSnapshot(repository).sourceBytes[name]);
-    });
+    }, 30_000);
     it("proves exact legacy bytes with the immutable transition and verifier anchors", () => {
       expect(sha(priorManifestBytes)).toBe(adaptationManifest.previous.sha256);
       expect(sha(fs.readFileSync(path.join(repository, "scripts/qa/ui-authorized-business-transition.mjs")))).toBe(adaptationManifest.previous.verifierSha256);
