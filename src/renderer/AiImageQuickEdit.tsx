@@ -12,6 +12,8 @@ import { validImageOutputFormat } from "../shared/image-output-format";
 import { ImageOutputFormatControl } from "./components/ImageOutputFormatControl";
 import { imageResultReferenceIssue } from "../shared/image-result-reference";
 import { allowsPromptlessImageProcessing, imageProcessingPromptIssue, isPromptlessImageProcessingSelection } from "../shared/promptless-image-processing";
+import { adaptGenerationModelSettings } from "../shared/generation-model-switch";
+import { generationModelAdaptationNote } from "./generation-model-adaptation-note";
 
 interface Draft extends AiImageEditInput { attempted: boolean }
 const empty = (): Draft => ({ requestId: crypto.randomUUID(), prompt: "", modelName: "", aspectRatio: "1:1", resolution: "2K", attempted: false });
@@ -108,7 +110,14 @@ export function AiImageQuickEdit({ conversationId, submissionId, resultId }: { c
     {referenceIssue && <p className="ai-caption" role="status">{referenceIssue}</p>}
     <label className="ai-image-edit-prompt"><span className="sr-only">修改要求</span><textarea aria-label="图片修改要求" rows={3} maxLength={100_000}
       placeholder={processing ? "图片高清仅提升清晰度，请保持提示词为空；修改服装或画面请选择图片生成模型。" : "例如：衣服改为黑色西装，人物、姿势和背景保持不变。"} value={draft.prompt} disabled={locked} onChange={event => change({ prompt: event.target.value })} /></label>
-    <div className="ai-image-edit-options"><select aria-label="改图模型" value={draft.modelName} disabled={locked} onChange={event => change({ modelName: event.target.value })}>
+    <div className="ai-image-edit-options"><select aria-label="改图模型" value={draft.modelName} disabled={locked} onChange={event => {
+      if (event.target.value === draft.modelName) return;
+      const adapted = adaptGenerationModelSettings({ modelName: draft.modelName, mode: "image-generation" as const, aspectRatio: draft.aspectRatio,
+        resolution: draft.resolution, imageOutputFormat: draft.imageOutputFormat }, event.target.value, { materialKinds: ["image"] });
+      change({ modelName: adapted.settings.modelName, aspectRatio: adapted.settings.aspectRatio, resolution: adapted.settings.resolution,
+        imageOutputFormat: adapted.settings.imageOutputFormat });
+      setNote(generationModelAdaptationNote(adapted));
+    }}>
       {!profile && <option value={draft.modelName}>{draft.modelName || "读取模型…"}</option>}
       {images.map(item => <option key={item.name} value={item.name} disabled={generationModelDisabled(item.name)}>{item.name.replace("Nanobanana", "Banana")}{generationModelSuffix(item.name)}</option>)}
     </select><select aria-label="改图比例" value={draft.aspectRatio} disabled={locked || profile?.parameterSupport?.aspect === false} onChange={event => change({ aspectRatio: event.target.value })}>

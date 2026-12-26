@@ -245,6 +245,8 @@ export interface AiGenerationPlan {
   materialLabels: string[]; authorizationCount: number;
   /** Original associations retained across saves until remapped or explicitly reviewed. */
   referenceReview?: { prompt: string; materials: DirectorManifest["materials"]; materialLabels: string[] };
+  /** Local explicit model-switch result, not a generation receipt. */
+  modelAdaptation?: { fromModel: string; toModel: string; changes: import("./generation-model-switch").GenerationModelSettingChange[] };
   createdAt: string; updatedAt: string; appliedAt: string | null;
   /** A local undo invalidates prior workbench approval, not the proposal text. */
   workbenchRestoredAt?: string;

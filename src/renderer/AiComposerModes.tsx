@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import type { AiAttachment } from "../shared/ai-contracts";
 import { AI_COMPOSER_MODES, defaultQuickOptions, quickAttachmentsIssue, quickModelSwitch, quickOptionsIssue, quickVideoMode, type AiComposerMode, type AiQuickGenerationOptions } from "../shared/ai-quick-generation";
@@ -8,6 +8,7 @@ import { validImageOutputFormat } from "../shared/image-output-format";
 import { ImageOutputFormatControl } from "./components/ImageOutputFormatControl";
 import { imageBackgroundLabel, validImageBackground } from "../shared/image-background";
 import type { ImageBackground } from "../shared/contracts";
+import { generationModelAdaptationNote } from "./generation-model-adaptation-note";
 
 export interface AiComposerModeState {
   mode: AiComposerMode;
@@ -45,6 +46,7 @@ export function composerQuickOptions(value: AiComposerModeState): AiQuickGenerat
 
 export function AiComposerModes({ value, attachments, disabled, onChange }: { value: AiComposerModeState; attachments: AiAttachment[]; disabled: boolean; onChange(value: AiComposerModeState): void }) {
   const { images, videos } = useGenerationModelProfiles();
+  const [modelSwitchNote, setModelSwitchNote] = useState("");
   const menu = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const outside = (event: PointerEvent) => { if (event.target instanceof Node && menu.current && !menu.current.contains(event.target)) menu.current.open = false; };
@@ -71,7 +73,11 @@ export function AiComposerModes({ value, attachments, disabled, onChange }: { va
       {options && <>
         <label className="ai-quick-model"><span className="sr-only">生成模型</span><select aria-label="快捷生成模型" title={options.modelName} value={options.modelName} onChange={event => {
           if (event.target.value === options.modelName) return;
-          update(quickModelSwitch(options, event.target.value, attachments));
+          const next = quickModelSwitch(options, event.target.value, attachments);
+          update(next);
+          const blocker = quickOptionsIssue(next, attachments);
+          setModelSwitchNote(generationModelAdaptationNote({ changes: Object.entries(next).filter(([field, to]) =>
+            JSON.stringify(to) !== JSON.stringify(options[field as keyof AiQuickGenerationOptions])).map(([field]) => ({ field, from: options[field as keyof AiQuickGenerationOptions] })), blockers: blocker ? [blocker] : [] }));
         }}>{!choices.some(item => item.name === options.modelName) && <option value={options.modelName} disabled>{options.modelName} · 原选择保留</option>}{choices.map(item => <option key={item.name} value={item.name} disabled={generationModelDisabled(item.name)}>{item.name}{generationModelSuffix(item.name)}</option>)}</select></label>
         <details ref={menu} className="ai-quick-more"><summary aria-label="更多快捷生成参数" aria-disabled={disabled} data-needs-review={Boolean(issue || needsPersonCheck)} onClick={event => { if (disabled) event.preventDefault(); }} title={`${options.aspectRatio} · ${resolutionLabel(options.resolution)}${options.mode === "video" ? ` · ${modelDurationLabel(options.duration)}` : ""} · ${options.count}个任务${needsPersonCheck ? " · 请先检查视频人物情况" : ""}`}><SlidersHorizontal size={15} /></summary><div className="ai-quick-menu">
           <label>画面比例<select aria-label="快捷画面比例" disabled={profile?.parameterSupport?.aspect === false} value={options.aspectRatio} onChange={event => update({ aspectRatio: event.target.value })}>{!ratios?.includes(options.aspectRatio) && <option value={options.aspectRatio} disabled>{options.aspectRatio} · 原参数保留</option>}{ratios?.map(ratio => <option key={ratio}>{ratio}</option>)}</select></label>
@@ -85,6 +91,7 @@ export function AiComposerModes({ value, attachments, disabled, onChange }: { va
           </> : <><label>图片背景<select aria-label="快捷图片背景" value={options.imageBackground} onChange={event => update({ imageBackground: event.target.value as ImageBackground })}><option value="default">模型默认</option>{profile?.imageBackgrounds?.map(background => <option key={background} value={background}>{imageBackgroundLabel(background)}</option>)}</select></label><ImageOutputFormatControl modelName={options.modelName} value={options.imageOutputFormat} label="快捷图片格式" onChange={imageOutputFormat => update({ imageOutputFormat })} /></>}
           <label>联网搜索<input type="checkbox" checked={options.networkEnabled} disabled={!profile?.networkSearchSupported} onChange={event => update({ networkEnabled: event.target.checked })} /></label>
           {issue && <p className="ai-quick-issue">{issue}</p>}
+          {modelSwitchNote && <p className="ai-caption" role="status">{modelSwitchNote}</p>}
           <p>仅官方 MCP · 原文提交 · 确认后生成<br />数量为独立任务数，单任务出图规则以模型为准；参数提交前重查官方能力。</p>
         </div></details>
       </>}

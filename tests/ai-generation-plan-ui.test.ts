@@ -80,13 +80,13 @@ describe("editable generation plan and workbench handoff", () => {
     expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe(plan.manifest.prompt);
     expect(button("保存方案").disabled).toBe(false);
   });
-  it("requires revalidation after a model change, preserving prompt, ordered references and every setting", async () => {
+  it("adapts a pending model lock while preserving compatible settings, prompt and ordered references", async () => {
     const plan = { ...planFixture(), generationModelsRevision: 1 };
     const generationModels = { imageModel: "Nanobanana 2.1 稳定版", videoModel: "Seedance 2.5 全能参考(海外版)" };
     api.submitGenerationPlan = vi.fn();
     api.saveGenerationPlan = vi.fn(async (_id, value, revision) => ({ ...plan, revision: revision + 1, generationModelsRevision: 2, manifest: { ...plan.manifest, ...value } }));
     await act(async () => root.render(createElement(AiGenerationPlanPanel, { plan, busy: false, onChanged, onApplied, onSubmitted: vi.fn(), generationModels, generationModelsRevision: 2, modelSelectionLocked: true })));
-    expect(host.textContent).toContain("模型选择已变化");
+    expect(host.textContent).toContain("模型正在同步为");
     expect(button("确认生成").disabled).toBe(true); expect(button("填入工作台").disabled).toBe(true);
     expect(host.querySelector('[role="alert"]')).toBeNull();
     await act(async () => button("保存方案").click());
@@ -94,7 +94,7 @@ describe("editable generation plan and workbench handoff", () => {
       prompt: plan.manifest.prompt, materials: plan.manifest.materials,
       settings: expect.objectContaining({ ...plan.manifest.settings, modelName: generationModels.videoModel }),
     }), plan.revision);
-    expect(host.textContent).not.toContain("模型选择已变化");
+    expect(host.textContent).not.toContain("模型正在同步为");
     expect(button("确认生成").disabled).toBe(false); expect(api.submitGenerationPlan).not.toHaveBeenCalled();
   });
   it("preserves the edited prompt if the newly selected model rejects its existing parameters", async () => {
@@ -472,15 +472,16 @@ describe("editable generation plan and workbench handoff", () => {
     const saved = vi.mocked(api.saveGenerationPlan!).mock.calls[0][1].materials[0] as any;
     expect(saved.containsPerson).toBeUndefined(); expect(saved.personCheck).toBeUndefined();
   });
-  it("keeps unsupported model parameters visible and editable instead of silently replacing them", async () => {
-    await render();
+  it("adapts unsupported parameters on an explicit model change while retaining prompt and material order", async () => {
+    const plan = planFixture(); await render(plan);
     await act(async () => button("SEEDANCE 2.0最多 15 项 · 9 图 / 3 视频 / 3 音频 · 最长 15 秒 · 支持 4K").click());
     const format = host.querySelector<HTMLSelectElement>('.studio-model-options label:last-of-type select')!;
-    expect(format.value).toBe("mov"); expect(format.disabled).toBe(false); expect(format.selectedOptions[0].textContent).toContain("当前模型不支持");
-    expect(host.textContent).toContain("不会静默改值");
-    act(() => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(format, "mp4"); format.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(format.value).toBe("mp4"); expect(format.disabled).toBe(true);
+    expect(host.textContent).toContain("已按新模型适配");
     await act(async () => button("保存方案").click());
     expect(vi.mocked(api.saveGenerationPlan!).mock.calls[0][1].settings).toMatchObject({ modelName: "Seedance 2.0 全能参考", videoFormat: "mp4" });
+    expect(vi.mocked(api.saveGenerationPlan!).mock.calls[0][1]).toMatchObject({ prompt: plan.manifest.prompt, materials: plan.manifest.materials });
+    expect(api.applyGenerationPlan).not.toHaveBeenCalled();
   });
   it("preserves the plan on native cancellation and never reports a submission", async () => {
     vi.mocked(api.applyGenerationPlan!).mockRejectedValue(new Error("已取消填入，工作台未改变")); await render();

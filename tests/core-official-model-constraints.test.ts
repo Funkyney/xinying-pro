@@ -51,7 +51,7 @@ describe("core validates the selected model declaration without legacy family he
     expect(core.previewSubmission(p.id).warnings).toContain("Fixture 当前不支持该生成模式");
   });
   it("preserves irrelevant old image/video draft parameters and permits a declared optional prompt", () => {
-    install(profile({ name: "Fixture optional image", outputKind: "image", modes: ["image-generation"], promptRequired: false,
+    install(profile({ name: "Fixture optional image", outputKind: "image", modes: ["image-generation"], promptRequired: false, draftModeSupported: false,
       parameterSupport: { aspect: false, resolution: false, duration: false } }));
     const p = create({ modelName: "Fixture optional image", mode: "image-generation", prompt: "", duration: 77, aspectRatio: "old-ratio", resolution: "old-resolution" });
     expect(core.previewSubmission(p.id)).toMatchObject({ ready: true, warnings: [] });
@@ -60,7 +60,7 @@ describe("core validates the selected model declaration without legacy family he
   });
   it("keeps text-only models usable when only local reference uploads are unverified", () => {
     const issue = "Fixture 官方模型未给出可验证的本地素材上传限制";
-    install(profile({ name: "Fixture image upload restricted", outputKind: "image", modes: ["image-generation"], localReferenceIssue: issue,
+    install(profile({ name: "Fixture image upload restricted", outputKind: "image", modes: ["image-generation"], localReferenceIssue: issue, draftModeSupported: false,
       parameterSupport: { aspect: true, resolution: true, duration: false } }));
     const p = create({ modelName: "Fixture image upload restricted", mode: "image-generation" });
     expect(core.previewSubmission(p.id).ready).toBe(true);

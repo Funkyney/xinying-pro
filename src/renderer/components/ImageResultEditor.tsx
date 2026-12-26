@@ -20,6 +20,8 @@ import { ImageModelLimits } from "./ImageModelLimits";
 import { GenerationDurationControl } from "./GenerationDurationControl";
 import { useImageCapabilities } from "../hooks/use-image-capabilities";
 import { allowsPromptlessImageProcessing, imageProcessingPromptIssue } from "../../shared/promptless-image-processing";
+import { adaptGenerationModelSettings } from "../../shared/generation-model-switch";
+import { generationModelAdaptationNote } from "../generation-model-adaptation-note";
 
 function ImageReference({ id, reference, label, index, count, disabled, loading, move, replace, remove }: {
   id: string; reference?: ReferenceAsset; label: string; index: number; count: number; disabled: boolean; loading: boolean;
@@ -69,6 +71,7 @@ export function ImageResultEditor({ result, initial, onClose, onSubmitted, onImp
   const [busy, setBusy] = useState(false), [ready, setReady] = useState(false);
   const [error, setError] = useState(loaded.error), [cacheError, setCacheError] = useState(false), [queued, setQueued] = useState(0);
   const [dragging, setDragging] = useState(false), [importNote, setImportNote] = useState("");
+  const [modelSwitchNote, setModelSwitchNote] = useState("");
   useEffect(() => registerQuitDraft(() => {
     if (working.current) throw Error(`${title}编辑仍在处理，请稍后退出`);
     if (!queued && current.current) saveImageEditDraft(localStorage, current.current);
@@ -173,8 +176,10 @@ export function ImageResultEditor({ result, initial, onClose, onSubmitted, onImp
   const targetChanged = targetsLoaded && (!selectedTarget || selectedTarget.platformUrl !== targetUrl);
   const references = new Map([...(result.references ?? []), ...imports].map(item => [item.id, item]));
   const profile = modelProfile(value.modelName);
+  const materialKinds = value.referenceIds.map(id => references.has(id) ? mediaKindFromMime(references.get(id)!.mimeType) : "unknown" as const);
   const limits = image ? imageConstraints(value.modelName, capabilities) : undefined;
   const compatibilityIssues = image ? imageGenerationIssues(value, value.referenceIds.length, capabilities) : [];
+  compatibilityIssues.push(...adaptGenerationModelSettings(value, value.modelName, { materialKinds, platformUrl: targetUrl }).blockers);
   const processingIssue = imageProcessingPromptIssue(value, value.prompt);
   if (processingIssue) compatibilityIssues.push(processingIssue);
   const promptAllowed = profile?.officialTaskType === "image_upscale"
@@ -234,7 +239,11 @@ export function ImageResultEditor({ result, initial, onClose, onSubmitted, onImp
     </section>
     <section className="result-detail-section"><span className="eyebrow">PARAMETERS</span><h3>生成参数</h3>
       <fieldset className="result-reuse-form" disabled={disabled} aria-label="重新编辑参数">
-        <label>{image ? "图片模型" : "视频模型"}<select aria-label={image ? "图片模型" : "视频模型"} value={value.modelName} onChange={event => change({ modelName: event.target.value })}>{!models.some(item => item.name === value.modelName) && <option value={value.modelName} disabled>{value.modelName} · 原选择保留</option>}{models.filter(item => image ? item.outputKind === "image" : item.outputKind !== "image").map(item => <option key={item.name} value={item.name} disabled={generationModelDisabled(item.name)}>{item.name}{generationModelSuffix(item.name)}</option>)}</select></label>
+        <label>{image ? "图片模型" : "视频模型"}<select aria-label={image ? "图片模型" : "视频模型"} value={value.modelName} onChange={event => {
+          if (disabled || event.target.value === value.modelName) return;
+          const adapted = adaptGenerationModelSettings(value, event.target.value, { materialKinds, platformUrl: targetUrl });
+          change(adapted.settings); setModelSwitchNote(generationModelAdaptationNote(adapted));
+        }}>{!models.some(item => item.name === value.modelName) && <option value={value.modelName} disabled>{value.modelName} · 原选择保留</option>}{models.filter(item => image ? item.outputKind === "image" : item.outputKind !== "image").map(item => <option key={item.name} value={item.name} disabled={generationModelDisabled(item.name)}>{item.name}{generationModelSuffix(item.name)}</option>)}</select></label>
         {!image && <label>生成模式<select aria-label="生成模式" value={value.mode} onChange={event => change({ mode: event.target.value as ResultReuseInput["mode"] })}>{[...new Set([...(profile?.modes ?? []), value.mode])].map(mode => <option key={mode} value={mode}>{{ "text-to-video": "文生视频", "image-to-video": "图生视频", "reference-to-video": "全能参考", "first-last-frame": "首尾帧", "image-generation": "生图" }[mode]}</option>)}</select></label>}
         <label>比例<select aria-label="比例" disabled={profile?.parameterSupport?.aspect === false} value={value.aspectRatio} onChange={event => change({ aspectRatio: event.target.value })}>{!aspectRatios.includes(value.aspectRatio) && <option value={value.aspectRatio} disabled>{value.aspectRatio}（原参数保留，需核对）</option>}{aspectRatios.map(item => <option key={item}>{item}</option>)}</select></label>
         <label>分辨率<select aria-label="分辨率" disabled={profile?.parameterSupport?.resolution === false} value={value.resolution} onChange={event => change({ resolution: event.target.value })}>{!resolutions.includes(value.resolution) && <option value={value.resolution} disabled>{value.resolution}（原参数保留，需核对）</option>}{resolutions.map(item => <option key={item}>{item}</option>)}</select></label>
@@ -251,8 +260,9 @@ export function ImageResultEditor({ result, initial, onClose, onSubmitted, onImp
         <AdvancedGenerationControls value={value} onChange={change} showInspiration={false} defaultsOnly /></>}
         <p className="result-reuse-note">在所选目标创建新任务，不改动原结果和工作台。每条出图数量以官方契约为准；审核或参数无法等效传递时停止。</p>
       </fieldset>
+      {modelSwitchNote && <p className="result-reuse-note" role="status">{modelSwitchNote}</p>}
       {modelIssue && <p className="result-reuse-note" role="status">{modelIssue}；未上传或自动替换模型。</p>}
-      {compatibilityIssues.length > 0 && <div role="status" aria-label="图片参数需要调整">{compatibilityIssues.map(issue => <p className="result-reuse-note" key={issue}>{issue}</p>)}</div>}
+      {compatibilityIssues.length > 0 && <div role="status" aria-label={image ? "图片参数需要调整" : "视频参数需要调整"}>{[...new Set(compatibilityIssues)].map(issue => <p className="result-reuse-note" key={issue}>{issue}</p>)}</div>}
     </section>
     {error && <p role="alert" className="danger-text">{error}</p>}
     {queued > 0 && <p role="status">已加入 {queued} 条任务，不代表官方已开始生成；请在任务队列查看实际状态。</p>}

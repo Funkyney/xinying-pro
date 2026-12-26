@@ -43,6 +43,29 @@ export interface AiModelToolPolicy { readonly names: readonly string[]; readonly
 export type AiGenerationCapabilitiesReader = (mode: ProjectMode) => Promise<GenerationCapabilities>;
 type AiToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
+/** A bounded read-side status, never a generation preflight or approval. Do
+ * not resend the old prompt/paths retained in the human review baseline. */
+function generationPlanToolStatus(plan: AiGenerationPlan | null, submissionToolAvailable: boolean) {
+  const revision = plan?.revision ?? 0, reviewRequired = Boolean(plan?.referenceReview);
+  const blockers = !plan ? [{ code: "PLAN_NOT_SAVED", message: "尚未保存生成方案" }]
+    : reviewRequired ? [{ code: "REFERENCE_REVIEW_REQUIRED", message: "素材引用待用户在生成方案中核对确认" }] : [];
+  const nextStep = !plan ? { action: "save-generation-plan", actor: "agent", tool: "save_generation_plan", revision }
+    : reviewRequired ? { action: "await-human-reference-review", actor: "user", tool: null, revision,
+      resumeTool: "get_generation_context", rereadRevisionRequired: true }
+      : submissionToolAvailable ? { action: "request-generation-only-if-user-explicitly-requested", actor: "agent", tool: "request_generation", revision }
+        : { action: "keep-local-plan-or-open-workbench", actor: "user", tool: null, revision };
+  const saved = "方案已保存，尚未提交生成。已有素材上传权限时，视频参考会在后台提前申请审核，状态以素材卡片和实际回执为准，不得声称已经审核通过。";
+  const nextAction = !plan ? "尚无已保存方案；先保存方案，并根据保存回执的引用核对状态决定下一步，不得直接申请生成。"
+    : reviewRequired ? `${saved}当前第 ${revision} 版的素材引用仍待用户核对；请用户在生成方案卡片中核对并确认，Agent不能代替人类确认，不能通过批准参数或反复保存绕过。确认后必须重新get_generation_context读取新revision，再按用户明确意图决定是否request_generation；当前不要调用request_generation。`
+      : submissionToolAvailable ? `${saved}当前没有待确认的素材引用；这只检查本地引用状态，不是完整提交校验或生成批准。仅当用户已明确要求生成时，用当前revision调用request_generation；否则保留方案或填入工作台。`
+        : `${saved}当前未开放request_generation工具，请仅保留方案或由用户在工作台操作，不得声称已提交。`;
+  return { referenceReview: { required: reviewRequired, status: !plan ? "no-plan" : reviewRequired ? "pending-human-review" : "not-required",
+    revision, agentMayConfirm: false, confirmationChannel: "human-generation-plan-panel" },
+    referenceReadiness: { scope: "local-plan-reference-review-only", ready: Boolean(plan) && !reviewRequired, blockers,
+      completeSubmissionPreflight: false, submissionApproved: false, officialAcceptanceVerified: false },
+    submissionToolAvailable, nextStep, nextAction };
+}
+
 /** Narrow local MCP: only explicit app-owned tools, never arbitrary shell or raw fs. */
 export class AiToolServer {
   private readonly stopped = new AbortController();
@@ -78,7 +101,7 @@ export class AiToolServer {
   }
   private createServer(original: AiToolContext | null, requestSignal: AbortSignal): McpServer {
     const { workspace, skills, context } = this;
-    const server = new McpServer({ name: "xinying-pro-files", version: "0.1.0" }, { instructions: "文件访问只限用户授权工作区或当前明确选择的已安装技能。云端分析需要单独许可。图片用view_image；音视频先inspect_media，视频按需抽帧。单帧不代表全片审核。save_text只能新建，不能覆盖。保存生成方案不代表生成批准；用户明确要求生成时，request_generation按已保存方案直接提交，可能计费，不再弹二次费用确认；不能换项目、更改模型或授予其他权限。只有heart-generating回执才是提交成功，不等待成片或自动下载。" });
+    const server = new McpServer({ name: "xinying-pro-files", version: "0.1.0" }, { instructions: "文件访问只限用户授权工作区或当前明确选择的已安装技能。云端分析需要单独许可。图片用view_image；音视频先inspect_media，视频按需抽帧。单帧不代表全片审核。save_text只能新建，不能覆盖。保存生成方案不代表生成批准；引用待核对时先等待用户在方案卡片确认并重读revision，Agent不能代为确认或绕过。仅在没有引用阻断且用户明确要求生成时，request_generation按已保存方案提交，可能计费，不再弹二次费用确认；不能换项目、更改模型或授予其他权限。只有heart-generating回执才是提交成功，不等待成片或自动下载。" });
     const run = async <T>(operation: (active: AiToolContext) => T | Promise<T>, encode?: (result: T) => AiToolContent[]) => {
       try {
         if (!original) throw new Error("当前没有已授权的活动 AI 对话");
@@ -311,13 +334,15 @@ export class AiToolServer {
           return { ...capabilities, generationModelLock: generationContextForModel(after).generationModelLock, submissionApproved: false, note: "当前官方连接的目录及字段级依据，不是本地目标绑定或完整提交许可；保留用户设置，未知映射在提交前停止。" };
         }));
       }
-      server.registerTool("get_generation_context", { description: "读取绑定项目/会话、方案版本和本地菜单choices。generationModelLock是用户聊天栏锁定的图片/视频模型，保存须按输出类型严格使用；modelSelection仅是旧方案/工作台实际值，不能覆盖锁定。null版本不可猜测。修改已存方案优先传includeWorkbenchDraft:false：完整返回该方案提示词/素材/参数，不重复附工作台；无方案仍返回完整草稿。需要工作台内容时省略或传true，workbenchDraftIncluded标明范围；不删历史，版本冲突校验不变。菜单默认用户所选模型；modelName只读查询其他菜单，includeModels:true列全部模型，不改变选择。保存前先读，工作台、素材或模型选择变化须重读；非官网实时能力或提交许可，不联网、不上传、不生成。", inputSchema: z.object({ modelName: z.string().trim().min(1).max(200).optional(), includeModels: z.boolean().optional(), includeWorkbenchDraft: z.boolean().optional() }).strict(), annotations: { readOnlyHint: true, openWorldHint: false } }, input => run(active => {
+      server.registerTool("get_generation_context", { description: "读取绑定项目/会话、方案版本和本地菜单choices。generationModelLock是用户聊天栏锁定的图片/视频模型，保存须按输出类型严格使用；modelSelection仅是旧方案/工作台实际值，不能覆盖锁定。null版本不可猜测。referenceReview.required=true时必须等待用户在方案卡片核对确认，再重读新revision；Agent不能确认或绕过。referenceReadiness只检查本地引用，不是完整提交校验或生成批准。修改已存方案优先传includeWorkbenchDraft:false：完整返回该方案提示词/素材/参数，不重复附工作台；无方案仍返回完整草稿。需要工作台内容时省略或传true，workbenchDraftIncluded标明范围；不删历史，版本冲突校验不变。菜单默认用户所选模型；modelName只读查询其他菜单，includeModels:true列全部模型，不改变选择。保存前先读，工作台、素材或模型选择变化须重读；非官网实时能力或提交许可，不联网、不上传、不生成。", inputSchema: z.object({ modelName: z.string().trim().min(1).max(200).optional(), includeModels: z.boolean().optional(), includeWorkbenchDraft: z.boolean().optional() }).strict(), annotations: { readOnlyHint: true, openWorldHint: false } }, input => run(active => {
         this.generationRead = null;
         const value = plans.context(active.conversationId, true);
         this.generationRead = { version: plans.workbenchVersion(value.project), revision: value.planRevision, modelsRevision: value.generationModelsRevision };
-        return generationContextForModel(value, input.modelName, input.includeModels, input.includeWorkbenchDraft);
+        const status = generationPlanToolStatus(value.plan, Boolean(this.submissions));
+        return { ...generationContextForModel(value, input.modelName, input.includeModels, input.includeWorkbenchDraft), ...status,
+          notes: [...value.notes, status.nextAction] };
       }));
-      server.registerTool("save_generation_plan", { description: "保存可编辑的本地生成方案。本轮先get_generation_context获取expectedRevision；工作台或素材变化时拒绝保存，重新读取核对，不能盲目覆盖。严格保持提示词原文和materials顺序。图片提交生成时由官网审核；已有素材上传权限时，所选视频会提前在后台上传并申请独立审核。排队不等于审核通过，不能伪造人物检查或授权结果。保存本身不提交图片或视频生成任务。", inputSchema: aiGenerationPlanInputSchema.safeExtend({ expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1) }).strict(), annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } }, input => run(async active => {
+      server.registerTool("save_generation_plan", { description: "保存可编辑的本地生成方案。本轮先get_generation_context获取expectedRevision；工作台或素材变化时拒绝保存，重新读取核对，不能盲目覆盖。严格保持提示词原文和materials顺序。返回当前revision及referenceReview/referenceReadiness：引用待核对时必须停下，等待用户在方案卡片确认后重读新revision，Agent没有人类确认权限，不能反复保存或传approved/confirm绕过。局部ready不是完整提交校验或生成批准。图片提交生成时由官网审核；已有素材上传权限时，所选视频会提前在后台上传并申请独立审核。排队不等于审核通过，不能伪造人物检查或授权结果。保存本身不提交图片或视频生成任务。", inputSchema: aiGenerationPlanInputSchema.safeExtend({ expectedRevision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1) }).strict(), annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } }, input => run(async active => {
         const { expectedRevision, ...value } = input;
         if (!this.generationRead || this.generationRead.revision !== expectedRevision) throw new Error("请先在本轮get_generation_context读取并核对当前项目参数及方案版本，再保存方案");
         const read = this.generationRead;
@@ -329,11 +354,13 @@ export class AiToolServer {
         guard();
         const plan = await plans.saveAsync(active.conversationId, value, expectedRevision, true, guard);
         this.generationRead = { version: plan.workbenchVersion, revision: plan.revision, modelsRevision: plan.generationModelsRevision }; this.onPlan?.(plan);
-        return { planId: plan.id, revision: plan.revision, target: plan.target, materialLabels: plan.materialLabels, count: plan.manifest.count, authorizationCount: plan.authorizationCount, submitted: false, nextAction: "方案已保存，尚未提交生成。已有素材上传权限时，视频参考会在后台提前申请审核，状态以素材卡片和实际回执为准，不得声称已经审核通过。用户明确要求生成时用request_generation直接提交，不等待额外弹窗确认，否则仅保留方案或填入工作台" };
+        return { planId: plan.id, revision: plan.revision, target: plan.target, materialLabels: plan.materialLabels, count: plan.manifest.count,
+          authorizationCount: plan.authorizationCount, submitted: false, ...(plan.modelAdaptation ? { modelAdaptation: plan.modelAdaptation } : {}),
+          ...generationPlanToolStatus(plan, Boolean(this.submissions)) };
       }));
       if (this.submissions) {
         const submissions = this.submissions;
-        server.registerTool("request_generation", { description: "仅当用户明确要求生成时，按已保存的revision直接提交生成；先保存最终方案，不等待额外费用确认，可能计费。不能传confirm、approved、项目、会话、素材或参数。请求在提交前取消/停止/窗口关闭时不提交；由统一执行器自动上传和提交，一次等待真实提交回执，不调用模型轮询、不等待成片、不下载。同一revision重试只核对原批次，未知回执不得新建方案重提。停止AI回复不撤回已批准任务。", inputSchema: aiGenerationRequestSchema, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } }, input => run(async active => {
+        server.registerTool("request_generation", { description: "仅当用户明确要求生成时，按已保存的revision提交生成；先保存最终方案，referenceReview.required=true时必须等待用户在方案卡片核对确认并重读新revision，Agent不能代为确认；referenceReadiness.ready不代替执行器的完整校验。不等待额外费用确认，可能计费。不能传confirm、approved、项目、会话、素材或参数。请求在提交前取消/停止/窗口关闭时不提交；由统一执行器自动上传和提交，一次等待真实提交回执，不调用模型轮询、不等待成片、不下载。同一revision重试只核对原批次，未知回执不得新建方案重提。停止AI回复不撤回已批准任务。", inputSchema: aiGenerationRequestSchema, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } }, input => run(async active => {
           const owner = assertOwner(active);
           const submission = await submissions.request(active.conversationId, input.revision, active.signal, owner);
           const result = await submissions.wait(submission.id, active.signal); owner();

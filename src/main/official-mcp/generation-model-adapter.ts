@@ -130,6 +130,15 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
     const videoSeconds = videoRule?.limitTotalDuration ?? videoRule?.maxDuration ?? 0;
     const audioSeconds = audioRule?.maxTotalDuration ?? audioRule?.maxDuration ?? 0;
     if (counts.video && !positive(videoSeconds) || counts.audio && !positive(audioSeconds)) return decline("参考音视频时长限制尚未完整声明");
+    // The planner can emit is_draft only through the agent parameter. An
+    // output-only true hint is not permission to advertise that request path.
+    const parameterDraftSupport = typeof params.is_draft?.supported === "boolean" ? params.is_draft.supported : undefined;
+    const outputDraftSupport = typeof fn.outputConfig.is_draft?.supported === "boolean" ? fn.outputConfig.is_draft.supported : undefined;
+    const draftModeSupported = parameterDraftSupport === true ? outputDraftSupport !== false
+      : parameterDraftSupport === false || outputDraftSupport !== undefined ? false : undefined;
+    const declaredDraftDefaults = [...new Set([params.is_draft?.default, fn.outputConfig.is_draft?.default].filter(value => typeof value === "boolean"))];
+    const draftModeDefault = draftModeSupported !== undefined && declaredDraftDefaults.length === 1
+      && (declaredDraftDefaults[0] === false || draftModeSupported) ? declaredDraftDefaults[0] as boolean : undefined;
     const profile: XinyingModelProfile = {
       name, outputKind: image ? "image" : "video", shortName: name, description: "官方 MCP 当前声明 · 只读兼容检查，未实测生成",
       modes, aspectRatios: ratios, resolutions: sizes, minDuration: fixed.length ? Math.min(...fixed) : 1,
@@ -147,8 +156,33 @@ export function inspectGenerationModelCatalog(models: JsonObject[], document: Js
       parameterSupport: { aspect: params.aspect !== undefined && params.aspect.supported !== false, resolution: params.resolution !== undefined && params.resolution.supported !== false,
         duration: !image && params.duration !== undefined, videoFormat: formatChoice },
       autoPortraitAuditSupported: nativeAuditSupported,
+      ...(draftModeSupported !== undefined ? { draftModeSupported } : {}),
       ...(frameRatios ? { imageAspectRatios: frameRatios } : {}), ...(localReferenceIssue ? { localReferenceIssue } : {}),
     };
+    // Defaults are evidence, not fallback selections. In particular a base
+    // aspect default outside image_options is NOT the first-frame default.
+    const declaredStringDefault = (spec: unknown): string | undefined => record(spec) && spec.supported !== false
+      && typeof spec.default === "string" && Array.isArray(spec.options) && spec.options.some(value => value === spec.default) ? spec.default : undefined;
+    const aspectDefault = declaredStringDefault(params.aspect);
+    const imageAspectDefault = !image && modes.some(mode => mode === "image-to-video" || mode === "first-last-frame")
+      ? declaredStringDefault(withImage.aspect) : undefined;
+    const resolutionDefault = declaredStringDefault(params.resolution);
+    const durationDefault = !image && duration && record(params.duration) && Object.hasOwn(params.duration, "default")
+      ? duration.fixed.find(option => Object.is(option.canonical, params.duration.default))?.seconds
+        ?? duration.special.find(option => Object.is(option.canonical, params.duration.default))?.value
+        ?? (duration.adaptive !== undefined && Object.is(duration.adaptive, params.duration.default) ? 0 : undefined) : undefined;
+    const formatDefault = !image && record(params.output_format) && (params.output_format.default === "mp4" || params.output_format.default === "mov")
+      && (params.output_format.options === undefined || Array.isArray(params.output_format.options) && params.output_format.options.some(value => value === params.output_format.default))
+      && profile.videoFormats.includes(params.output_format.default) ? params.output_format.default : undefined;
+    const generationDefaults: NonNullable<XinyingModelProfile["generationDefaults"]> = {
+      ...(aspectDefault !== undefined ? { aspectRatio: aspectDefault === "adaptive" ? "自适应" : aspectDefault } : {}),
+      ...(imageAspectDefault !== undefined ? { imageAspectRatio: imageAspectDefault === "adaptive" ? "自适应" : imageAspectDefault } : {}),
+      ...(resolutionDefault !== undefined ? { resolution: resolutionDefault } : {}),
+      ...(durationDefault !== undefined ? { duration: durationDefault } : {}),
+      ...(formatDefault !== undefined ? { videoFormat: formatDefault } : {}),
+      ...(draftModeDefault !== undefined ? { draftMode: draftModeDefault } : {}),
+    };
+    if (Object.keys(generationDefaults).length) profile.generationDefaults = generationDefaults;
     if (counts.image + counts.video + counts.audio > 50) limitations.push("当前每条任务合计最多 50 项参考素材，各类型仍遵守官方上限");
     if (image) {
       try {

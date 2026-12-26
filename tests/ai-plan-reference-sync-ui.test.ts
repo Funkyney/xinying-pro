@@ -87,6 +87,49 @@ describe("human-confirmed local reference synchronization", () => {
     await act(async () => root.unmount()); root = createRoot(host); await render();
     expect(preview()).toBeNull(); expect(prompt()).toBe(exact); expect(button("预览同步引用编号").disabled).toBe(true); assertNoWrites();
   });
+  it("keeps the version-bound review action beside generation even with a long prompt", async () => {
+    const first = planFixture(), saved = { ...first, revision: 14, referenceReview: {
+      prompt: first.manifest.prompt, materials: first.manifest.materials, materialLabels: first.materialLabels,
+    }, manifest: { ...first.manifest, prompt: "长提示词 ".repeat(3000) + "@图1" } };
+    api.confirmGenerationPlanReferences = vi.fn(async () => ({ ...saved, revision: 15, referenceReview: undefined }));
+    await render(saved);
+    const confirm = button("已逐项核对，确认当前引用");
+    expect(confirm.closest(".ai-plan-actions")).not.toBeNull(); expect(host.textContent).toContain("第 14 版");
+    await act(async () => confirm.click());
+    expect(api.confirmGenerationPlanReferences).toHaveBeenCalledExactlyOnceWith("conversation", 14);
+    expect(host.textContent).toContain("当前为第 15 版"); expect(button("确认生成").disabled).toBe(false); assertNoWrites();
+  });
+  it("does not confirm an old saved version in the same event batch as a prompt edit", async () => {
+    const first = planFixture(), saved = { ...first, referenceReview: {
+      prompt: first.manifest.prompt, materials: first.manifest.materials, materialLabels: first.materialLabels,
+    } };
+    api.confirmGenerationPlanReferences = vi.fn(); await render(saved);
+    const confirm = button("已逐项核对，确认当前引用");
+    act(() => { change("生成方案提示词", "刚改过的 @图1"); confirm.click(); });
+    expect(api.confirmGenerationPlanReferences).not.toHaveBeenCalled(); expect(prompt()).toBe("刚改过的 @图1");
+    expect(button("已逐项核对，确认当前引用").disabled).toBe(true); expect(button("确认生成").disabled).toBe(true); assertNoWrites();
+  });
+  it("preserves review and the visible revision if the current-version confirmation is rejected", async () => {
+    const first = planFixture(), saved = { ...first, revision: 14, referenceReview: {
+      prompt: first.manifest.prompt, materials: first.manifest.materials, materialLabels: first.materialLabels,
+    } };
+    api.confirmGenerationPlanReferences = vi.fn().mockRejectedValue(Error("生成方案已变化，请重新查看后核对引用"));
+    await render(saved); await act(async () => button("已逐项核对，确认当前引用").click());
+    expect(host.textContent).toContain("引用待核对（第 14 版）"); expect(host.textContent).toContain("生成方案已变化");
+    expect(button("确认生成").disabled).toBe(true); assertNoWrites();
+  });
+  it("does not overwrite a draft changed in the same batch before a confirmation receipt arrives", async () => {
+    const first = planFixture(), saved = { ...first, revision: 14, referenceReview: {
+      prompt: first.manifest.prompt, materials: first.manifest.materials, materialLabels: first.materialLabels,
+    } };
+    let finish!: (plan: AiGenerationPlan) => void;
+    api.confirmGenerationPlanReferences = vi.fn(() => new Promise(resolve => { finish = resolve; }));
+    await render(saved);
+    act(() => { button("已逐项核对，确认当前引用").click(); change("生成方案提示词", "必须保留的新编辑 @图1"); });
+    await act(async () => finish({ ...saved, revision: 15, referenceReview: undefined }));
+    expect(prompt()).toBe("必须保留的新编辑 @图1"); expect(cache().input.prompt).toBe("必须保留的新编辑 @图1");
+    expect(host.textContent).toContain("当前新编辑已保留"); expect(button("确认生成").disabled).toBe(true); assertNoWrites();
+  });
   it.each(["prompt", "count", "path", "order"])("invalidates a preview immediately after a %s edit", async field => {
     await render(); move(); open();
     act(() => {

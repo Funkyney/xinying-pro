@@ -83,13 +83,20 @@ describe("AI proposal partial settings retain the same-target saved model, not t
     expect(next.manifest.settings).toEqual(first.manifest.settings); expect(next.generationModelsRevision).toBe(1);
   });
 
-  it("does not silently repair incompatible creative values on an explicit model switch; defaults only model-owned omitted controls", () => {
-    const first = plans.save(conversationId, firstInput(), 0);
-    expect(() => plans.save(conversationId, { ...promptOnly(), settings: { modelName: "Seedance 2.5 全能参考" } }, first.revision)).toThrow("时长");
-    expect(store.generationPlan(conversationId)).toEqual(first);
-    const next = plans.save(conversationId, { ...promptOnly(), settings: { modelName: "Seedance 2.5 全能参考", duration: 8, autoPortraitAudit: false } }, first.revision);
-    expect(next.manifest.settings).toMatchObject({ modelName: "Seedance 2.5 全能参考", duration: 8, aspectRatio: "4:3", resolution: "720p", autoPortraitAudit: false,
-      promptOptimizer: false, smartBalance: false, networkEnabled: false, draftMode: false });
+  it("adapts an explicitly selected new model while preserving valid fields and rejecting invalid same-model edits", () => {
+    const first = plans.save(conversationId, firstInput(), 0), historical = structuredClone(first), workbench = core.getProject(projectId);
+    const requested = { ...promptOnly(), settings: { modelName: "Seedance 2.5 全能参考" } }, before = structuredClone(requested);
+    const next = plans.save(conversationId, requested, first.revision);
+    expect(next.manifest.settings).toMatchObject({ modelName: "Seedance 2.5 全能参考", duration: 30, aspectRatio: "4:3", resolution: "720p", autoPortraitAudit: true,
+      promptOptimizer: false, smartBalance: false, networkEnabled: false, draftMode: false, videoFormat: "mp4", audioEnabled: false });
+    expect(next.manifest.prompt).toBe(requested.prompt); expect(next.manifest.materials).toEqual(first.manifest.materials);
+    expect(next.manifest.count).toBe(first.manifest.count); expect(next.target).toEqual(first.target);
+    expect(first).toEqual(historical); expect(requested).toEqual(before); expect(core.getProject(projectId)).toEqual(workbench);
+    expect(() => plans.save(conversationId, { ...promptOnly(), settings: { modelName: "Seedance 2.5 全能参考", duration: 37 } }, next.revision)).toThrow("时长范围");
+    expect(store.generationPlan(conversationId)).toEqual(next);
+    const explicitSameModel = plans.save(conversationId, { ...promptOnly(), settings: { modelName: "Seedance 2.5 全能参考", duration: 8, autoPortraitAudit: false } }, next.revision);
+    expect(explicitSameModel.manifest.settings).toEqual({ ...next.manifest.settings, duration: 8, autoPortraitAudit: false });
+    expect(core.getProject(projectId)).toEqual(workbench);
   });
 
   it.each(["target", "target-revision"] as const)("does not inherit another %s's old proposal settings", kind => {

@@ -12,7 +12,9 @@ import { LibraryVideoPreview } from "./components/HistoryResultPreview";
 import { PortraitMediaCover } from "./components/PortraitMediaCover";
 import { ResultCardTools } from "./components/ResultCardTools";
 import { projectDraft } from "../shared/project-draft";
-import { resolveProjectDraft } from "../shared/project-draft";
+import { projectGenerationSettings, resolveProjectDraft } from "../shared/project-draft";
+import { adaptGenerationModelMaterialRoles, adaptGenerationModelSettings } from "../shared/generation-model-switch";
+import { generationModelAdaptationNote } from "./generation-model-adaptation-note";
 import { useImageCapabilities } from "./hooks/use-image-capabilities";
 import { imageFileIssue, imageConstraints, imageGenerationIssues } from "../shared/image-generation-constraints";
 import { usePublicPortraits } from "./hooks/use-public-portraits";
@@ -84,9 +86,10 @@ import type {
   SharedMediaAsset,
   ManualSubmissionPreview,
   TypeSafeSettingsStatus,
+  DirectorMaterialInput,
 } from "../shared/contracts";
 import { generationModelProfiles, modelAspectRatios, modelProfile, resolutionLabel, XINYING_MODEL_PROFILES } from "../shared/model-profiles";
-import { generationOptions, modelGenerationControlDefaults, nativeImageAuditEnabled } from "../shared/generation-options";
+import { generationOptions, nativeImageAuditEnabled } from "../shared/generation-options";
 import { imageBackgroundLabel } from "../shared/image-background";
 import { imageOutputFormatLabel } from "../shared/image-output-format";
 import { ImageOutputFormatControl } from "./components/ImageOutputFormatControl";
@@ -880,6 +883,8 @@ export function StudioPage({ project, platformProjectName, conversationHost, onC
     return () => { if (historyReuseScope.current === scope) historyReuseScope.current = null; };
   }, [project?.id, draft.platformUrl]);
   const [preview, setPreview] = useState<ManualSubmissionPreview | null>(null);
+  const [modelSwitchNote, setModelSwitchNote] = useState("");
+  const [modelSwitching, setModelSwitching] = useState(false);
   const manualSubmitting = useRef(false);
   const [manualPending, setManualPending] = useState(false);
   const manualBusyChanged = (value: boolean) => { manualSubmitting.current = value; setManualPending(value); };
@@ -937,10 +942,18 @@ export function StudioPage({ project, platformProjectName, conversationHost, onC
     && (portrait.ownerType !== "public" || selectedPortraitIds.includes(portrait.id)));
   const historyMaterials = draft.historySource ? resolveHistoryMaterials(draft.historySource, references, platformPortraits) : [];
   const imageSettings = resolveProjectDraft(project, draft);
+  const modelMaterialKinds = draft.historySource ? historyMaterials.map(item => item.kind) : materialOrder.map(key => {
+    const item = parseMaterialKey(key);
+    if (item?.kind === "portrait") return availablePortraits.find(portrait => portrait.id === item.id)?.mediaKind ?? "unknown" as const;
+    const reference = item?.kind === "reference" ? references.find(reference => reference.id === item.id) : undefined;
+    return reference ? mediaKindFromMime(reference.mimeType) : "unknown" as const;
+  });
   const imageLimits = imageConstraints(imageSettings.modelName, imageCapabilities);
   const localImageReferences = draft.historySource ? historyMaterials.flatMap(item => item.reference ? [item.reference] : []) : references;
   const imageIssues = imageSettings.mode === "image-generation" ? imageGenerationIssues(imageSettings,
     draft.historySource ? historyMaterials.length : materialOrder.length, imageCapabilities, localImageReferences.length) : [];
+  imageIssues.push(...adaptGenerationModelSettings(imageSettings, imageSettings.modelName,
+    { materialKinds: modelMaterialKinds, platformUrl: imageSettings.platformUrl }).blockers);
   if (imageSettings.mode === "image-generation" && imageLimits) for (const reference of localImageReferences) { const issue = imageFileIssue(reference, imageLimits); if (issue) imageIssues.push(issue); }
   const editHistoryOrder = (order: string[]) => {
     setPreview(null);
@@ -1019,25 +1032,29 @@ export function StudioPage({ project, platformProjectName, conversationHost, onC
     }));
   };
   const chooseModel = (modelName: string) => {
-    const nextProfile = modelProfile(modelName);
-    setDraft((current) => {
-      if (current.modelName === modelName) return current;
-      if (!nextProfile) return { ...current, modelName };
-      const nextMode = current.mode && nextProfile.modes.includes(current.mode) ? current.mode : nextProfile.modes[0];
-      const nextResolution = nextProfile.parameterSupport?.resolution === false ? current.resolution : nextProfile.outputKind === "image" ? (nextProfile.resolutions.includes(current.resolution ?? "") ? current.resolution! : nextProfile.resolutions[0]) : !current.resolution || current.resolution === "auto" || nextProfile.resolutions.includes(current.resolution)
-        ? (current.resolution ?? "auto")
-        : "1080p";
-      return {
-        ...current,
-        modelName,
-        mode: nextMode,
-        resolution: nextResolution,
-        duration: current.duration ?? project.duration,
-        videoFormat: nextProfile.videoFormats.includes(current.videoFormat ?? "mp4") ? (current.videoFormat ?? "mp4") : nextProfile.videoFormats[0],
-        ...generationOptions({ modelName }),
-        ...modelGenerationControlDefaults(modelName),
-      };
+    if (modelSwitching || (draft.modelName ?? project.modelName) === modelName) return;
+    const kinds = modelMaterialKinds;
+    const adapted = adaptGenerationModelSettings(projectGenerationSettings(resolveProjectDraft(project, draft)), modelName,
+      { materialKinds: kinds, platformUrl: draft.platformUrl ?? project.platformUrl });
+    setDraft(current => ({ ...current, ...adapted.settings })); setPreview(null); setModelSwitchNote(generationModelAdaptationNote(adapted));
+    if (draft.historySource) return;
+    const materials: DirectorMaterialInput[] = materialOrder.map(key => {
+      const item = parseMaterialKey(key);
+      const reference = item?.kind === "reference" ? referencesById.get(item.id) : undefined;
+      return reference ? { kind: "file", path: reference.filePath, role: reference.role } : { kind: "platform-portrait", portraitId: item?.id ?? "" };
     });
+    const adaptedRoles = adaptGenerationModelMaterialRoles(materials, adapted.settings.mode, kinds);
+    const roleChanges = adaptedRoles.flatMap((material, index) => {
+      const key = parseMaterialKey(materialOrder[index]);
+      const reference = key?.kind === "reference" ? referencesById.get(key.id) : undefined;
+      return material.kind === "file" && reference && material.role && material.role !== reference.role ? [{ id: reference.id, role: material.role }] : [];
+    });
+    if (!roleChanges.length) return;
+    setModelSwitching(true);
+    void run(async () => {
+      for (const change of roleChanges) await window.xinying.references.updateRole(change.id, change.role);
+      await reloadRefs();
+    }).finally(() => setModelSwitching(false));
   };
   const togglePortrait = async (id: string) => {
     if (draft.historySource) {
@@ -1126,8 +1143,9 @@ export function StudioPage({ project, platformProjectName, conversationHost, onC
   return <div className="studio-with-conversations" data-conversations-portaled={conversationsPortaled || undefined}>
     {createPortal(projectConversations, conversationCarrier)}
     <div ref={conversationFallback} className="suite-studio-conversations-fallback" style={{ display: "contents" }} />
-    <fieldset className="studio-conversation-content" disabled={conversationChanging || historyUploading}><div className={`studio-page${draft.historySource ? " history-editing" : ""}`} data-layout={floating ? "manual" : undefined}>
+    <fieldset className="studio-conversation-content" disabled={conversationChanging || historyUploading || modelSwitching}><div className={`studio-page${draft.historySource ? " history-editing" : ""}`} data-layout={floating ? "manual" : undefined}>
     <div className="page-heading"><div><h1>{document.documentElement.dataset.design === "floating" ? project.name : "生成工作台"}</h1><p>{document.documentElement.dataset.design === "floating" ? "工作台 / 当前项目" : "整理素材，选择参数，写下导演提示词。"}</p></div><details className="floating-studio-action-menu" open={document.documentElement.dataset.design !== "floating" || undefined}><summary aria-label="工作台更多操作"><Settings2 size={19} /><span>更多操作</span></summary><div className="heading-actions"><ProductButton type="button" className="button ghost" onClick={() => onNavigate("projects")}><Building2 size={15} />切换空间/项目</ProductButton>{draft.platformUrl && !isMobile && <ProductButton className="button ghost" onClick={() => void onOpenPlatform(draft.platformUrl!)}><ExternalLink size={16} />查看绑定会话</ProductButton>}<ProductButton className="button danger" onClick={() => confirm(`删除项目“${project.name}”及其本地素材？历史任务记录会保留，但项目关联将清空。`) && void onDelete(project.id)}><Trash2 size={16} />删除项目</ProductButton></div></details></div>
+    {modelSwitchNote && <p className="studio-draft-note" role="status">{modelSwitchNote}</p>}
     <div className="suite-studio-columns floating-studio-workspace">
     <aside className="suite-studio-history" aria-label="当前会话生成记录">{generationHistory}</aside>
     {floating && <StudioGenerationProgress project={project} jobs={jobs} onDetails={() => onNavigate("jobs")} />}
@@ -1552,6 +1570,8 @@ function ResultsPage({ results, projects, libraryProject, libraryProjects, onSel
   const [reuseDraft, setReuseDraft] = useState<ResultReuseDraft | null>(null);
   const [reuseSubmitting, setReuseSubmitting] = useState(false);
   const [reuseError, setReuseError] = useState("");
+  const [reuseModelNote, setReuseModelNote] = useState("");
+  useEffect(() => setReuseModelNote(""), [viewerId]);
   const reuseRequest = useRef<string | null>(null);
   const cardRefs = useRef(new Map<string, HTMLElement>());
   const viewerVideo = useRef<HTMLVideoElement>(null);
@@ -1806,16 +1826,14 @@ function ResultsPage({ results, projects, libraryProject, libraryProjects, onSel
           <section className="result-detail-section"><span className="eyebrow">PARAMETERS</span><h3>生成参数</h3>{reuseEditing ? <fieldset className="result-reuse-form" disabled={reuseSubmitting} aria-label="重新编辑参数">
             {!imageReuse && <AdvancedGenerationControls value={reuseDraft} onChange={(next) => setReuseDraft((current) => current ? ({ ...current, ...next }) : current)} />}
             <label>{imageReuse ? "图片模型" : "模型"}<select aria-label={imageReuse ? "图片模型" : "模型"} value={reuseDraft.modelName} onChange={(event) => {
-              const profile = modelProfile(event.target.value);
-              setReuseDraft((current) => !current || current.modelName === event.target.value ? current : (imageReuse ? { ...current, modelName: event.target.value, ...modelGenerationControlDefaults(event.target.value) } : {
-                ...current, modelName: event.target.value, mode: profile?.modes.includes(current.mode) ? current.mode : (profile?.modes[0] ?? current.mode),
-                aspectRatio: profile?.aspectRatios.includes(current.aspectRatio) ? current.aspectRatio : (profile?.aspectRatios[0] ?? current.aspectRatio),
-                resolution: current.resolution === "auto" || profile?.resolutions.includes(current.resolution) ? current.resolution : "auto",
-                duration: current.duration,
-                videoFormat: profile?.videoFormats.includes(current.videoFormat) ? current.videoFormat : (profile?.videoFormats[0] ?? "mp4"),
-                ...generationOptions({ modelName: event.target.value }), ...modelGenerationControlDefaults(event.target.value),
-              }));
+              if (!reuseDraft || reuseDraft.modelName === event.target.value) return;
+              const adapted = adaptGenerationModelSettings(reuseDraft, event.target.value, {
+                materialKinds: [...viewerPortraits.map(item => item.mediaKind), ...viewerReferences.map(item => mediaKindFromMime(item.mimeType))],
+                platformUrl: viewer.parameters?.platformUrl,
+              });
+              setReuseDraft(adapted.settings); setReuseModelNote(generationModelAdaptationNote(adapted));
             }}>{!generationModelProfiles().some(item => item.name === reuseDraft.modelName) && <option value={reuseDraft.modelName} disabled>{reuseDraft.modelName} · 原选择保留</option>}{generationModelProfiles().filter(profile => imageReuse ? profile.outputKind === "image" : profile.outputKind !== "image").map((profile) => <option key={profile.name} value={profile.name} disabled={generationModelDisabled(profile.name)}>{profile.name}{generationModelSuffix(profile.name)}</option>)}</select></label>
+            {reuseModelNote && <p className="result-reuse-note" role="status">{reuseModelNote}</p>}
             {!imageReuse && <label>模式<select value={reuseDraft.mode} onChange={(event) => setReuseDraft((current) => current && ({ ...current, mode: event.target.value as Project["mode"] }))}>{(reuseProfile?.modes ?? [reuseDraft.mode]).map((mode) => <option key={mode} value={mode}>{modeLabels[mode]}</option>)}</select></label>}
             <label>比例<select aria-label="比例" disabled={reuseProfile?.parameterSupport?.aspect === false} value={reuseDraft.aspectRatio} onChange={(event) => setReuseDraft((current) => current && ({ ...current, aspectRatio: event.target.value }))}>{!reuseAspects.includes(reuseDraft.aspectRatio) && <option value={reuseDraft.aspectRatio} disabled>{reuseDraft.aspectRatio} · 原参数保留，需核对</option>}{reuseAspects.map((ratio) => <option key={ratio} value={ratio}>{ratio}</option>)}</select></label>
             <label>分辨率<select aria-label="分辨率" disabled={reuseProfile?.parameterSupport?.resolution === false || !imageReuse && Boolean(reuseDraft.draftMode)} value={reuseDraft.resolution} onChange={(event) => setReuseDraft((current) => current && ({ ...current, resolution: event.target.value }))}>{!imageReuse && <option value="auto">自动</option>}{!(reuseProfile?.resolutions ?? []).includes(reuseDraft.resolution) && (imageReuse || reuseDraft.resolution !== "auto") && <option value={reuseDraft.resolution} disabled>{reuseDraft.resolution} · 原参数保留，需核对</option>}{(reuseProfile?.resolutions ?? []).filter(value => imageReuse || value !== "auto").map((resolution) => <option key={resolution} value={resolution}>{resolutionLabel(resolution)}</option>)}</select></label>

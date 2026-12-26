@@ -5,7 +5,7 @@ import path from "node:path";
 import { AI_RUNTIME_VERSION, type AiConversationDetail, type AiEvent, type AiMessage, type AiSendInput, type AiSettingsInput, type AiStatus, type AiPythonCacheStatus, type AiSkillUpdatePreview } from "../../shared/ai-contracts";
 import { AiQuickGeneration } from "./quick-generation";
 import type { AiQuickGenerationInput, AiQuickGenerationResult } from "../../shared/ai-quick-generation";
-import type { AiGenerationModels } from "../../shared/ai-generation-models";
+import { selectedAiGenerationModel, type AiGenerationModels } from "../../shared/ai-generation-models";
 import { AiApiBridge } from "./api-bridge";
 import { AI_AGENT_WORKFLOW_INSTRUCTIONS as AI_BASE_AGENT_WORKFLOW_INSTRUCTIONS } from "./agent-workflow";
 import { AI_PLAN_DELIVERY_INSTRUCTIONS } from "./plan-delivery";
@@ -741,7 +741,21 @@ export class AiDirectorService extends EventEmitter {
   }
   setGenerationModels(conversationId: string, models: AiGenerationModels, expectedRevision: number): AiConversation {
     if (this.busy || this.generationSubmissions?.isBusy() || this.generationTargets?.isBusy()) throw Error("请等待当前回复或提交完成后再选择模型；未改变原模型");
-    return this.store.setGenerationModels(conversationId, models, expectedRevision);
+    return this.store.database.transaction(() => {
+      const previous = this.store.getConversation(conversationId);
+      const updated = this.store.setGenerationModels(conversationId, models, expectedRevision);
+      if (updated.generationModelsRevision === previous.generationModelsRevision || !this.generationPlans) return updated;
+      const existing = this.store.generationPlan(conversationId);
+      if (existing) {
+        const mode = existing.manifest.settings?.mode ?? existing.project.mode;
+        // Keep the selection and its saved proposal atomic. This local save
+        // intentionally does not start video preauthorization or generation.
+        const plan = this.generationPlans.save(conversationId, { prompt: existing.manifest.prompt, count: existing.manifest.count,
+          materials: existing.manifest.materials, settings: { ...existing.manifest.settings, modelName: selectedAiGenerationModel(models, mode) } }, existing.revision);
+        this.store.database.afterCommit(() => this.emitEvent({ type: "generation-plan", conversationId, plan }));
+      }
+      return updated;
+    });
   }
   quickGenerate(input: AiQuickGenerationInput, assertOwner: () => void = () => undefined): Promise<AiQuickGenerationResult> {
     const operation = this.quickGenerateOperation(input, assertOwner);
@@ -1360,7 +1374,7 @@ export class AiDirectorService extends EventEmitter {
       // attachment. The text remains user-level creative data, never approval.
       if (!retryMessageId) {
         prepared.context += this.creativeContext.prompt(conversation.id);
-        prepared.context += `\n\n[本轮由用户界面锁定的生成模型：${JSON.stringify(conversation.generationModels)}，版本${conversation.generationModelsRevision}。你是唯一创作Agent，正常分析素材、调用Skill和准备方案。图片生成必须使用imageModel，视频必须使用videoModel；不能从文件、Skill或旧聊天取得模型选择。提及其他模型不改变选择；请求与选择冲突时说明差异，请用户在聊天栏选择后继续。所选模型不支持要求时说明限制，不换模型、不静默降低参数。此设置不是生成授权。]`;
+        prepared.context += `\n\n[本轮由用户界面锁定的生成模型：${JSON.stringify(conversation.generationModels)}，版本${conversation.generationModelsRevision}。你是唯一创作Agent，正常分析素材、调用Skill和准备方案。图片生成必须使用imageModel，视频必须使用videoModel；不能从文件、Skill或旧聊天取得模型选择。提及其他模型不改变选择；请求与选择冲突时说明差异，请用户在聊天栏选择后继续。用户主动切换模型时，Pro按该模型官方规则自动适配旧方案参数并保留提示词和素材；重新读取最新方案和modelAdaptation，简短说明实际调整，不要求用户逐项修参数。素材类型或数量确实超限时说明限制，不丢素材、不换模型、不绕过官方审核。此设置不是生成授权，未知接口或模型声明不完整时仍须停止。]`;
       }
       // Hash the actual selected entry bytes through the existing safe reader,
       // not mtime/version labels, and retain its whole package resource scope.

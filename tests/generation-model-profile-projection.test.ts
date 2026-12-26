@@ -77,11 +77,11 @@ describe("scoped exact official profile projections", () => {
     expect(validDynamicModelProfile({ ...profile, imageConstraints: { ...profile.imageConstraints, shortSide: [6000, 128] } })).toBe(false);
   });
 
-  it("does not clamp an explicit -1 draft duration while switching model", () => {
+  it("keeps an explicitly supported -1 duration and adapts an unsupported duration to the exact sparse menu on model switch", () => {
     const profile = video(); activate(profile);
     const project = { modelName: "Seedance 2.5 全能参考", mode: "text-to-video", aspectRatio: "16:9", resolution: "720p", duration: -1, audioEnabled: false, networkEnabled: false, videoFormat: "mp4" } as Project;
     expect(projectModelSwitch(project, profile.name).duration).toBe(-1);
-    expect(projectModelSwitch({ ...project, duration: 7 }, profile.name).duration).toBe(7);
+    expect(projectModelSwitch({ ...project, duration: 7 }, profile.name).duration).toBe(8);
   });
 });
 
@@ -93,8 +93,8 @@ describe("Agent and quick requests use the same explicit declaration", () => {
     expect(quickPlanInput("Exact prompt", { ...options(profile.name), aspectRatio: "自适应" }, [imageAttachment(1), imageAttachment(2)]).settings?.mode).toBe("first-last-frame");
     activate(video({ modes: ["image-to-video"] }));
     expect(quickPlanInput("Exact prompt", { ...options(profile.name), aspectRatio: "自适应" }, [imageAttachment(1)]).settings?.mode).toBe("image-to-video");
-    expect(() => quickPlanInput("Exact prompt", options(profile.name), [])).toThrow("不支持此次快捷生成模式");
-    expect(() => quickPlanInput("Exact prompt", { ...options(profile.name), aspectRatio: "自适应" }, [imageAttachment(1), imageAttachment(2)])).toThrow("不支持此次快捷生成模式");
+    expect(() => quickPlanInput("Exact prompt", options(profile.name), [])).toThrow("所选模型不支持当前参考素材组合");
+    expect(() => quickPlanInput("Exact prompt", { ...options(profile.name), aspectRatio: "自适应" }, [imageAttachment(1), imageAttachment(2)])).toThrow("所选模型不支持当前参考素材组合");
   });
 
   it("accepts official -1 only when explicitly selected and rejects absent sparse values", () => {

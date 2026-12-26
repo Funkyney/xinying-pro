@@ -7,6 +7,15 @@ export const SEEDANCE_25_EDITIONS = [
   { label: "海外版", modelName: "Seedance 2.5 全能参考(海外版)" },
 ] as const;
 export type GenerationModelControl = "smartBalance" | "promptOptimizer" | "audioEnabled" | "autoPortraitAudit";
+export interface GenerationParameterDefaults {
+  aspectRatio?: string;
+  /** The explicit default when the first-frame aspect menu applies. */
+  imageAspectRatio?: string;
+  duration?: number;
+  resolution?: string;
+  videoFormat?: VideoFormat;
+  draftMode?: boolean;
+}
 
 export interface XinyingModelProfile {
   name: string;
@@ -34,11 +43,15 @@ export interface XinyingModelProfile {
   imageAspectRatios?: string[];
   promptRequired?: boolean;
   autoPortraitAuditSupported?: boolean;
+  /** Verified local request support, not only a model-side display hint. */
+  draftModeSupported?: boolean;
   parameterSupport?: { aspect: boolean; resolution: boolean; duration: boolean; videoFormat?: boolean };
   localReferenceIssue?: string;
   imageConstraints?: ImageGenerationConstraints;
   /** Only explicitly declared defaults; never applies itself to a saved draft. */
   controlDefaults?: Partial<Record<GenerationModelControl, boolean>>;
+  /** Official scalar defaults, not inferred menu choices or historical edits. */
+  generationDefaults?: GenerationParameterDefaults;
   /** false means this channel can confirm only the declared default. */
   controlSupport?: Partial<Record<GenerationModelControl, boolean>>;
   minDuration: number;
@@ -91,6 +104,7 @@ const SEEDANCE_25_PROFILE: XinyingModelProfile = {
   maxDuration: 30,
   audioSupported: true,
   networkSearchSupported: true,
+  draftModeSupported: true,
   videoFormats: ["mp4", "mov"],
   materialLimits: {
     maxTotal: 50,
@@ -116,6 +130,7 @@ export const XINYING_MODEL_PROFILES: XinyingModelProfile[] = [
     maxDuration: 15,
     audioSupported: true,
     networkSearchSupported: true,
+    draftModeSupported: true,
     videoFormats: ["mp4"],
     materialLimits: {
       maxTotal: 15,
@@ -187,6 +202,25 @@ export function validDynamicModelProfile(value: unknown): value is XinyingModelP
     && Object.keys(v).every(key => ["smartBalance", "promptOptimizer", "audioEnabled", "autoPortraitAudit"].includes(key)) && Object.values(v).every(item => typeof item === "boolean");
   const boundedText = (v: unknown, limit = 256) => typeof v === "string" && v.length > 0 && v.length <= limit && !/[\u0000-\u001f]/.test(v);
   const supported = p.parameterSupport;
+  const generationDefaults = (): boolean => {
+    const defaults = p.generationDefaults;
+    if (defaults === undefined) return true;
+    if (!defaults || typeof defaults !== "object" || Array.isArray(defaults)
+      || ![Object.prototype, null].includes(Object.getPrototypeOf(defaults))) return false;
+    return Object.entries(defaults).every(([key, item]) => {
+      if (key === "aspectRatio") return supported?.aspect !== false && boundedText(item) && p.aspectRatios.includes(item as string);
+      if (key === "imageAspectRatio") return p.outputKind === "video" && supported?.aspect !== false && boundedText(item)
+        && p.modes.some(mode => mode === "image-to-video" || mode === "first-last-frame") && (p.imageAspectRatios ?? p.aspectRatios).includes(item as string);
+      if (key === "resolution") return supported?.resolution !== false && boundedText(item) && p.resolutions.includes(item as string);
+      if (key === "duration") return p.outputKind === "video" && supported?.duration !== false && Number.isSafeInteger(item) && modelDurationValues(p).includes(item as number);
+      // A fixed official format is useful even when it is not a selectable
+      // request field. The unchanged videoFormats menu still bounds it.
+      if (key === "videoFormat") return p.outputKind === "video" && (item === "mp4" || item === "mov") && p.videoFormats.includes(item);
+      if (key === "draftMode") return typeof item === "boolean" && typeof p.draftModeSupported === "boolean"
+        && (!item || p.outputKind === "video" && p.draftModeSupported);
+      return false;
+    });
+  };
   return typeof p.name === "string" && p.name === p.name.trim() && p.name.length > 0 && p.name.length <= 256 && !/[\u0000-\u001f]/.test(p.name)
     && ["image", "video"].includes(p.outputKind ?? "") && typeof p.shortName === "string" && p.shortName.length <= 256
     && typeof p.description === "string" && p.description.length <= 1024 && Array.isArray(p.modes) && p.modes.length > 0 && p.modes.length <= 5 && p.modes.every(mode => modes.has(mode))
@@ -203,6 +237,7 @@ export function validDynamicModelProfile(value: unknown): value is XinyingModelP
     && (p.catalogCategory === undefined || boundedText(p.catalogCategory)) && (p.localReferenceIssue === undefined || boundedText(p.localReferenceIssue, 1024))
     && (p.promptRequired === undefined || typeof p.promptRequired === "boolean")
     && (p.autoPortraitAuditSupported === undefined || typeof p.autoPortraitAuditSupported === "boolean")
+    && (p.draftModeSupported === undefined || typeof p.draftModeSupported === "boolean" && (p.outputKind === "video" || !p.draftModeSupported))
     && (p.imageConstraints === undefined || validImageConstraints(p.imageConstraints, supported))
     && (p.controlDefaults === undefined || controls(p.controlDefaults)) && (p.controlSupport === undefined || controls(p.controlSupport))
     && (supported === undefined || supported && typeof supported === "object" && !Array.isArray(supported)
@@ -215,7 +250,8 @@ export function validDynamicModelProfile(value: unknown): value is XinyingModelP
     && ["maxTotal", "image", "video", "audio", "maxVideoDurationSeconds", "maxAudioDurationSeconds"].every(key => Object.hasOwn(p.materialLimits, key))
     && (p.imageBackgrounds === undefined || Array.isArray(p.imageBackgrounds) && p.imageBackgrounds.every(x => x === "auto" || x === "opaque" || x === "transparent"))
     && (p.imageOutputFormats === undefined || p.outputKind === "image" && strings(p.imageOutputFormats, 2) && p.imageOutputFormats.every(x => x === "png" || x === "gif"))
-    && (p.defaultImageOutputFormat === undefined || Boolean(p.imageOutputFormats?.some(format => format === p.defaultImageOutputFormat)));
+    && (p.defaultImageOutputFormat === undefined || Boolean(p.imageOutputFormats?.some(format => format === p.defaultImageOutputFormat)))
+    && generationDefaults();
 }
 /** Per-process active scope only. Official projections can shadow same-name
  * presets without mutating the original constants, defaults or saved drafts. */

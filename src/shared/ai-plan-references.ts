@@ -21,10 +21,22 @@ export function pendingPlanReferenceReview(plan: AiGenerationPlan | null, input:
   if (!plan) return undefined;
   const baseline = planReferenceBaseline(plan);
   if (!planMaterialOrderChanged(baseline, input) || !/[@＠]/.test(baseline.manifest.prompt) || !/[@＠]/.test(input.prompt)) return undefined;
-  // Only an exact, mechanically verified remap is self-evident. A save, an AI
-  // rewrite, or a changed filename alone is never evidence of human review.
+  // An exact, mechanically verified remap is self-evident. A save, an AI
+  // claim of approval, or a changed filename alone is not human review.
   const sync = previewPlanReferenceSync(baseline, { ...input, prompt: baseline.manifest.prompt });
   if (sync.status === "ready" && input.prompt === sync.prompt) return undefined;
+  // Removing an unused tail, or dropping its references while rewriting the
+  // prose, need not change any surviving label's source. Validate the CURRENT
+  // references against BOTH snapshots; "unchanged" proves each still names
+  // the same exact identity. This exception only retains existing sources:
+  // added/replaced materials are not made safe merely by omitting their tags.
+  // Renumbering, duplicates, unknown kinds and ambiguous syntax stay blocked.
+  // This is an identity proof, never an acknowledgement manufactured by AI.
+  const previousSources = new Set(baseline.manifest.materials.map(identity));
+  if (input.materials.every(material => previousSources.has(identity(material)))) {
+    const preserved = previewPlanReferenceSync({ ...baseline, manifest: { ...baseline.manifest, prompt: input.prompt } }, input);
+    if (preserved.status === "unchanged") return undefined;
+  }
   return { prompt: baseline.manifest.prompt, materials: baseline.manifest.materials, materialLabels: baseline.materialLabels };
 }
 export const planMaterialOrderChanged = (plan: AiGenerationPlan, input: AiGenerationPlanInput): boolean =>

@@ -11,7 +11,10 @@ import { AiStore } from "../src/main/ai/store";
 import { AiWorkspaceService } from "../src/main/ai/workspace";
 import { AiGenerationPlanService } from "../src/main/ai/generation-plan";
 import { generationOptions, modelGenerationControlDefaults, modelImageAuditDefault, nativeImageAuditEnabled, resolveGenerationOptionsForOutput, usesDirectImageReferences } from "../src/shared/generation-options";
-import { projectModelSwitch } from "../src/shared/project-draft";
+import { projectGenerationSettings, projectModelSwitch, resolveProjectDraft } from "../src/shared/project-draft";
+import { adaptGenerationModelMaterialRoles, adaptGenerationModelSettings } from "../src/shared/generation-model-switch";
+import { generationModelAdaptationNote } from "../src/renderer/generation-model-adaptation-note";
+import { mediaKindFromMime } from "../src/shared/media";
 import { modelProfile, replaceDynamicModelProfiles, XINYING_MODEL_PROFILES, type XinyingModelProfile } from "../src/shared/model-profiles";
 import type { Project } from "../src/shared/contracts";
 import type { AiGenerationPlanInput } from "../src/shared/ai-contracts";
@@ -21,7 +24,7 @@ const targetUrl = `https://blueaivideo.com/agentlab?projectId=${target.projectId
 const profile = (patch: Partial<XinyingModelProfile> = {}): XinyingModelProfile => ({
   ...structuredClone(XINYING_MODEL_PROFILES[0]), name: modelName, shortName: "HappyWan", outputKind: "video",
   modes: ["text-to-video", "reference-to-video"], aspectRatios: ["16:9"], resolutions: ["720p"], videoFormats: ["mp4"],
-  minDuration: 4, maxDuration: 4, durations: [4], adaptiveDuration: false, audioSupported: false, networkSearchSupported: false,
+  minDuration: 4, maxDuration: 4, durations: [4], adaptiveDuration: false, audioSupported: false, networkSearchSupported: false, draftModeSupported: false,
   materialLimits: { maxTotal: 4, image: 4, video: 0, audio: 0, maxVideoDurationSeconds: 0, maxAudioDurationSeconds: 0 },
   officialModelVariant: "happywan-prime:reference2video", autoPortraitAuditSupported: false,
   controlDefaults: { autoPortraitAudit: false }, controlSupport: { autoPortraitAudit: false }, ...patch,
@@ -145,18 +148,23 @@ function selectedNode(predicate: (node: ts.Node) => boolean): ts.Node {
   walk(appTree); expect(matches).toHaveLength(1); return matches[0];
 }
 const chooser = selectedNode(node => ts.isVariableDeclaration(node) && node.name.getText(appTree) === "chooseModel");
-const reuse = selectedNode(node => ts.isCallExpression(node) && node.expression.getText(appTree) === "setReuseDraft"
-  && node.getText(appTree).includes("modelGenerationControlDefaults"));
+const reuse = selectedNode(node => ts.isArrowFunction(node) && ts.isBlock(node.body)
+  && node.body.statements[0]?.getText(appTree).startsWith("if (!reuseDraft || reuseDraft.modelName") === true);
 const chooseDraft = (value: Project, selected: string) => {
   let next = value;
   vm.runInNewContext(compiled(`const ${chooser.getText(appTree)}; chooseModel(selected);`), { selected, project: value,
-    modelProfile, generationOptions, modelGenerationControlDefaults, setDraft: (change: (current: Project) => Project) => { next = change(next); } });
+    draft: value, modelSwitching: false, modelMaterialKinds: [], materialOrder: [], referencesById: new Map(),
+    adaptGenerationModelSettings, adaptGenerationModelMaterialRoles, generationModelAdaptationNote, projectGenerationSettings, resolveProjectDraft,
+    setPreview: vi.fn(), setModelSwitchNote: vi.fn(),
+    setDraft: (change: (current: Project) => Project) => { next = change(next); } });
   return next;
 };
 const chooseReuse = (value: Project | null, selected: string, imageReuse = false) => {
   let next = value;
-  vm.runInNewContext(compiled(reuse.getText(appTree)), { event: { target: { value: selected } }, profile: modelProfile(selected), imageReuse,
-    generationOptions, modelGenerationControlDefaults, setReuseDraft: (change: (current: Project | null) => Project | null) => { next = change(next); } });
+  vm.runInNewContext(compiled(`const select = ${reuse.getText(appTree)}; select({ target: { value: selected } });`), {
+    selected, reuseDraft: value, imageReuse, viewerPortraits: [], viewerReferences: [], viewer: { parameters: { platformUrl: targetUrl } },
+    adaptGenerationModelSettings, generationModelAdaptationNote, mediaKindFromMime, setReuseModelNote: vi.fn(),
+    setReuseDraft: (change: Project | null) => { next = change; } });
   return next;
 };
 
@@ -175,18 +183,22 @@ describe("the actual workbench and re-edit model-selection handlers", () => {
   it.each(["workbench", "reuse"] as const)("isolates every old-model switch in %s while retaining content and declared defaults", route => {
     const choose = route === "workbench" ? chooseDraft : chooseReuse, base = currentProject(controlsOn), before = structuredClone(base);
     expect(choose(base, modelName)).toMatchObject({ ...controlsOff, prompt: base.prompt, duration: base.duration });
-    activate(profile({ controlDefaults: { autoPortraitAudit: false, promptOptimizer: true, smartBalance: true, audioEnabled: true } }));
-    expect(choose(base, modelName)).toMatchObject({ ...controlsOff, promptOptimizer: true, smartBalance: true, audioEnabled: true });
+    activate(profile({ audioSupported: true, controlSupport: { audioEnabled: true, promptOptimizer: true, smartBalance: true },
+      controlDefaults: { autoPortraitAudit: false, promptOptimizer: true, smartBalance: true, audioEnabled: true } }));
+    expect(choose({ ...base, draftMode: false }, modelName)).toMatchObject({ ...controlsOff, promptOptimizer: true, smartBalance: true, audioEnabled: true });
     expect(base).toEqual(before);
   });
   it("uses destination controls in the image-only reuse branch too", () => {
-    expect(chooseReuse(currentProject(controlsOn), modelName, true)).toMatchObject(controlsOff);
+    const name = "Synthetic image target";
+    activate(profile({ name, outputKind: "image", modes: ["image-generation"], controlDefaults: {}, autoPortraitAuditSupported: false }));
+    expect(chooseReuse(currentProject(controlsOn), name, true)).toMatchObject({ ...controlsOff, modelName: name, mode: "image-generation" });
   });
   it("isolates project-model switching from old switches and follows declared defaults", () => {
     const base = currentProject(controlsOn);
     expect(projectModelSwitch(base, modelName)).toMatchObject(controlsOff);
-    activate(profile({ controlDefaults: { autoPortraitAudit: false, promptOptimizer: true, smartBalance: true, audioEnabled: true } }));
-    expect(projectModelSwitch(base, modelName)).toMatchObject({ ...controlsOff, promptOptimizer: true, smartBalance: true, audioEnabled: true });
+    activate(profile({ audioSupported: true, controlSupport: { audioEnabled: true, promptOptimizer: true, smartBalance: true },
+      controlDefaults: { autoPortraitAudit: false, promptOptimizer: true, smartBalance: true, audioEnabled: true } }));
+    expect(projectModelSwitch({ ...base, draftMode: false }, modelName)).toMatchObject({ ...controlsOff, promptOptimizer: true, smartBalance: true, audioEnabled: true });
     expect(projectModelSwitch(base, base.modelName)).toEqual({ modelName: base.modelName });
   });
 });
@@ -216,13 +228,16 @@ describe("actual Agent save: audit choices belong to the selected model", () => 
     expect(core.getProject(projectId)).toEqual(base); expect(request).toEqual(before); expect(core.listJobs()).toEqual([]);
   });
   it.each([true, false])("does not silently replace an explicit same-model audit=%s when Agent later omits it", autoPortraitAudit => {
+    core.updateProject(projectId, { modelName });
+    const before = core.getProject(projectId);
     const first = plans.save(conversationId, input({ autoPortraitAudit }), 0);
     const next = plans.save(conversationId, { ...input(), prompt: "Only the prompt changed" }, first.revision);
     expect(next.manifest.settings?.autoPortraitAudit).toBe(autoPortraitAudit);
-    expect(core.getProject(projectId).autoPortraitAudit).toBe(true); expect(core.listJobs()).toEqual([]);
+    expect(core.getProject(projectId)).toEqual(before); expect(core.listJobs()).toEqual([]);
   });
   it.each(modelControlFields)("keeps a saved same-model %s=true on subsequent omitted-field edits instead of using the workbench", field => {
     if (field === "draftMode") activate(profile({ resolutions: ["480p", "720p"] }));
+    core.updateProject(projectId, { modelName });
     const first = plans.save(conversationId, input({ [field]: true, ...(field === "draftMode" ? { resolution: "480p" } : {}) }), 0);
     const next = plans.save(conversationId, { ...input({ [field]: undefined, ...(field === "draftMode" ? { resolution: "480p" } : {}) }), prompt: "Only the prompt changed" }, first.revision);
     expect(next.manifest.settings?.[field]).toBe(true);

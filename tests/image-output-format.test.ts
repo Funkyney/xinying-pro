@@ -62,12 +62,14 @@ describe("independent image output format, never a video output alias", () => {
     core.updateProject(project.id, { imageOutputFormat: "default" });
     expect(core.getProject(project.id).imageOutputFormat).toBe("default");
   });
-  it("does not silently replace unsupported formats, or combine transparent background with GIF", () => {
+  it("rejects incompatible direct updates but adapts formats on an explicit model selection", () => {
     const project = core.createProject(image), before = core.getProject(project.id);
     expect(() => core.updateProject(project.id, { imageBackground: "transparent" })).toThrow("仅支持 PNG");
     expect(() => core.updateProject(project.id, { modelName: "Seedream 5.5" })).toThrow("不支持此输出格式");
     expect(core.getProject(project.id)).toEqual(before);
-    const selection = projectModelSwitch(before, "Seedream 5.5"); expect(selection.imageOutputFormat).toBe("gif");
+    const selection = projectModelSwitch(before, "Seedream 5.5"); expect(selection.imageOutputFormat).toBe("default");
+    expect(selection).toMatchObject({ modelName: "Seedream 5.5" });
+    expect(core.getProject(project.id)).toEqual(before);
     expect(core.updateProject(project.id, { modelName: "Seedream 5.5", imageOutputFormat: "default" }).imageOutputFormat).toBe("default");
   });
   it("freezes and recovers independent image format without borrowing a changed workbench", () => {

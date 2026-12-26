@@ -422,6 +422,17 @@ describe("AI approved plan → shared director executor (fixtures only, zero net
     expect((await runs.request(conversationId, old.plan.revision)).id).toBe(old.submission.id);
     expect(confirm).not.toHaveBeenCalled(); expect(core.getJob(old.job.id)).toEqual(old.job);
   });
+  it("persists concrete not-ready preview reasons for both the AI result and execution card without submitting", async () => {
+    const plan = proposal({ prompt: "@图2 不存在的参考图", count: 1, materials: [{ kind: "file", path: file("one-reference.png") }] });
+    const initial = runs.start(conversationId, plan.revision, true);
+    const result = await runs.wait(initial.id);
+    expect(result).toMatchObject({ status: "failed", stage: "preparing", successBoundary: null, generationJobIds: [], authorizationJobIds: [] });
+    expect(result.error).toContain("DIRECTOR_NOT_READY · 导演任务尚未达到提交条件");
+    expect(result.error).toContain("提示词引用了不存在的编号：@图2");
+    expect(store.submission(initial.id).submission.error).toBe(result.error);
+    expect(events.some(event => event.error === result.error)).toBe(true);
+    expect(core.listJobs()).toHaveLength(0); expect(fetch).not.toHaveBeenCalled();
+  });
   it("permits a new batch in another creative conversation despite a stale pending task in the same project", async () => {
     const old = await terminalRejectedBatch(), other = store.create(projectId).conversation.id;
     const plan = plans.save(other, { prompt: "另一创作对话的新请求", count: 1, materials: [], settings: { mode: "text-to-video" } }, 0);

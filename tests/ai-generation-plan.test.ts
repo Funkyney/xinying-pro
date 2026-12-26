@@ -8,7 +8,8 @@ import { createAppPaths } from "../src/core/paths";
 import { AiStore } from "../src/main/ai/store";
 import { AiWorkspaceService } from "../src/main/ai/workspace";
 import { AiGenerationPlanService, generationContextForModel } from "../src/main/ai/generation-plan";
-import { modelProfile, XINYING_MODEL_PROFILES } from "../src/shared/model-profiles";
+import { modelProfile, replaceDynamicModelProfiles, XINYING_MODEL_PROFILES } from "../src/shared/model-profiles";
+import { inspectGenerationModelCatalog } from "../src/main/official-mcp/generation-model-adapter";
 import { AiSkillManager } from "../src/main/ai/skills";
 import { AiToolServer, AI_FILE_TOOLS, AI_PLAN_TOOLS } from "../src/main/ai/tool-server";
 import { parseMaterialKey } from "../src/shared/material-order";
@@ -21,6 +22,17 @@ describe("AI generation plan → existing workbench (local fixtures, no platform
   const codec = { available: () => false, encrypt: (text: string) => text, decrypt: (text: string) => text };
   const file = (name: string, text = name) => { const target = path.join(content, name); fs.writeFileSync(target, text); return target; };
   const proposal = (patch: Partial<AiGenerationPlanInput> = {}): AiGenerationPlanInput => ({ prompt: "  @图1 保留原文\n@图2 第二张\n", count: 3, materials: [{ kind: "file", path: file("second.png") }, { kind: "file", path: file("first.png") }], ...patch });
+  const klingProposal = (): AiGenerationPlanInput => {
+    const fixture = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "fixtures/official-generation-model-update-20261223.json"), "utf8"));
+    const model = fixture.models.find((item: { model_variant: string }) => item.model_variant === "kling-v4-5-preview:img2video");
+    const entry = inspectGenerationModelCatalog([model], fixture.createDocument)[0];
+    expect(entry.status).toBe("compatible"); expect(entry.profile).toBeDefined();
+    replaceDynamicModelProfiles("a".repeat(64), [entry.profile!], { projectId: "remote-project", sessionId: "official-session" });
+    const value = proposal();
+    return { ...value, materials: value.materials.map((item, index) => ({ ...item, role: index === 0 ? "first-frame" : "last-frame" })),
+      settings: { modelName: entry.profile!.name, mode: "first-last-frame", aspectRatio: "自适应", duration: 5, resolution: "1080p",
+        audioEnabled: false, autoPortraitAudit: false, promptOptimizer: false, smartBalance: false, draftMode: false, networkEnabled: false, videoFormat: "mp4" } };
+  };
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), "xinying-ai-plan-")); content = path.join(root, "创作资料"); fs.mkdirSync(content);
     const paths = createAppPaths(path.join(root, "pro-data")); db = new XinyingDatabase(paths.databasePath); core = new XinyingService(db, paths);
@@ -31,7 +43,7 @@ describe("AI generation plan → existing workbench (local fixtures, no platform
     plans = new AiGenerationPlanService(store, workspace, core);
   });
   afterEach(() => {
-    vi.restoreAllMocks(); db.close();
+    vi.restoreAllMocks(); replaceDynamicModelProfiles(null, []); db.close();
     if (path.dirname(root) === os.tmpdir() && path.basename(root).startsWith("xinying-ai-plan-")) fs.rmSync(root, { recursive: true, force: true });
   });
   it("saves exact prompt/order/count and distinct local, catalog, remote and official session IDs without mutating a project", () => {
@@ -69,6 +81,26 @@ describe("AI generation plan → existing workbench (local fixtures, no platform
     const synced = first.manifest.prompt.replace("@图1", "@TEMP").replace("@图2", "@图1").replace("@TEMP", "@图2");
     const third = plans.save(conversationId, { count: input.count, materials: input.materials, settings: input.settings, prompt: synced }, 2);
     expect(third.referenceReview).toBeUndefined();
+  });
+  it("keeps a single surviving first image usable when its label/source did not change", () => {
+    const first = plans.save(conversationId, klingProposal(), 0);
+    const saved = plans.save(conversationId, { prompt: "仅使用 @图1 作为首帧，镜头缓慢推进。", count: 1,
+      materials: [{ ...first.manifest.materials[0], role: "first-frame" }], settings: { ...first.manifest.settings, mode: "image-to-video" } }, first.revision, true);
+    expect(saved.materialLabels).toEqual(["@图1"]); expect(saved.referenceReview).toBeUndefined();
+    expect(saved.manifest.settings?.mode).toBe("image-to-video");
+    expect(plans.assertCurrent(conversationId, saved.revision)).toEqual(saved);
+    expect(new AiStore(db, codec).generationPlan(conversationId)?.referenceReview).toBeUndefined();
+    expect(core.listJobs()).toEqual([]); expect(core.listReferences(projectId)).toEqual([]);
+  });
+  it("requires current-version review when @图1 now points to the old second image", () => {
+    const first = plans.save(conversationId, klingProposal(), 0);
+    const saved = plans.save(conversationId, { prompt: "仅使用 @图1 作为首帧", count: 1,
+      materials: [{ ...first.manifest.materials[1], role: "first-frame" }], settings: { ...first.manifest.settings, mode: "image-to-video" } }, first.revision, true);
+    expect(saved.referenceReview).toBeDefined(); expect(() => plans.assertCurrent(conversationId, saved.revision)).toThrow("引用");
+    expect(() => plans.confirmReferences(conversationId, first.revision)).toThrow("变化");
+    const confirmed = plans.confirmReferences(conversationId, saved.revision);
+    expect(confirmed.referenceReview).toBeUndefined(); expect(plans.assertCurrent(conversationId, confirmed.revision)).toEqual(confirmed);
+    expect(core.listJobs()).toEqual([]);
   });
   it("tells the model the local draft name is not the official project name without changing its target", () => {
     const before = core.getProject(projectId), context = plans.context(conversationId);
@@ -252,9 +284,14 @@ describe("AI generation plan → existing workbench (local fixtures, no platform
   it("keeps the official automatic image audit while retaining person-video authorization and model validation", () => {
     const input = proposal({ materials: [{ kind: "file", path: file("person.png"), role: "character", containsPerson: true }, { kind: "file", path: file("person.mp4"), containsPerson: true }] });
     const plan = plans.save(conversationId, input, 0); expect(plan.authorizationCount).toBe(1);
-    expect(() => plans.save(conversationId, proposal({ settings: { modelName: "Seedance 2.0 全能参考", duration: 30 } }), 1)).toThrow("时长范围");
-    expect(store.generationPlan(conversationId)).toEqual(plan);
-    const conservative = plans.save(conversationId, proposal({ materials: [{ kind: "file", path: file("unknown.mp4") }] }), 1);
+    const previous = structuredClone(plan);
+    const switched = plans.save(conversationId, proposal({ settings: { modelName: "Seedance 2.0 全能参考", duration: 30 } }), plan.revision);
+    expect(switched.manifest.settings).toMatchObject({ modelName: "Seedance 2.0 全能参考", duration: 15, autoPortraitAudit: true });
+    expect(plan).toEqual(previous); expect(switched.authorizationCount).toBe(0);
+    expect(() => plans.save(conversationId, proposal({ settings: { modelName: "Seedance 2.0 全能参考", duration: 30 } }), switched.revision)).toThrow("时长范围");
+    expect(store.generationPlan(conversationId)).toEqual(switched);
+    const conservative = plans.save(conversationId, proposal({ materials: [{ kind: "file", path: file("unknown.mp4") }] }), switched.revision);
+    expect(conservative.authorizationCount).toBe(1); expect(conservative.manifest.settings?.autoPortraitAudit).toBe(true);
     expect(conservative.manifest.materials[0]).toMatchObject({ authorizeAsPortrait: true });
     expect((conservative.manifest.materials[0] as any).containsPerson).toBeUndefined();
     expect(core.mediaAnalysisCache([file("unknown.mp4")])[0].containsPerson).toBeNull();
@@ -305,7 +342,13 @@ describe("AI generation plan → existing workbench (local fixtures, no platform
       expect(received.project).toEqual({ id: full.project.id, ...projectDraft(full.project) });
       expect(received.project.prompt).toBe(workbenchPrompt); expect(received.project.description).toBe("项目说明原文");
       expect(received.plan.manifest.prompt).toBe(proposalPrompt); expect(received.plan.manifest.materials).toEqual(initial.manifest.materials);
-      expect(received.target).toEqual(initial.target); expect(received.planRevision).toBe(1); expect(received.notes).toEqual(full.notes);
+      expect(received.target).toEqual(initial.target); expect(received.planRevision).toBe(1);
+      expect(received.notes.slice(0, full.notes.length)).toEqual(full.notes); expect(received.notes).toHaveLength(full.notes.length + 1);
+      expect(received.notes.at(-1)).toBe(received.nextAction);
+      expect(received.referenceReview).toMatchObject({ required: false, revision: 1, agentMayConfirm: false });
+      expect(received.referenceReadiness).toMatchObject({ scope: "local-plan-reference-review-only", ready: true, blockers: [],
+        completeSubmissionPreflight: false, submissionApproved: false, officialAcceptanceVerified: false });
+      expect(received.nextStep).toMatchObject({ action: "keep-local-plan-or-open-workbench", actor: "user", tool: null, revision: 1 });
       expect(Buffer.byteLength(result.content[0].text)).toBeLessThan(Buffer.byteLength(JSON.stringify(full)) * 0.75);
       expect(plans.context(conversationId, true)).toEqual(before); expect(store.generationPlan(conversationId)).toEqual(initial);
       expect(core.getProject(projectId)).toEqual(before.project); expect(core.listJobs()).toEqual([]);

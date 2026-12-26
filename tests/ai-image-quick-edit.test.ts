@@ -62,7 +62,7 @@ it("shows a compact explicit original-image editor without uploading, changing c
   await input("图片修改要求", "衣服改为黑色西装，其他不变"); await input("改图模型", "Nanobanana 2.1 稳定版");
   await act(async () => { button("生成修改版").click(); button("生成修改版")?.click(); });
   expect(api.quickEditChatImage).toHaveBeenCalledOnce(); expect(api.quickEditChatImage.mock.calls[0]).toEqual(["chat", "submission", "job:original",
-    { requestId: expect.any(String), prompt: "衣服改为黑色西装，其他不变", modelName: "Nanobanana 2.1 稳定版", aspectRatio: "1:1", resolution: "2K" }]);
+    { requestId: expect.any(String), prompt: "衣服改为黑色西装，其他不变", modelName: "Nanobanana 2.1 稳定版", aspectRatio: "1:1", resolution: "2K", imageOutputFormat: "default" }]);
   expect(host.textContent).toContain("已提交"); expect(button("开始新的改图")).toBeTruthy();
 });
 it("keeps one durable request after IPC failure and checks the original instead of resubmitting", async () => {
@@ -87,11 +87,19 @@ it("preserves prompt, selected model and request across closing/reopening withou
   expect(localStorage.getItem(Object.keys(localStorage).find(key => key.startsWith("xinying:chat-image-quick-edit:"))!)).toBe(before);
   expect(localStorage.getItem("xinying:result-image-edit:v1:job:original")).toBe("original independent editor draft"); expect(api.quickEditChatImage).not.toHaveBeenCalled();
 });
-it("never silently replaces incompatible resolution when switching models", async () => {
+it("adapts incompatible resolution only on an explicit new-model selection without changing the prompt or durable request", async () => {
   await mount(); await input("改图模型", "Nanobanana 2.1 稳定版"); await input("改图分辨率", "4K"); await input("图片修改要求", "西装");
+  const key = Object.keys(localStorage).find(key => key.startsWith("xinying:chat-image-quick-edit:"))!;
+  const before = JSON.parse(localStorage.getItem(key)!);
+  await input("改图模型", "Nanobanana 2.1 稳定版");
+  expect(field("改图分辨率").value).toBe("4K"); expect(JSON.parse(localStorage.getItem(key)!)).toEqual(before);
   await input("改图模型", "Seedream 5.5");
-  expect(field("改图分辨率").value).toBe("4K"); expect(button("生成修改版").disabled).toBe(true); expect(host.textContent).toContain("明确选择支持");
-  await input("改图分辨率", "2K"); expect(button("生成修改版").disabled).toBe(false);
+  const adapted = JSON.parse(localStorage.getItem(key)!);
+  expect(field("改图分辨率").value).toBe("2K"); expect(button("生成修改版").disabled).toBe(false);
+  expect(field("图片修改要求").value).toBe("西装"); expect(adapted).toMatchObject({ requestId: before.requestId, prompt: before.prompt, attempted: false, modelName: "Seedream 5.5", resolution: "2K" });
+  expect(Object.keys(adapted).sort()).toEqual(["requestId", "prompt", "modelName", "aspectRatio", "resolution", "attempted", "imageOutputFormat"].sort());
+  expect(host.textContent).toContain("已按新模型适配"); expect(host.textContent).toContain("未提交生成");
+  expect(api.quickEditChatImage).not.toHaveBeenCalled();
 });
 it("does not invent a new request or unlock if the original state cannot be verified", async () => {
   await mount(); await input("图片修改要求", "西装"); api.quickEditChatImage.mockRejectedValue(Error("uncertain"));

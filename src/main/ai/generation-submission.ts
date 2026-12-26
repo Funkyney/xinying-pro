@@ -17,6 +17,7 @@ import { knownOfficialReceiptQuery } from "../../shared/official-receipt-inspect
 import { canRepeatAiGenerationSubmission } from "../../shared/ai-generation-repeat";
 import { usesDirectImageReferences } from "../../shared/generation-options";
 import { portraitReviewRecovery, portraitReviewRecoveryMessage } from "../../shared/portrait-review-recovery";
+import { formatAiGenerationSubmissionError } from "./generation-submission-error";
 
 type ExecutionOptions = Pick<DirectorRunOptions, "ensureAppReady" | "syncPortraits" | "sleep" | "timeoutMs">;
 const pending = new Set(["queued", "submitting", "running", "needs-human", "needs-login"]);
@@ -475,7 +476,7 @@ export class AiGenerationSubmissionService {
       const jobs = this.jobs(submission);
       const authorizationPending = submission.authorizationJobIds.some(id => pending.has(this.core.getJob(id).status));
       this.store.saveSubmission({ ...submission, status: jobs.length || authorizationPending ? "attention" : "failed",
-        error: signal.aborted ? "APP 已停止本次执行；已有任务保留，重启后仅核对回执，不自动重提" : redactAiError(error, [this.store.settings().apiKey]), updatedAt: new Date().toISOString() });
+        error: signal.aborted ? "APP 已停止本次执行；已有任务保留，重启后仅核对回执，不自动重提" : formatAiGenerationSubmissionError(error, [this.store.settings().apiKey]), updatedAt: new Date().toISOString() });
     } finally {
       // Mark the owner inactive BEFORE reconciliation so a timed-out run can
       // never remain displayed as active when no process owns it.

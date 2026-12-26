@@ -9,6 +9,9 @@ import { AI_MODEL, type AiApi, type AiContentSearchPage, type AiConversation, ty
 import type { XinyingApi } from "../src/shared/contracts";
 import { planFixture } from "./ai-generation-plan-fixture";
 import { AI_CHAT_RESULT_MIME } from "../src/shared/ai-chat-references";
+import { adaptGenerationModelMaterialRoles, adaptGenerationModelSettings } from "../src/shared/generation-model-switch";
+import { selectedAiGenerationModel } from "../src/shared/ai-generation-models";
+import { referenceMediaKindForPath } from "../src/shared/reference-formats";
 
 let host: HTMLDivElement; let root: Root; let api: AiApi;
 let records: AiConversationDetail[]; let notify: (event: AiEvent) => void;
@@ -184,13 +187,32 @@ describe("single Agent with human-owned generation model choices", () => {
       const next = { ...initial, revision: revision + 1, manifest: { ...initial.manifest, ...value } };
       records[0].generationPlan = next; return next;
     });
+    const savePreference = api.updateConversation;
+    api.updateConversation = vi.fn(async (id, update) => {
+      const conversation = await savePreference(id, update), saved = records[0].generationPlan!;
+      const kinds = saved.manifest.materials.map(item => item.kind === "file" ? referenceMediaKindForPath(item.path) ?? "unknown" : "unknown");
+      const settings = saved.manifest.settings!;
+      const adapted = adaptGenerationModelSettings(settings, selectedAiGenerationModel(conversation.generationModels!, settings.mode!), {
+        materialKinds: kinds, platformUrl: saved.target.platformUrl,
+      });
+      records[0].generationPlan = { ...saved, revision: saved.revision + 1, generationModelsRevision: conversation.generationModelsRevision,
+        manifest: { ...saved.manifest, settings: adapted.settings, materials: adaptGenerationModelMaterialRoles(saved.manifest.materials, adapted.settings.mode, kinds) } };
+      return conversation;
+    });
     await render();
     act(() => input('[aria-label="生成方案提示词"]', "我的本地方案修改"));
     await choose("视频模型", "Seedance 2.5 全能参考(海外版)");
     expect(api.saveGenerationPlan).toHaveBeenCalledWith("first", expect.objectContaining({ prompt: "我的本地方案修改", settings: expect.objectContaining({ modelName: "Seedance 2.5 全能参考" }) }), 1);
     expect(vi.mocked(api.saveGenerationPlan).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(api.updateConversation).mock.invocationCallOrder[0]);
-    expect(host.textContent).toContain("模型选择已变化");
-    expect(button("确认生成").disabled).toBe(true);
+    expect(api.conversation).toHaveBeenLastCalledWith("first");
+    expect(records[0].generationPlan).toMatchObject({ revision: 3, generationModelsRevision: 2,
+      manifest: { prompt: "我的本地方案修改", materials: initial.manifest.materials,
+        settings: { modelName: "Seedance 2.5 全能参考(海外版)", resolution: "1080p", videoFormat: "mov" } } });
+    expect(host.textContent).not.toContain("模型正在同步为");
+    expect(button("确认生成").disabled).toBe(false);
+    expect(host.querySelector<HTMLTextAreaElement>('[aria-label="生成方案提示词"]')!.value).toBe("我的本地方案修改");
+    expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe(first.draft);
+    expect(api.send).not.toHaveBeenCalled(); expect(api.quickGenerate).not.toHaveBeenCalled();
     await act(async () => button("发送").click());
     expect(api.send).toHaveBeenCalledWith(expect.objectContaining({ expectedGenerationModelsRevision: 2 }));
     expect(api.quickGenerate).not.toHaveBeenCalled();
@@ -224,6 +246,23 @@ describe("single Agent with human-owned generation model choices", () => {
     expect(host.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe(first.draft);
     expect(host.textContent).toContain("模型选择已变化");
     expect(api.send).not.toHaveBeenCalled();
+  });
+  it("keeps the newly saved preference if the follow-up read returns older preferences", async () => {
+    prepare(); await render(); const stale = structuredClone(records[0]);
+    vi.mocked(api.conversation).mockResolvedValueOnce(stale);
+    await choose("生图模型", "MiniMax H3 Image");
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="生图模型"]')!.value).toBe("MiniMax H3 Image");
+    expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe(first.draft);
+    expect(api.send).not.toHaveBeenCalled(); expect(api.quickGenerate).not.toHaveBeenCalled();
+  });
+  it("reports a follow-up read failure without rolling back a committed model or resubmitting", async () => {
+    prepare(); await render(); vi.mocked(api.conversation).mockRejectedValueOnce(Error("本地读取暂时失败"));
+    await choose("生图模型", "MiniMax H3 Image");
+    expect(host.querySelector<HTMLSelectElement>('[aria-label="生图模型"]')!.value).toBe("MiniMax H3 Image");
+    expect(host.textContent).toContain("模型已切换，但方案刷新未完成");
+    expect(host.querySelector<HTMLTextAreaElement>("#ai-director-prompt")!.value).toBe(first.draft);
+    expect(api.updateConversation).toHaveBeenCalledOnce();
+    expect(api.send).not.toHaveBeenCalled(); expect(api.quickGenerate).not.toHaveBeenCalled();
   });
   it("isolates choices per chat and restores them without localStorage quick-mode migration", async () => {
     prepare(); localStorage.setItem("xinying:ai-composer-mode:first", JSON.stringify({ mode: "text-image" })); await render();

@@ -564,14 +564,23 @@ export function AiDirectorPage({ projectId, projectName, projectBinding, sharedT
     if (!detail || busy || attaching || accessChanging.current || conversationManagement.current || composerOperation.current) return;
     const id = detail.conversation.id, navigation = selection.current;
     composerOperation.current = "models"; setModelChanging(true); setError("");
+    let committed = false;
     try {
       // Commit human edits under the old choice first; the new choice must not
       // strand an unsaved material order or prompt behind a stale-model guard.
       if (planDraft.current?.id === id) await planDraft.current.flush();
       if (selection.current !== navigation || currentId.current !== id) return;
       const updated = await window.xinying.ai.updateConversation(id, { generationModels: models, expectedGenerationModelsRevision: detail.conversation.generationModelsRevision ?? 0 });
-      if (currentId.current === id) setDetail(current => current?.conversation.id === id ? { ...current, conversation: { ...current.conversation, generationModels: updated.generationModels, generationModelsRevision: updated.generationModelsRevision } } : current);
-    } catch (cause) { if (currentId.current === id) setError(userFacingError(cause)); }
+      committed = true;
+      if (selection.current !== navigation || currentId.current !== id) return;
+      setDetail(current => current?.conversation.id === id ? { ...current, conversation: { ...current.conversation, generationModels: updated.generationModels, generationModelsRevision: updated.generationModelsRevision } } : current);
+      // The host atomically adapts an existing same-output proposal. Read its
+      // new revision as well as the preference; never leave the right pane on
+      // a stale model lock, or overwrite edits/messages from a newer event.
+      const baseline = detailSnapshot.current;
+      const refreshed = await window.xinying.ai.conversation(id);
+      if (selection.current === navigation && currentId.current === id) setDetail(current => mergeAiConversationRead(current, refreshed, baseline));
+    } catch (cause) { if (currentId.current === id) setError(committed ? `模型已切换，但方案刷新未完成：${userFacingError(cause)}。请重新打开当前对话核对；未提交生成。` : userFacingError(cause)); }
     finally { composerOperation.current = null; setModelChanging(false); }
   };
   const compactContext = async () => {

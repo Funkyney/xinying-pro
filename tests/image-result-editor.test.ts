@@ -34,18 +34,20 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("image-result reference editor with persistent isolated drafts", () => {
-  it("blocks incompatible resolution/background after changing model, keeping the original draft values", async () => {
+  it("automatically adapts resolution/background on explicit model changes without changing content or submitting", async () => {
     await render();
+    const before = saved();
     const select = (label: string, value: string) => { const field = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!; field.value = value; field.dispatchEvent(new Event("change", { bubbles: true })); };
     await act(async () => select("图片模型", "Nanobanana 2.1 稳定版")); await act(async () => select("分辨率", "4K"));
     await act(async () => select("图片模型", "GPT Image 2 稳定版"));
-    expect(saved().input.resolution).toBe("4K"); expect(button("提交生成 2 条").disabled).toBe(true);
-    expect(host.querySelector<HTMLSelectElement>('select[aria-label="分辨率"]')!.selectedOptions[0].disabled).toBe(true);
-    expect(host.textContent).toContain("不支持 4K");
-    await act(async () => select("分辨率", "2K")); expect(button("提交生成 2 条").disabled).toBe(false);
+    expect(saved().input.resolution).toBe("2K"); expect(button("提交生成 2 条").disabled).toBe(false);
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="分辨率"]')!.selectedOptions[0].disabled).toBe(false);
+    expect(host.textContent).toContain("已按新模型适配分辨率");
     await act(async () => select("图片模型", "GPT Image 2.5 Sunburst")); await act(async () => select("图片背景", "transparent"));
-    await act(async () => select("图片模型", "GPT Image 2 稳定版")); expect(button("提交生成 2 条").disabled).toBe(true);
-    expect(saved().input.imageBackground).toBe("transparent"); expect(api.reuse).not.toHaveBeenCalled();
+    await act(async () => select("图片模型", "GPT Image 2 稳定版")); expect(button("提交生成 2 条").disabled).toBe(false);
+    expect(saved().input.imageBackground).toBe("default");
+    expect(saved().input).toMatchObject({ prompt: before.input.prompt, requestId: before.input.requestId, referenceIds: before.input.referenceIds, count: 2 });
+    expect(api.reuse).not.toHaveBeenCalled();
   });
   it("shows the model reference quota and prevents over-limit or wrong-format submissions", async () => {
     vi.mocked(api.importEditReferences).mockResolvedValue(Array.from({ length: 15 }, (_, index) => reference(`new${index}`)));
@@ -132,7 +134,7 @@ describe("image-result reference editor with persistent isolated drafts", () => 
     expect(saved()).toEqual(before); expect(host.querySelector('[role="alert"]')!.textContent).toContain("已取消");
     expect(button("提交生成 2 条").disabled).toBe(false); expect(submitted).not.toHaveBeenCalled();
   });
-  it("persists the explicit transparent background across remount and retains it when an incompatible model is selected", async () => {
+  it("persists a same-model transparent background across remount and adapts it only on an explicit incompatible model selection", async () => {
     await render();
     const select = (label: string, value: string) => { const node = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!; node.value = value; node.dispatchEvent(new Event("change", { bubbles: true })); };
     await act(async () => select("图片模型", "GPT Image 2.5 Sunburst"));
@@ -140,8 +142,8 @@ describe("image-result reference editor with persistent isolated drafts", () => 
     expect(saved().input.imageBackground).toBe("transparent"); const request = saved().input.requestId;
     await remount(); expect(host.querySelector<HTMLSelectElement>('select[aria-label="图片背景"]')!.value).toBe("transparent");
     await act(async () => select("图片模型", "GPT Image 2 稳定版"));
-    expect(host.querySelector<HTMLSelectElement>('select[aria-label="图片背景"]')!.selectedOptions[0].disabled).toBe(true);
-    expect(saved().input.imageBackground).toBe("transparent"); expect(saved().input.requestId).toBe(request); expect(api.reuse).not.toHaveBeenCalled();
+    expect(host.querySelector('select[aria-label="图片背景"]')).toBeNull();
+    expect(saved().input.imageBackground).toBe("default"); expect(saved().input.requestId).toBe(request); expect(api.reuse).not.toHaveBeenCalled();
   });
   it("resolves a lost enqueue reply by reading the stable request rather than resubmitting", async () => {
     await render(); vi.mocked(api.reuse).mockImplementation(async () => {

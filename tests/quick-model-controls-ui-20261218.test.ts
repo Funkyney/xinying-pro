@@ -52,4 +52,23 @@ describe("composer explicit model switching", () => {
     await act(async () => { select.value = raw.model_name; select.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(change).not.toHaveBeenCalled(); expect(value).toEqual(original);
   });
+  it("adapts unsupported image settings while preserving task count, attachment order and person-check evidence without generating", async () => {
+    const ordered = [attachments[0], { ...attachments[0], id: "reference-two", name: "second.png", path: "/not-read/second.png" }];
+    const originalAttachments = structuredClone(ordered);
+    let value: AiComposerModeState = { mode: "reference-image", image: { ...defaultQuickOptions("text-image"), mode: "text-image",
+      modelName: "Nanobanana 2.1 稳定版", resolution: "4K", aspectRatio: "21:9", count: 8, networkEnabled: true, imageBackground: "default" },
+      video: defaultQuickOptions("video") as AiComposerModeState["video"], personChecks: { "retained-video-evidence": true } };
+    const originalVideo = structuredClone(value.video), change = vi.fn((next: AiComposerModeState) => { value = next; });
+    const render = () => act(async () => root.render(h(AiComposerModes, { value, attachments: ordered, disabled: false, onChange: change })));
+    await render();
+    const select = host.querySelector<HTMLSelectElement>('[aria-label="快捷生成模型"]')!;
+    await act(async () => { select.value = "MidJourney V7"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(change).toHaveBeenCalledOnce();
+    expect(value.image).toMatchObject({ modelName: "MidJourney V7", resolution: "1K", aspectRatio: "1:1", count: 8, networkEnabled: false, mode: "text-image" });
+    expect(value.personChecks).toEqual({ "retained-video-evidence": true }); expect(value.video).toEqual(originalVideo);
+    expect(ordered).toEqual(originalAttachments); expect(fetch).not.toHaveBeenCalled();
+    await render();
+    expect(host.textContent).toContain("已按新模型适配"); expect(host.textContent).toContain("未提交生成");
+    expect(host.querySelector(".ai-quick-issue")).toBeNull();
+  });
 });

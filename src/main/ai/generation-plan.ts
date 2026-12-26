@@ -3,7 +3,8 @@ import { z } from "zod";
 import { directorManifestShapeSchema, parseDirectorManifest } from "../../core/director-manifest";
 import type { XinyingService } from "../../core/service";
 import type { AiGenerationContext, AiGenerationMaterialPreview, AiGenerationMaterialPreviewInput, AiGenerationPlan, AiGenerationPlanApplication, AiGenerationTarget } from "../../shared/ai-contracts";
-import type { DirectorManifest, Project } from "../../shared/contracts";
+import type { DirectorManifest, Project, ReferenceMediaKind } from "../../shared/contracts";
+import { adaptGenerationModelMaterialRoles, adaptGenerationModelSettings } from "../../shared/generation-model-switch";
 import { modelGenerationControlDefaults, resolveGenerationOptionsForOutput } from "../../shared/generation-options";
 import { modelAspectRatios, modelProfile, seedance25Edition, generationModelProfiles } from "../../shared/model-profiles";
 import { projectDraft } from "../../shared/project-draft";
@@ -339,10 +340,10 @@ export class AiGenerationPlanService {
   }
   /** Prompt-only/partial saves edit this proposal, not an unrelated workbench.
    * Saved settings are reusable only inside the same human-selected target
-   * revision. An explicit model change resets only model-owned controls;
-   * retained incompatible creative parameters still fail core validation. */
+   * revision. Only an explicit new-model selection adapts incompatible fields;
+   * same-model edits and historical snapshots keep their exact values. */
   private effectiveSaveSettings(project: Project, existing: AiGenerationPlan | null, explicit: AiGenerationPlan["manifest"]["settings"],
-    expectedRevision: number, targetRevision: number): NonNullable<AiGenerationPlan["manifest"]["settings"]> {
+    expectedRevision: number, targetRevision: number, materials: DirectorManifest["materials"]): NonNullable<AiGenerationPlan["manifest"]["settings"]> {
     z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1).parse(expectedRevision);
     if ((existing?.revision ?? 0) !== expectedRevision) throw new Error("生成方案已被修改，请重新加载后再保存，未覆盖新版本");
     const base = projectDraft(project);
@@ -359,9 +360,20 @@ export class AiGenerationPlanService {
         if (saved[field as keyof typeof saved] === undefined) Object.assign(inherited, { [field]: fallback });
       }
     }
-    const output = resolveGenerationOptionsForOutput(inherited, explicit);
+    let requested = { ...inherited, ...defined(explicit) };
+    if (explicit?.modelName && explicit.modelName !== inherited.modelName) {
+      const adapted = adaptGenerationModelSettings({ ...requested, modelName: inherited.modelName }, explicit.modelName,
+        { materialKinds: this.materialKinds(project, materials), platformUrl: project.platformUrl });
+      if (!adapted.supported) throw new AppError("MODEL_SWITCH_MATERIALS_UNSUPPORTED", adapted.blockers.join("；"));
+      requested = adapted.settings;
+    }
+    const output = resolveGenerationOptionsForOutput(inherited, requested);
     if (!output.supported) throw new AppError("IMAGE_VIDEO_OPTION_UNSUPPORTED", output.reason, { field: output.field });
-    return { ...inherited, ...defined(explicit), ...output.options };
+    return { ...requested, ...output.options };
+  }
+  private materialKinds(project: Project, materials: DirectorManifest["materials"]): Array<ReferenceMediaKind | "unknown"> {
+    return materials.map(material => material.kind === "file" ? referenceMediaKindForPath(material.path) ?? "unknown"
+      : this.core.listPlatformPortraits(project.platformWorkspaceId).find(item => item.id === material.portraitId)?.mediaKind ?? "unknown");
   }
   save(conversationId: string, value: unknown, expectedRevision: number, cloud = false): AiGenerationPlan {
     z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1).parse(expectedRevision);
@@ -370,13 +382,22 @@ export class AiGenerationPlanService {
     const existing = this.store.generationPlan(conversationId);
     if ((existing?.revision ?? 0) !== expectedRevision) throw new Error("生成方案已被修改，请重新加载后再保存，未覆盖新版本");
     const conversation = this.store.getConversation(conversationId);
-    const settings = this.effectiveSaveSettings(project, existing, input.settings, expectedRevision, conversation.targetRevision ?? 0);
+    if (conversation.generationModels) {
+      const requestedModel = input.settings?.modelName ?? existing?.manifest.settings?.modelName ?? project.modelName;
+      const requestedProfile = modelProfile(requestedModel);
+      assertAiGenerationModel(conversation.generationModels, requestedProfile ? requestedProfile.outputKind === "image" ? "image-generation" : "text-to-video"
+        : input.settings?.mode ?? existing?.manifest.settings?.mode ?? project.mode, requestedModel);
+    }
+    const settings = this.effectiveSaveSettings(project, existing, input.settings, expectedRevision, conversation.targetRevision ?? 0, input.materials);
     assertPromptlessProcessingTarget(input.prompt, settings, input.materials, project.platformUrl);
     if (conversation.generationModels) assertAiGenerationModel(conversation.generationModels, settings.mode ?? project.mode, settings.modelName ?? project.modelName);
     // Resolve all files through the conversation grant BEFORE core validation
     // can hash them. Cloud analysis and platform upload are separate grants.
     const sources: AiGenerationPlan["sources"] = [];
-    const materials = input.materials.map(material => {
+    const previousModel = existing?.manifest.settings?.modelName ?? project.modelName;
+    const modelSwitched = settings.modelName !== previousModel;
+    const selectedMaterials = modelSwitched ? adaptGenerationModelMaterialRoles(input.materials, settings.mode, this.materialKinds(project, input.materials)) : input.materials;
+    const materials = selectedMaterials.map(material => {
       if (material.kind !== "file") return material;
       const source = this.workspace.generationSource(conversationId, material.path, cloud);
       sources.push(source); return { ...material, path: source.path,
@@ -404,6 +425,12 @@ export class AiGenerationPlanService {
       ...(conversation.generationModels ? { generationModelsRevision: conversation.generationModelsRevision } : {}), sources, materialLabels, authorizationCount: validation.authorizationCount,
       createdAt: existing?.createdAt ?? now, updatedAt: now, appliedAt: null };
     plan.referenceReview = pendingPlanReferenceReview(existing, manifest);
+    if (modelSwitched) {
+      const previous = { ...projectDraft(project), ...existing?.manifest.settings };
+      plan.modelAdaptation = { fromModel: previousModel, toModel: settings.modelName!,
+        changes: Object.entries(settings).filter(([field, value]) => JSON.stringify(value) !== JSON.stringify(previous[field as keyof typeof previous]))
+          .map(([field, to]) => ({ field, from: previous[field as keyof typeof previous], to })) };
+    }
     this.store.saveGenerationPlan(plan, expectedRevision);
     // Retain validated exact-byte checks now, not only at final generation.
     // Unknown remains unknown; an existing positive check cannot be downgraded.
@@ -413,7 +440,13 @@ export class AiGenerationPlanService {
   async saveAsync(conversationId: string, value: unknown, expectedRevision: number, cloud = false, beforeSave: () => void = () => undefined): Promise<AiGenerationPlan> {
     const input = aiGenerationPlanInputSchema.parse(value);
     const conversation = this.store.getConversation(conversationId), project = this.project(conversationId);
-    const settings = this.effectiveSaveSettings(project, this.store.generationPlan(conversationId), input.settings, expectedRevision, conversation.targetRevision ?? 0);
+    if (conversation.generationModels) {
+      const requestedModel = input.settings?.modelName ?? this.store.generationPlan(conversationId)?.manifest.settings?.modelName ?? project.modelName;
+      const requestedProfile = modelProfile(requestedModel);
+      assertAiGenerationModel(conversation.generationModels, requestedProfile ? requestedProfile.outputKind === "image" ? "image-generation" : "text-to-video"
+        : input.settings?.mode ?? this.store.generationPlan(conversationId)?.manifest.settings?.mode ?? project.mode, requestedModel);
+    }
+    const settings = this.effectiveSaveSettings(project, this.store.generationPlan(conversationId), input.settings, expectedRevision, conversation.targetRevision ?? 0, input.materials);
     assertPromptlessProcessingTarget(input.prompt, settings, input.materials, project.platformUrl);
     if (conversation.generationModels) assertAiGenerationModel(conversation.generationModels, settings.mode ?? project.mode, settings.modelName ?? project.modelName);
     const target = this.target(project);

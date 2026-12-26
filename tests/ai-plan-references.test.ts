@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AiGenerationPlanInput } from "../src/shared/ai-contracts";
 import type { DirectorMaterialInput } from "../src/shared/contracts";
-import { planMaterialKind, planMaterialOrderChanged, previewPlanReferenceSync } from "../src/shared/ai-plan-references";
+import { pendingPlanReferenceReview, planMaterialKind, planMaterialOrderChanged, previewPlanReferenceSync } from "../src/shared/ai-plan-references";
 import { assignMediaLabels } from "../src/shared/media";
 import { planFixture } from "./ai-generation-plan-fixture";
 
@@ -12,6 +12,48 @@ const ready = (plan = planFixture(), value = input(plan)) => {
   if (result.status !== "ready") throw Error(result.reason);
   return result;
 };
+
+describe("saved reference identity review", () => {
+  it("does not request review when removing an unreferenced second image leaves @图1 unchanged", () => {
+    const plan = planFixture(); plan.manifest.prompt = "仅以 @图1 为首帧";
+    const value = { ...input(plan), materials: [plan.manifest.materials[0]] };
+    expect(previewPlanReferenceSync(plan, value).status).toBe("unchanged");
+    expect(pendingPlanReferenceReview(plan, value)).toBeUndefined();
+  });
+  it("allows new prose that drops @图2 when every remaining reference still names its exact old source", () => {
+    const plan = planFixture();
+    expect(pendingPlanReferenceReview(plan, { ...input(plan), prompt: "仅用 @图1 作为首帧，保持镜头稳定。", materials: [plan.manifest.materials[0]] })).toBeUndefined();
+  });
+  it("can clear an old pending review with mechanically unchanged current references, not an AI approval flag", () => {
+    const baseline = planFixture(), plan = { ...baseline, revision: 14, referenceReview: {
+      prompt: baseline.manifest.prompt, materials: baseline.manifest.materials, materialLabels: baseline.materialLabels,
+    }, manifest: { ...baseline.manifest, materials: [baseline.manifest.materials[0]], prompt: "仅用 @图1" }, materialLabels: ["@图1"] };
+    expect(pendingPlanReferenceReview(plan, { ...input(plan), prompt: "@图1 仅作首帧，缓慢推进。" })).toBeUndefined();
+  });
+  it("validates image/video/audio numbering independently when unreferenced sources are removed or reordered", () => {
+    const plan = planFixture(); plan.manifest.materials = [file("a.png"), file("a.mp4"), file("a.wav"), file("b.png"), file("c.png")];
+    plan.materialLabels = ["@图1", "@视频1", "@音频1", "@图2", "@图3"]; plan.manifest.prompt = "@图1 @视频1 @音频1 @图2";
+    expect(pendingPlanReferenceReview(plan, { ...input(plan), prompt: "@Image1 与 @Video1 保持一致，@Audio1 作配乐", materials: [plan.manifest.materials[2], plan.manifest.materials[0], plan.manifest.materials[1], plan.manifest.materials[4]] })).toBeUndefined();
+  });
+  it.each(["replacement", "case", "relative", "renumber", "duplicate", "unknown-kind", "old-labels"])("retains review for %s even when new prose mentions only @图1", change => {
+    const plan = planFixture(), value = { ...input(plan), prompt: "@图1 仅作首帧，已核对。", materials: [plan.manifest.materials[0]] };
+    if (change === "renumber") value.materials = [plan.manifest.materials[1]];
+    else if (change === "duplicate") value.materials.push(plan.manifest.materials[0]);
+    else if (change === "unknown-kind") value.materials.push(file("archive.zip"));
+    else if (change === "old-labels") { plan.materialLabels = ["@图2", "@图1"]; }
+    else value.materials = [file(change === "case" ? "C:\\FIXTURE\\second.png" : change === "relative" ? "C:\\fixture\\.\\second.png" : "D:\\replacement\\second.png")];
+    expect(pendingPlanReferenceReview(plan, value)).toBeDefined();
+  });
+  it.each(["@图2", "@图一", "＠图１", "@图1-2", "@Image01"])("does not clear an unresolved review for ambiguous or missing reference %s", prompt => {
+    const plan = planFixture();
+    expect(pendingPlanReferenceReview(plan, { ...input(plan), prompt, materials: [plan.manifest.materials[0]] })).toBeDefined();
+  });
+  it.each(["replace-tail", "append-tail"])("does not extend the unchanged-label exception to an unreferenced %s source", change => {
+    const plan = planFixture();
+    const materials = change === "replace-tail" ? [plan.manifest.materials[0], file("new.png")] : [...plan.manifest.materials, file("new.png")];
+    expect(pendingPlanReferenceReview(plan, { ...input(plan), prompt: "仅使用 @图1", materials })).toBeDefined();
+  });
+});
 
 describe("explicit local generation-plan reference preview", () => {
   it("remaps image aliases without normalizing spelling, prose or whitespace", () => {

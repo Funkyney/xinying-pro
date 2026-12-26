@@ -710,7 +710,10 @@
 .ai-submission-continuation { display: grid !important; gap: 8px; }
 .ai-submission-continuation button { justify-self: start; }
 .ai-plan-actions button { font-size: 12px; padding-inline: 10px; }
-.ai-plan-actions { justify-content: flex-end; position: sticky; bottom: 0; z-index: 1; padding: 12px 0; background: var(--ios27-glass-bg, #ffffffbb); backdrop-filter: blur(20px); border-top: 1px solid var(--ios27-glass-specular-color, #ffffff80); }
+.ai-plan-actions > .ai-plan-reference-review-action { flex: 1 1 100%; min-width: 0; display: grid; gap: 6px; }
+.ai-plan-reference-review-action > small { font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.ai-plan-reference-review-action > button { white-space: normal; min-height: 36px; }
+.ai-plan-actions { justify-content: flex-end; flex-wrap: wrap; position: sticky; bottom: 0; z-index: 1; padding: 12px 0; background: var(--ios27-glass-bg, #ffffffbb); backdrop-filter: blur(20px); border-top: 1px solid var(--ios27-glass-specular-color, #ffffff80); }
 .ai-plan-conflict { padding: 12px 0; line-height: 1.7; border-block: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
 .ai-plan-sidebar > .ai-plan-close { margin-bottom: 14px; font-size: 11px; }
 @media (max-width: 1200px) { .ai-workspace-with-plan { grid-template-columns: minmax(270px, 1fr) minmax(380px, 48%); } .ai-workspace-with-plan .ai-conversations { display: none; } }
