@@ -7,21 +7,25 @@ const { load } = require("js-yaml") as { load(source: string): any };
 const workflow = load(fs.readFileSync(".github/workflows/release.yml", "utf8"));
 
 describe("Verified dual-platform release", () => {
-  it("checks the current 1.0.16 source and release stages before publishing, preserving historical checks through their verified chain", () => {
+  it("checks the current 1.0.17 Windows source and release stages before publishing, preserving historical checks through their verified chain", () => {
     const commands = workflow.jobs.verify.steps.map((step: any) => step.run).filter(Boolean);
-    expect(commands).toContain("node scripts/qa/release-model-switch-version-transition-20261225.mjs --verify");
+    expect(commands).toContain("node scripts/qa/release-resolution-case-version-transition-20261226.mjs --verify");
+    expect(commands).not.toContain("node scripts/qa/release-model-switch-version-transition-20261225.mjs --verify");
+    expect(fs.existsSync("scripts/qa/release-model-switch-version-transition-20261225.mjs")).toBe(true);
     expect(commands).not.toContain("node scripts/qa/release-official-model-update-version-transition-20261224.mjs --verify");
     expect(fs.existsSync("scripts/qa/release-official-model-update-version-transition-20261224.mjs")).toBe(true);
     expect(commands).not.toContain("node scripts/qa/release-video-authorization-legacy-version-transition-20261220.mjs --verify");
     expect(commands).not.toContain("node scripts/qa/release-model-display-name-version-transition-20261220.mjs --verify");
     expect(commands).not.toContain("node scripts/qa/material-detail-transition-20261217.mjs --verify");
-    expect(commands.some((command: string) => command.includes("node scripts/qa/release-model-switch-security-guard-20261225.mjs --audit-file"))).toBe(true);
+    expect(commands.some((command: string) => command.includes("node scripts/qa/release-resolution-case-security-guard-20261226.mjs --audit-file"))).toBe(true);
+    expect(commands.some((command: string) => command.includes("node scripts/qa/release-model-switch-security-guard-20261225.mjs --audit-file"))).toBe(false);
     expect(commands.some((command: string) => command.includes("node scripts/qa/release-video-authorization-legacy-security-guard-20261220.mjs --audit-file"))).toBe(false);
     expect(commands).toContain("npm test");
     expect(commands).toContain("node scripts/media/prepare-downloads.mjs");
     expect(workflow.jobs.release.needs).toContain("verify");
     expect(fs.readFileSync(".gitattributes", "utf8")).toContain("/tests/fixtures/project-entry-workspace-before-20261216.json -text");
-    expect(workflow.jobs.windows.steps.some((step: any) => step.run === "node scripts/verify-model-switch-release-20261225.mjs release/win-unpacked")).toBe(true);
+    expect(workflow.jobs.windows.steps.some((step: any) => step.run === "node scripts/verify-resolution-case-release-20261226.mjs release/win-unpacked")).toBe(true);
+    expect(workflow.jobs.windows.steps.some((step: any) => step.run === "node scripts/verify-model-switch-release-20261225.mjs release/win-unpacked")).toBe(false);
     expect(workflow.jobs.windows.steps.some((step: any) => step.run?.includes("node scripts/verify-video-authorization-legacy-release-20261220.mjs"))).toBe(false);
     for (const name of ["macos", "macos-apple-silicon"]) {
       expect(workflow.jobs[name].steps.some((step: any) => step.run?.includes("node scripts/verify-model-switch-release-20261225.mjs"))).toBe(true);
@@ -36,12 +40,14 @@ describe("Verified dual-platform release", () => {
   it("uses the same exact source, version and risk policy on branch CI before a main release", () => {
     const ci = load(fs.readFileSync(".github/workflows/ci.yml", "utf8"));
     const commands = ci.jobs.verify.steps.map((step: any) => step.run).filter(Boolean);
-    expect(commands).toContain("node scripts/qa/release-model-switch-version-transition-20261225.mjs --verify");
+    expect(commands).toContain("node scripts/qa/release-resolution-case-version-transition-20261226.mjs --verify");
+    expect(commands).not.toContain("node scripts/qa/release-model-switch-version-transition-20261225.mjs --verify");
     expect(commands).not.toContain("node scripts/qa/release-official-model-update-version-transition-20261224.mjs --verify");
     expect(commands).not.toContain("node scripts/qa/release-video-authorization-legacy-version-transition-20261220.mjs --verify");
     expect(commands).not.toContain("node scripts/qa/release-model-display-name-version-transition-20261220.mjs --verify");
     expect(commands).not.toContain("node scripts/qa/material-detail-transition-20261217.mjs --verify");
-    expect(commands.some((command: string) => command.includes("node scripts/qa/release-model-switch-security-guard-20261225.mjs --audit-file"))).toBe(true);
+    expect(commands.some((command: string) => command.includes("node scripts/qa/release-resolution-case-security-guard-20261226.mjs --audit-file"))).toBe(true);
+    expect(commands.some((command: string) => command.includes("node scripts/qa/release-model-switch-security-guard-20261225.mjs --audit-file"))).toBe(false);
     expect(commands.some((command: string) => command.includes("node scripts/qa/release-video-authorization-legacy-security-guard-20261220.mjs --audit-file"))).toBe(false);
   });
 
