@@ -13,7 +13,7 @@ export const modelSwitchReleaseReviewPath = "scripts/qa/release-model-switch-ver
 export const modelSwitchReleaseBeforePath = "tests/fixtures/official-generation-model-switch-release-before-20261225.json";
 // Independently reviewed proposal and fixed-Git before bytes. Any subsequent
 // change fails closed; --propose itself never grants release permission.
-export const reviewedModelSwitchReleaseManifestSha256 = "0be40909ea4720c4e5ae55c9f42f429c2de039a8097957e59de8d5a487a3191d";
+export const reviewedModelSwitchReleaseManifestSha256 = "1d6d89f5e8711f60d8a901a5df19753cdceb43734723bed2a438381043bc0352";
 export const reviewedModelSwitchReleaseBeforeSha256 = "3f20f5328c30bf8a99aa5a25de4d8344f3738017691f7d5687521a5004b4d47c";
 export const expectedCurrentSourceFiles = 554;
 export const modelSwitchReleasePredecessor = Object.freeze({

@@ -346,10 +346,12 @@ let database, worker, director, planTools;
     director.workspace.grant(conversationId, { root: content, mode: "read-only", cloudAnalysis: true, platformUpload: false });
     const materials = Array.from({ length: imageCount }, (_, index) => syntheticImage(`${name}-${index}`));
     const plan = plans.save(conversationId, { prompt: materials.map((_material, index) => `@图${index + 1} 保留原画面与顺序`).join("\n"), count: 2, materials,
-      settings: { modelName: conversation.generationModels.videoModel, mode: "reference-to-video", aspectRatio: "9:16", duration: 0,
-        resolution: "4k", videoFormat: "mov", audioEnabled: true, autoPortraitAudit: true, promptOptimizer: true,
+      settings: { modelName: conversation.generationModels.videoModel, mode: "reference-to-video", aspectRatio: "9:16", duration: 12,
+        resolution: "4K", videoFormat: "mov", audioEnabled: true, autoPortraitAudit: true, promptOptimizer: true,
         smartBalance: true, draftMode: false, networkEnabled: true } }, 0);
-    return { conversationId, plan };
+    const persisted = store.generationPlan(conversationId);
+    assert.deepEqual(persisted, JSON.parse(JSON.stringify(plan)), "The full seed proposal must persist through its JSON database boundary");
+    return { conversationId, plan: persisted };
   };
   const switchToKling = conversationId => {
     const current = store.getConversation(conversationId);
@@ -360,11 +362,18 @@ let database, worker, director, planTools;
   const previewAdaptation = adaptGenerationModelSettings(single.plan.manifest.settings, kling.model_name,
     { materialKinds: ["image"], platformUrl: single.plan.target.platformUrl });
   assert.equal(previewAdaptation.supported, true); assert.deepEqual(previewAdaptation.blockers, []);
+  // Pure adaptation of a legacy invalid value only: duration=0 is not a
+  // valid current Seedance plan and must never be saved or submitted here.
+  const legacyDurationAdaptation = adaptGenerationModelSettings({ ...single.plan.manifest.settings, duration: 0 }, kling.model_name,
+    { materialKinds: ["image"], platformUrl: single.plan.target.platformUrl });
+  assert.equal(legacyDurationAdaptation.supported, true); assert.deepEqual(legacyDurationAdaptation.blockers, []);
+  assert.equal(legacyDurationAdaptation.settings.duration, 30);
+  assert(legacyDurationAdaptation.changes.some(change => change.field === "duration" && change.from === 0 && change.to === 30));
   const selectedSingle = switchToKling(single.conversationId), singlePlan = store.generationPlan(single.conversationId);
   assert.equal(selectedSingle.generationModelsRevision, oldSingleConversation.generationModelsRevision + 1);
   assert.equal(singlePlan.revision, single.plan.revision + 1); assert.equal(singlePlan.generationModelsRevision, selectedSingle.generationModelsRevision);
   assert.equal(singlePlan.manifest.settings.modelName, kling.model_name); assert.equal(singlePlan.manifest.settings.mode, "image-to-video");
-  for (const [name, expected] of Object.entries({ aspectRatio: "自适应", resolution: "1080p", duration: 30, videoFormat: "mp4", audioEnabled: false,
+  for (const [name, expected] of Object.entries({ aspectRatio: "自适应", resolution: "1080p", duration: 12, videoFormat: "mp4", audioEnabled: false,
     autoPortraitAudit: false, promptOptimizer: false, smartBalance: false, draftMode: false, networkEnabled: false }))
     assert.equal(singlePlan.manifest.settings[name], expected, `Kling must adapt ${name} to its actual declaration`);
   assert.deepEqual(singlePlan.manifest.settings, previewAdaptation.settings); assert.equal(singlePlan.manifest.materials[0].role, "first-frame");

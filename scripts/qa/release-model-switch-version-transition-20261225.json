@@ -206,8 +206,8 @@
       "sha256": "047b0820f664d2e325f147a27f587acb380d6cf436f60091de30692741a31298"
     },
     "nativeVerification": {
-      "scripts/fixtures/model-switch-release-native-20261225.cjs": "3b86da58b7d5a4545b67ed3ed3dffae940dcea1c59dcf100b75b23bba1b69a76",
-      "scripts/verify-model-switch-release-20261225.mjs": "ca73bcd00d8d1b2b43db2d4c928f88b53408a9a50a87006a0aaafa2e8b272724"
+      "scripts/fixtures/model-switch-release-native-20261225.cjs": "ca53eb3f957e0017a849331fc948b88b9681ec27c07af0b2ab1666c8c56d0855",
+      "scripts/verify-model-switch-release-20261225.mjs": "c50222d959031326e7839862790444535942289c0a24664689305c9cffaf3f0b"
     }
   }
 }

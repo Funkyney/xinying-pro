@@ -24,7 +24,7 @@ export const reviewedPortableReleaseFixtureSha256 = Object.freeze({
   "scripts/fixtures/model-update-release-video-authorization-legacy-20261224.cjs": "0465994ae0b68930d227e1e15930accd25a59da09ca63d48e1bf1c034c63f1a5",
   "scripts/fixtures/model-update-release-native-20261224.cjs": "ab41aee6eed13df4365ddb9d3caa6b8781aa104186c99c22887e35f41e892aa6",
   // Independently reviewed successor; all seven historical pins stay intact.
-  "scripts/fixtures/model-switch-release-native-20261225.cjs": "3b86da58b7d5a4545b67ed3ed3dffae940dcea1c59dcf100b75b23bba1b69a76",
+  "scripts/fixtures/model-switch-release-native-20261225.cjs": "ca53eb3f957e0017a849331fc948b88b9681ec27c07af0b2ab1666c8c56d0855",
 });
 export const portableHistoricalFixtureParents = Object.freeze({
   "scripts/fixtures/model-update-release-material-detail-20261224.cjs": { path: "scripts/fixtures/video-authorization-legacy-material-detail-release-20261220.cjs", sha256: "58602241e232e08b34d1d4a967d6ad3087051bef9a9c16065a22430aea7f161f" },
