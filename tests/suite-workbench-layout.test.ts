@@ -81,10 +81,10 @@ describe("single real StudioPage moved into suite columns", () => {
     expect(insideClass(elements(studio, "ProjectConversations")[0], "suite-studio-columns")).toBe(false);
   });
 
-  it("retains the original shared fieldset disabled gate around both columns", () => {
+  it("retains the original shared fieldset gates and blocks edits while model reference roles are being adapted", () => {
     const fieldsets = byClass(studio, "studio-conversation-content");
     expect(fieldsets).toHaveLength(1); expect(fieldsets[0].tagName.getText(app)).toBe("fieldset");
-    expect(expression(fieldsets[0], "disabled")?.getText(app)).toBe("conversationChanging || historyUploading");
+    expect(expression(fieldsets[0], "disabled")?.getText(app)).toBe("conversationChanging || historyUploading || modelSwitching");
     const fieldsetNode = fieldsets[0].parent;
     for (const name of ["suite-studio-creation", "suite-studio-history"]) expect(ancestors(byClass(studio, name)[0])).toContain(fieldsetNode);
   });
