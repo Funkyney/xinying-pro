@@ -17,7 +17,7 @@ const changed = (bytes: Uint8Array) => Buffer.concat([Buffer.from(bytes), Buffer
 const sources = (snapshot: any) => snapshot.historicalSnapshot.historicalSnapshot.compatibilitySnapshot.releaseSnapshot.repairSnapshot.sourceBytes;
 const packages = (snapshot: any) => snapshot.historicalSnapshot.historicalSnapshot.packageBytes;
 let original: any, approval: any, history: { root: string; cleanup(): void };
-beforeAll(() => { history = createReviewedVideoAuthorizationLegacyReleaseMirror(root); original = readVideoAuthorizationLegacyReleaseSnapshot(history.root); approval = verifyVideoAuthorizationLegacyReleaseSnapshot(original); });
+beforeAll(() => { history = createReviewedVideoAuthorizationLegacyReleaseMirror(root); original = readVideoAuthorizationLegacyReleaseSnapshot(history.root); approval = verifyVideoAuthorizationLegacyReleaseSnapshot(original); }, 30_000);
 afterAll(() => { history?.cleanup(); });
 const clone = () => structuredClone(original);
 

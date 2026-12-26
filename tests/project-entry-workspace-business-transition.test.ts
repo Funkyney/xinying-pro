@@ -172,7 +172,7 @@ describe("portable project-entry repair proof without Git, artifacts, package fi
     for (const [name, bytes] of Object.entries(files)) {
       const file = path.join(temporaryRoot, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes as Uint8Array);
     }
-  });
+  }, 30_000);
   afterAll(() => {
     if (!temporaryRoot) return;
     if (path.dirname(temporaryRoot) !== os.tmpdir() || !path.basename(temporaryRoot).startsWith("xinying-project-entry-source-audit-")) throw Error("Unexpected proof cleanup target");

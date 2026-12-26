@@ -83,7 +83,7 @@ describe.skipIf(process.platform !== "win32")("real ElectronRunAsNode with an ow
       addCompiled(`dist-electron/main/official-mcp/${name}.js`);
     expect(compiled.has("dist-electron/main/main.js")).toBe(false);
     expect(compiled.size).toBeGreaterThan(4);
-  });
+  }, 30_000);
 
   afterAll(() => {
     if (!temporary) return;

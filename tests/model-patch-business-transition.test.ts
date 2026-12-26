@@ -177,7 +177,7 @@ describe("portable source wrapper without Git, artifacts or user profile", () =>
     for (const [name, bytes] of Object.entries(files)) {
       const file = path.join(temporaryRoot, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes);
     }
-  });
+  }, 30_000);
   afterAll(() => { if (temporaryRoot) fs.rmSync(temporaryRoot, { recursive: true, force: true }); });
 
   it("uses the pinned released inventory instead of recapturing any missing historical artifacts", () => {

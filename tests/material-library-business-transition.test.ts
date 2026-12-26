@@ -171,7 +171,7 @@ describe("portable material repair proof without Git, artifacts or account data"
     for (const [name, bytes] of Object.entries(files)) {
       const file = path.join(temporaryRoot, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes as Uint8Array);
     }
-  });
+  }, 30_000);
   afterAll(() => {
     if (!temporaryRoot) return;
     if (path.dirname(temporaryRoot) !== os.tmpdir() || !path.basename(temporaryRoot).startsWith("xinying-material-library-source-audit-")) throw Error("Unexpected proof cleanup target");

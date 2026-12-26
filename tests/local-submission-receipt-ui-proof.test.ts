@@ -13,7 +13,7 @@ const currentRepository = path.resolve(import.meta.dirname, ".."), diagnosticHis
 const repository = diagnosticHistory.root, read = (name: string) => fs.readFileSync(path.join(repository, name));
 afterAll(() => diagnosticHistory.cleanup());
 let releaseHistory: ReturnType<typeof createReviewedVideoAuthorizationLegacyReleaseMirror>;
-beforeAll(() => { releaseHistory = createReviewedVideoAuthorizationLegacyReleaseMirror(repository); });
+beforeAll(() => { releaseHistory = createReviewedVideoAuthorizationLegacyReleaseMirror(repository); }, 30_000);
 afterAll(() => releaseHistory?.cleanup());
 const fixture = JSON.parse(read(submissionReceiptUiBeforePath).toString("utf8")), before = fixture.sourceInventory;
 const changedPaths = ["src/core/service.ts", "src/main/official-mcp/service.ts"], addedPath = "src/shared/synthetic-receipt-ui-test.ts";

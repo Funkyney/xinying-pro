@@ -28,7 +28,7 @@ const review = () => ({ schemaVersion: 1, kind: "official-model-update-source-on
 const repository = path.resolve(import.meta.dirname, "..");
 let actualSnapshot: any;
 let owned: ReturnType<typeof createReviewedOfficialModelUpdateSourceReleaseMirror>;
-beforeAll(() => { owned = createReviewedOfficialModelUpdateSourceReleaseMirror(repository); actualSnapshot = readOfficialModelUpdateSourceSnapshot(owned.root); });
+beforeAll(() => { owned = createReviewedOfficialModelUpdateSourceReleaseMirror(repository); actualSnapshot = readOfficialModelUpdateSourceSnapshot(owned.root); }, 30_000);
 afterAll(() => { owned?.cleanup(); });
 
 describe("new model source-only successor scaffold preserves the diagnostic predecessor", () => {

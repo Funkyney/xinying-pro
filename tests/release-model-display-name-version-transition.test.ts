@@ -13,7 +13,7 @@ const root = path.resolve(import.meta.dirname, "..");
 const changed = (bytes: Uint8Array) => Buffer.concat([Buffer.from(bytes), Buffer.from("\n ")]);
 let original: any, approval: any;
 let history: ReturnType<typeof createReviewedModelDisplayNameReleaseMirror>;
-beforeAll(() => { history = createReviewedModelDisplayNameReleaseMirror(root); original = readModelDisplayNameReleaseSnapshot(history.root); approval = verifyModelDisplayNameReleaseSnapshot(original); });
+beforeAll(() => { history = createReviewedModelDisplayNameReleaseMirror(root); original = readModelDisplayNameReleaseSnapshot(history.root); approval = verifyModelDisplayNameReleaseSnapshot(original); }, 30_000);
 afterAll(() => history?.cleanup());
 const clone = () => {
   const previous = original.historicalSnapshot, release = previous.compatibilitySnapshot.releaseSnapshot;

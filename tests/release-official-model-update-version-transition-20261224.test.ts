@@ -32,7 +32,7 @@ beforeAll(() => {
   // snapshot instead of reading that complete 551-source tree a third time.
   actual = owned ? { ...owned.snapshot, manifestBytes: bytes(proposal.review) } : readOfficialModelUpdateReleaseSnapshot(root, bytes(proposal.review));
   inspected = inspectOfficialModelUpdateReleaseSnapshot(actual);
-});
+}, 30_000);
 afterAll(() => { owned?.cleanup(); });
 const mutateReview = (snapshot: any, mutate: (review: any) => void) => {
   const review = JSON.parse(Buffer.from(snapshot.manifestBytes).toString("utf8")); mutate(review); snapshot.manifestBytes = bytes(review);

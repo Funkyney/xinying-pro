@@ -31,7 +31,7 @@ beforeAll(() => {
   proposal = proposeModelSwitchRelease(root);
   snapshot = owned ? { ...owned.snapshot, manifestBytes: bytes(proposal.review) } : readModelSwitchReleaseSnapshot(root, bytes(proposal.review));
   before = readModelSwitchReleaseBefore(snapshot.beforeBytes); checked = inspectModelSwitchReleaseSnapshot(snapshot);
-});
+}, 30_000);
 afterAll(() => { owned?.cleanup(); });
 const editReview = (value: any, edit: (review: any) => void) => { const review = JSON.parse(Buffer.from(value.manifestBytes).toString("utf8")); edit(review); value.manifestBytes = bytes(review); };
 

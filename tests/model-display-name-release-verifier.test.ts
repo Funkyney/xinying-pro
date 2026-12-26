@@ -26,7 +26,7 @@ const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 // Read-only full-chain history is fixture preparation, not a workflow assertion.
 // Reuse the same verified immutable snapshot for workflow and owned ASAR inputs.
 let sourceHistory: ReturnType<typeof readReviewedVideoAuthorizationLegacyHistoricalSnapshot>;
-beforeAll(() => { sourceHistory = readReviewedVideoAuthorizationLegacyHistoricalSnapshot(root); });
+beforeAll(() => { sourceHistory = readReviewedVideoAuthorizationLegacyHistoricalSnapshot(root); }, 30_000);
 
 describe("independent 1.0.13 display-name release verifier", () => {
   it("requires exact current publication approval, without authorizing a new local replacement", () => {

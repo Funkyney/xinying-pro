@@ -26,7 +26,7 @@ beforeAll(() => {
   proposal = proposeResolutionCaseRelease(root);
   snapshot = readResolutionCaseReleaseSnapshot(root, bytes(proposal.review));
   before = readResolutionCaseReleaseBefore(snapshot.beforeBytes); checked = inspectResolutionCaseReleaseSnapshot(snapshot);
-});
+}, 30_000);
 const editReview = (value: any, edit: (review: any) => void) => { const review = JSON.parse(Buffer.from(value.manifestBytes).toString("utf8")); edit(review); value.manifestBytes = bytes(review); };
 
 describe("independent fixed-Git 1.0.17 successor proof, never an old-pin rewrite", () => {

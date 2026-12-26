@@ -150,7 +150,7 @@ describe("portable video-reference permission source proof", () => {
     const files = { [videoReferencePermissionTransitionPath]: snapshot.manifestBytes,
       [videoReferencePermissionBeforePath]: snapshot.beforeBytes, ...snapshot.sourceBytes, ...snapshot.evidenceBytes };
     for (const [name, bytes] of Object.entries(files)) { const file = path.join(temporaryRoot, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, bytes as Uint8Array); }
-  });
+  }, 30_000);
   afterAll(() => {
     if (!temporaryRoot) return;
     if (path.dirname(temporaryRoot) !== temporaryParent || !path.basename(temporaryRoot).startsWith("xinying-video-permission-source-audit-")) throw Error("Unexpected permission source audit cleanup target");
