@@ -109,7 +109,7 @@ describe("Local 7 modifications & embedded dsh-mobile verification", () => {
       cleanup();
     }
   });
-  it("Items 5, 6, 7: model switching clears incompatible switches, Seedance supports adaptive aspect/duration, draftMode & smartBalance default off", () => {
+  it("Items 5, 6, 7: model switching clears incompatible switches, preserves supported sample mode, and keeps default draftMode & smartBalance off", () => {
     const { project, cleanup } = makeFixtureService();
     try {
       expect(project.draftMode).toBe(false);
@@ -153,9 +153,12 @@ describe("Local 7 modifications & embedded dsh-mobile verification", () => {
 
       const s20Patch = projectModelSwitch(videoProject, "Seedance 2.0 全能参考");
       expect(s20Patch.modelName).toBe("Seedance 2.0 全能参考");
-      // Seedance 2.0 supports networkSearch; check unsupported draftMode & videoFormat are cleared
-      expect(s20Patch.draftMode).toBe(false);
+      // Seedance 2.0 explicitly supports samples: retain that user intent
+      // with the sample resolution/format and without smartBalance.
+      expect(s20Patch.draftMode).toBe(true);
+      expect(s20Patch.resolution).toBe("480p");
       expect(s20Patch.videoFormat).toBe("mp4");
+      expect(s20Patch.smartBalance).toBe(false);
       expect(s20Patch.autoPortraitAudit).toBe(true);
     } finally {
       cleanup();
