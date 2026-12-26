@@ -21,7 +21,7 @@ let root = repository, owned: ReturnType<typeof createReviewedOfficialModelUpdat
 const bytes = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
 let beforeBytes: Buffer, patchBytes: Buffer, before: any, patch: any, actual: any, proposal: any, inspected: any;
 beforeAll(() => {
-  if (JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version === "1.0.16") {
+  if (["1.0.16", "1.0.17"].includes(JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version)) {
     owned = createReviewedOfficialModelUpdateReleaseMirror(repository); root = owned.root;
   }
   beforeBytes = fs.readFileSync(path.join(root, officialModelUpdateReleaseBeforePath)); before = readOfficialModelUpdateReleaseBefore(beforeBytes);

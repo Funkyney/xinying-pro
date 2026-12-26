@@ -114,6 +114,21 @@ describe("generation protocol selection is pure, exact and pre-dispatch", () => 
 });
 
 describe("active receipts are protocol-tagged and cannot repair a legacy UNKNOWN", () => {
+  it("accepts resolution-unit case on CREATE and exact-task queries without mutating the request", () => {
+    const expectation = expected(), original = structuredClone(expectation), created = response(), detail = query();
+    created.data.input_params = { resolution: "8k" };
+    detail.data[0].input_params = { resolution: "8k" };
+    expect(parseActiveGenerationReceipt(created, expectation)).toMatchObject({ taskId: 73 });
+    expect(verifyActiveGenerationTaskReceipt(detail, { ...expectation, ids: { taskId: 73, eventId: 91 } })).toMatchObject({ taskId: 73 });
+    expect(expectation).toEqual(original);
+    for (const resolution of ["4K", "4320p", "8.0k", " 8k", null, 8]) {
+      created.data.input_params.resolution = resolution;
+      detail.data[0].input_params.resolution = resolution;
+      expect(() => parseActiveGenerationReceipt(created, expectation)).toThrowError(expect.objectContaining({ code: "OFFICIAL_SUBMISSION_UNKNOWN" }));
+      expect(() => verifyActiveGenerationTaskReceipt(detail, { ...expectation, ids: { taskId: 73, eventId: 91 } }))
+        .toThrowError(expect.objectContaining({ code: "OFFICIAL_TASK_MISMATCH" }));
+    }
+  });
   it("requires exact task/project/model and returns existing shared receipt fields, with no unreturned event", () => {
     expect(parseActiveGenerationReceipt(response(), expected())).toEqual({ apiCode: "generation_submit", modelVariant: variant,
       taskId: 73, eventId: 91, projectId: context.project_id, contextSessionId: context.avp_session_id,

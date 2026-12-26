@@ -3,12 +3,19 @@ import { hasConfirmedGenerationReceipt, waitForDirectorGenerationReceipts } from
 import type { Job } from "../src/shared/contracts";
 import type { XinyingService } from "../src/core/service";
 import { inspectGenerationReceiptTarget } from "../src/shared/generation-receipt-target";
+import { resolutionReverificationHash, syntheticResolutionReverifiedJob } from "./helpers/official-resolution-reverification";
 
 const platformUrl = "https://blueaivideo.com/agentlab?projectId=approved-project&sessionId=approved-session";
 const webJob = (session: string): Job => ({
   status: "running", platformTaskId: `chat:approved-project:${session}:0`,
   parameters: { platformUrl, executionEngine: "web" },
 } as Job);
+const independentlyReverifiedOfficialJob = () => syntheticResolutionReverifiedJob({ ...webJob("approved-session"),
+  id: "11111111-1111-4111-8111-111111111111", kind: "generation", references: [], promptSnapshot: "原提示词保持不变",
+  platformTaskId: "official:123", platformExecutionId: "123", parameters: { platformUrl, executionEngine: "official-mcp",
+    officialAttempt: { state: "accepted", projectId: "approved-project", sessionId: "approved-session", contextRef: "synthetic-original-context",
+      actor: resolutionReverificationHash("synthetic-original-client"), body: { model_variant: "synthetic-resolution-model", prompt: "原提示词保持不变" } },
+    officialReceipt: { taskId: 123, eventId: 456, projectId: "approved-project", contextSessionId: "approved-session", conversationScope: "pro-local" } } } as Job);
 
 describe("accepted receipt must not claim the approved destination when identities differ", () => {
   it("confirms a Pro-owned task-only receipt against execution context without inventing a website event", () => {
@@ -19,6 +26,34 @@ describe("accepted receipt must not claim the approved destination when identiti
     expect(inspectGenerationReceiptTarget(job.parameters.officialReceipt ? { platformTaskId: job.platformTaskId, officialReceipt } : job, platformUrl))
       .toMatchObject({ status: "matched", association: "pro-local", actual: { sessionId: "approved-session" } });
     expect(hasConfirmedGenerationReceipt({ ...job, parameters: { ...job.parameters, officialReceipt: { ...officialReceipt, contextSessionId: "other" } } })).toBe(false);
+  });
+  it.each(["running", "failed"] as const)("confirms independently reverified acceptance for a %s original task without erasing historical rejection", status => {
+    const current = independentlyReverifiedOfficialJob(); current.status = status; const before = structuredClone(current);
+    expect(hasConfirmedGenerationReceipt(current)).toBe(true); expect(current).toEqual(before);
+    expect(current.parameters.officialAttempt).toMatchObject({ receiptRejected: true,
+      inputMismatches: [{ field: "resolution", expected: "4K", returned: "4k" }] });
+  });
+  it.each(["missing", "boolean", "wrong-actor", "wrong-binding", "wrong-task", "missing-input-key", "extra-raw", "changed-body", "changed-options", "active-protocol", "foreign-web-session"])(
+    "never declares a retained rejection submitted using a %s independent proof", mutation => {
+      const current = independentlyReverifiedOfficialJob(), attempt: any = current.parameters.officialAttempt, receipt: any = current.parameters.officialReceipt;
+      if (mutation === "missing") delete receipt.resolutionReverification;
+      if (mutation === "boolean") receipt.resolutionReverification = true;
+      if (mutation === "wrong-actor") receipt.resolutionReverification.actor = "f".repeat(64);
+      if (mutation === "wrong-binding") receipt.resolutionReverification.bindingDigest = "0".repeat(64);
+      if (mutation === "wrong-task") receipt.resolutionReverification.taskId = 999;
+      if (mutation === "missing-input-key") receipt.resolutionReverification.verifiedInputKeys = ["resolution"];
+      if (mutation === "extra-raw") receipt.resolutionReverification.raw = { token: "PRIVATE_TOKEN" };
+      if (mutation === "changed-body") attempt.body.prompt = "another prompt";
+      if (mutation === "changed-options") attempt.requiredReadback = { auto_portrait_audit: true };
+      if (mutation === "active-protocol") attempt.apiCode = "generation_submit";
+      if (mutation === "foreign-web-session") receipt.sessionId = "foreign-session";
+      const before = structuredClone(current); expect(hasConfirmedGenerationReceipt(current)).toBe(false); expect(current).toEqual(before);
+    });
+  it("observes the independently reverified original receipt immediately without sleeping or replaying", async () => {
+    const current = independentlyReverifiedOfficialJob(); let sleeps = 0;
+    const core = { getJob: () => current } as unknown as XinyingService;
+    await expect(waitForDirectorGenerationReceipts(core, [current.id], { timeoutMs: 60_000, sleep: async () => { sleeps++; } })).resolves.toEqual([current]);
+    expect(sleeps).toBe(0);
   });
   it("does not confirm a web receipt from another session", () => {
     expect(hasConfirmedGenerationReceipt(webJob("other-session"))).toBe(false);

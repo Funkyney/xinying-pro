@@ -1,4 +1,5 @@
 import type { JsonObject } from "./transport";
+import { isExactOfficialResolutionCaseVariant } from "../../shared/official-resolution";
 
 // Not a model selector or a replacement schema. These exact model/field pairs
 // have official model-catalog declarations AND real MCP create/readback evidence.
@@ -64,7 +65,8 @@ export function verifiedOptionReadbackFailure(required: JsonObject, result: Json
         || typeof expected.engineId !== "string" || !expected.engineId || !["1080p", "4k"].includes(expected.resolution)) return "contradictory";
       if (!ownObject(input)) { missing = true; continue; }
       const fields = { is_final_from_draft: true, seedance_draft_task_id: expected.engineId, resolution: expected.resolution };
-      if (Object.entries(fields).some(([key, value]) => Object.hasOwn(input, key) && input[key] !== value)
+      if (Object.entries(fields).some(([key, value]) => Object.hasOwn(input, key) && input[key] !== value
+        && !(key === "resolution" && isExactOfficialResolutionCaseVariant(value, input[key])))
         || input.is_draft === true) return "contradictory";
       if (Object.keys(fields).some(key => !Object.hasOwn(input, key))) missing = true;
       continue;
@@ -76,7 +78,8 @@ export function verifiedOptionReadbackFailure(required: JsonObject, result: Json
       if (!ownObject(expected) || Object.keys(expected).length !== 2 || typeof expected.enabled !== "boolean"
         || !["1080p", "4k"].includes(expected.resolution)) return "contradictory";
       if (!normalizedInput(input)) { missing = true; continue; }
-      if (input.resolution !== expected.resolution || input.is_draft === true) return "contradictory";
+      if (input.resolution !== expected.resolution && !isExactOfficialResolutionCaseVariant(expected.resolution, input.resolution)
+        || input.is_draft === true) return "contradictory";
       if (Object.hasOwn(input, name) && input[name] !== expected.enabled) return "contradictory";
       if (expected.enabled) {
         if (input[name] !== true || input.hd_billing_mode !== "real_task") missing = true;

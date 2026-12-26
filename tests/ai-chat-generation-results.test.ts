@@ -20,6 +20,7 @@ import { inspectGenerationModelCatalog } from "../src/main/official-mcp/generati
 import { planOfficialJob } from "../src/main/official-mcp/plan";
 import { assertNativeImageConstraints } from "../src/main/official-mcp/image-constraints";
 import { OFFICIAL_IMAGE_UPSCALE_VARIANT } from "../src/main/official-mcp/image-upscale";
+import { resolutionReverificationHash, syntheticResolutionReverifiedJob } from "./helpers/official-resolution-reverification";
 
 describe("durable chat generation results → shared result library (no network)", () => {
   let root: string, db: XinyingDatabase, core: XinyingService, store: AiStore, workspace: AiWorkspaceService;
@@ -51,12 +52,43 @@ describe("durable chat generation results → shared result library (no network)
     core.updateJob(job.id, { status: "completed", outputUrl: urls[0], completedAt: new Date().toISOString() });
     await Promise.resolve(); return core.getJob(job.id);
   };
+  const resolutionReverifiedCheckpoint = (jobId = submission.generationJobIds[0]) => {
+    const original = core.getJob(jobId);
+    const synthetic = syntheticResolutionReverifiedJob({ ...original, parameters: { ...original.parameters,
+      officialAttempt: { state: "accepted", projectId: "remote", sessionId: "session", contextRef: "PRIVATE_CONTEXT_REFERENCE",
+        actor: resolutionReverificationHash("PRIVATE_CLIENT_IDENTITY"), body: { model_variant: "synthetic-chat-resolution-model", prompt: original.promptSnapshot } } } });
+    const historicalInspection = { taskId: (synthetic.parameters.officialReceipt as any).taskId, status: "SUCCESS", checkedAt: "2026-12-25T00:00:00.000Z",
+      receiptStillRejected: true as const, mismatches: [{ field: "resolution", label: "分辨率", expected: "4K", returned: "4k" }],
+      optionMismatch: false, materialMismatch: false };
+    return core.recordJobExecutionState(original.id, { officialAttempt: synthetic.parameters.officialAttempt,
+      officialReceipt: synthetic.parameters.officialReceipt, officialReceiptInspection: historicalInspection },
+    { status: "running", errorCode: null, errorMessage: null, requiresHumanReason: null });
+  };
   const acceptedImages = async () => {
     const job = await complete(["https://media.bluemediacdn.com/one.png", "https://media.bluemediacdn.com/two.png"]);
     core.recordJobExecutionState(job.id, { officialAttempt: { state: "accepted", actor: "fixture-actor", projectId: "remote", sessionId: "session" } });
     return store.message(conversationId, submission.id).generationDelivery!.results.map(item => item.id);
   };
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jSvUAAAAASUVORK5CYII=", "base64");
+  const staleAttentionBatch = async () => {
+    const current = store.generationPlan(conversationId)!;
+    const plan = plans.save(conversationId, { prompt: current.manifest.prompt, count: 2, materials: current.manifest.materials,
+      settings: current.manifest.settings }, current.revision);
+    const started = runs.start(conversationId, plan.revision, true); await runs.drain(); submission = store.submission(started.id).submission;
+    const stale: AiGenerationSubmission = { ...submission, status: "attention", stage: "finished", successBoundary: null,
+      error: "历史 CREATE 回显尚待核对", updatedAt: "2026-12-25T00:00:00.000Z" };
+    store.saveSubmission(stale); cards.observe(stale);
+    expect(store.message(conversationId, stale.id).generationDelivery!.status).toBe("attention");
+    // Preserve the old attention card while the synthetic job checkpoints are
+    // changed; hydration must derive its new view without rewriting history.
+    cards.close();
+    const jobs = stale.generationJobIds.map(id => resolutionReverifiedCheckpoint(id));
+    return { stale, jobs };
+  };
+  const syntheticAuthorization = () => {
+    const file = path.join(root, "synthetic-authorization.png"); fs.writeFileSync(file, png);
+    const portrait = core.addPortraits([file], true)[0]; return core.submitPortraitReview(portrait.id, projectId);
+  };
   const importRows = () => db.db.prepare("SELECT * FROM result_reuse_imports").all();
   const quickSource = async () => {
     const [resultId] = await acceptedImages(), file = path.join(root, "quick-original.png"); fs.writeFileSync(file, png);
@@ -281,6 +313,108 @@ describe("durable chat generation results → shared result library (no network)
     expect(store.getConversation(conversationId).draft).toBe("保留下一条消息"); expect(core.listJobs()).toHaveLength(jobs); expect(fetch).not.toHaveBeenCalled();
     expect(cards.result(conversationId, submission.id, card.generationDelivery!.results[0].id)).toMatchObject({ mediaKind: "image", canDownload: true });
   });
+  it("projects only the bounded independent reverification summary while keeping the rejected CREATE and old inspection intact in SQLite", async () => {
+    const original = resolutionReverifiedCheckpoint(), before = structuredClone(original);
+    const project = core.getProject(projectId), conversation = store.getConversation(conversationId), plan = store.generationPlan(conversationId);
+    const enqueue = vi.spyOn(core, "submitGenerationBatch"), download = vi.spyOn(core, "exportResult"), start = vi.spyOn(runs, "start");
+    cards.observe(submission); cards.hydrate(conversationId); await Promise.resolve();
+    const card = store.message(conversationId, submission.id), row = card.generationDelivery!.jobs[0];
+    expect(card.generationDelivery!.status).toBe("generating");
+    expect(row.reverification).toEqual({ reason: "resolution-case-independent-task-detail", checkedAt: "2026-12-26T00:00:00.000Z", historicalRejectionRetained: true });
+    expect(row).not.toHaveProperty("inspection"); expect(row).not.toHaveProperty("resolutionReverification");
+    expect(card.generationDelivery!.results).toEqual([]);
+    const proof: any = (original.parameters.officialReceipt as any).resolutionReverification, serialized = JSON.stringify(row);
+    for (const hidden of ["PRIVATE_CONTEXT_REFERENCE", proof.actor, proof.bindingDigest, proof.detailDigest, proof.modelVariant, original.promptSnapshot])
+      expect(serialized).not.toContain(hidden);
+    expect(core.getJob(original.id)).toEqual(before); expect(core.getJob(original.id).parameters.officialReceiptInspection).toEqual(before.parameters.officialReceiptInspection);
+    expect(core.getJob(original.id).parameters.officialAttempt).toMatchObject({ receiptRejected: true,
+      inputMismatches: [{ field: "resolution", expected: "4K", returned: "4k" }] });
+    cards.close(); cards = new AiChatGenerationResults(store, core, message => emitted.push(message)); cards.hydrate(conversationId);
+    expect(store.message(conversationId, submission.id)).toEqual(card); expect(core.getJob(original.id)).toEqual(before);
+    expect(core.getProject(projectId)).toEqual(project); expect(store.getConversation(conversationId)).toEqual(conversation); expect(store.generationPlan(conversationId)).toEqual(plan);
+    expect(enqueue).not.toHaveBeenCalled(); expect(download).not.toHaveBeenCalled(); expect(start).not.toHaveBeenCalled();
+    expect(core.listJobs()).toHaveLength(1); expect(fetch).not.toHaveBeenCalled();
+  });
+  it.each(["missing", "boolean", "binding", "actor"])("keeps inspection and attention when the independent projection proof is %s", async mutation => {
+    const original = resolutionReverifiedCheckpoint(), receipt: any = structuredClone(original.parameters.officialReceipt);
+    if (mutation === "missing") delete receipt.resolutionReverification;
+    if (mutation === "boolean") receipt.resolutionReverification = true;
+    if (mutation === "binding") receipt.resolutionReverification.bindingDigest = "0".repeat(64);
+    if (mutation === "actor") receipt.resolutionReverification.actor = "f".repeat(64);
+    core.recordJobExecutionState(original.id, { officialReceipt: receipt }, { status: "needs-human", errorCode: "OFFICIAL_SUBMISSION_UNKNOWN", errorMessage: "原任务等待独立核实" });
+    const before = core.getJob(original.id), enqueue = vi.spyOn(core, "submitGenerationBatch"), download = vi.spyOn(core, "exportResult"), start = vi.spyOn(runs, "start");
+    cards.observe(submission); cards.hydrate(conversationId); await Promise.resolve();
+    const card = store.message(conversationId, submission.id), row = card.generationDelivery!.jobs[0];
+    expect(card.generationDelivery!.status).toBe("attention"); expect(row).not.toHaveProperty("reverification");
+    expect(row.inspection).toEqual(before.parameters.officialReceiptInspection); expect(card.generationDelivery!.results).toEqual([]);
+    expect(row.errorCode).toBe("OFFICIAL_SUBMISSION_UNKNOWN"); expect(core.getJob(original.id)).toEqual(before);
+    expect(core.getJob(original.id).parameters.officialAttempt).toMatchObject({ receiptRejected: true });
+    expect(enqueue).not.toHaveBeenCalled(); expect(download).not.toHaveBeenCalled(); expect(start).not.toHaveBeenCalled();
+    expect(core.listJobs()).toHaveLength(1); expect(fetch).not.toHaveBeenCalled();
+  });
+  it.each(["running", "completed", "authorization-completed"])("derives a current %s card for an entirely independently reverified batch without rewriting the stale attention submission", async state => {
+    const { stale, jobs } = await staleAttentionBatch();
+    if (state === "authorization-completed") {
+      const review = syntheticAuthorization(); core.updateJob(review.id, { status: "completed" });
+      stale.authorizationJobIds = [review.id]; store.saveSubmission(stale);
+    }
+    if (state === "completed") for (const [index, current] of jobs.entries()) {
+      const url = `https://media.bluemediacdn.com/independently-reverified-${index}.png`;
+      core.recordJobExecutionState(current.id, { officialOutputs: [{ url, mediaKind: "image" }] },
+        { status: "completed", outputUrl: url, completedAt: "2026-12-26T00:00:00.000Z" });
+    }
+    const before = { submission: store.submission(stale.id).submission, jobs: core.listJobs(), project: core.getProject(projectId),
+      conversation: store.getConversation(conversationId), plan: store.generationPlan(conversationId) };
+    const enqueue = vi.spyOn(core, "submitGenerationBatch"), download = vi.spyOn(core, "exportResult"), start = vi.spyOn(runs, "start");
+    cards = new AiChatGenerationResults(store, core, message => emitted.push(message)); cards.hydrate(conversationId); await Promise.resolve();
+    const card = store.message(conversationId, stale.id), delivered = card.generationDelivery!;
+    expect(delivered.status).toBe(state === "completed" ? "completed" : "generating"); expect(delivered.jobs).toHaveLength(2);
+    for (const row of delivered.jobs) { expect(row.reverification?.historicalRejectionRetained).toBe(true); expect(row).not.toHaveProperty("inspection"); }
+    if (state === "completed") {
+      expect(delivered.results).toHaveLength(2);
+      expect(delivered.results.map(result => core.getResult(result.id).outputUrl).sort()).toEqual([
+        "https://media.bluemediacdn.com/independently-reverified-0.png", "https://media.bluemediacdn.com/independently-reverified-1.png" ]);
+    } else expect(delivered.results).toEqual([]);
+    expect(store.submission(stale.id).submission).toEqual(before.submission); expect(before.submission.status).toBe("attention");
+    expect(core.listJobs()).toEqual(before.jobs); expect(core.getProject(projectId)).toEqual(before.project);
+    expect(store.getConversation(conversationId)).toEqual(before.conversation); expect(store.generationPlan(conversationId)).toEqual(before.plan);
+    expect(enqueue).not.toHaveBeenCalled(); expect(download).not.toHaveBeenCalled(); expect(start).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
+  });
+  it.each(["failed-sibling", "invalid-proof", "ordinary-accepted-sibling", "authorization-pending", "authorization-missing", "error-code", "error-message", "human-reason",
+    "missing-job", "wrong-count", "wrong-target", "invalid-target", "missing-target", "failed-submission"])(
+    "does not override historical submission attention for %s", async mutation => {
+      const { stale, jobs } = await staleAttentionBatch(), sibling = jobs[1];
+      if (mutation === "failed-sibling") core.updateJob(sibling.id, { status: "failed" });
+      if (mutation === "invalid-proof") {
+        const receipt: any = structuredClone(sibling.parameters.officialReceipt); receipt.resolutionReverification.bindingDigest = "0".repeat(64);
+        core.recordJobExecutionState(sibling.id, { officialReceipt: receipt });
+      }
+      if (mutation === "ordinary-accepted-sibling") {
+        const receipt: any = structuredClone(sibling.parameters.officialReceipt), attempt: any = structuredClone(sibling.parameters.officialAttempt);
+        delete receipt.resolutionReverification; delete attempt.receiptRejected; delete attempt.inputMismatches;
+        core.recordJobExecutionState(sibling.id, { officialReceipt: receipt, officialAttempt: attempt });
+      }
+      if (mutation === "authorization-pending") stale.authorizationJobIds = [syntheticAuthorization().id];
+      if (mutation === "authorization-missing") stale.authorizationJobIds = [randomUUID()];
+      if (mutation === "error-code") core.updateJob(sibling.id, { errorCode: "OFFICIAL_SUBMISSION_UNKNOWN" });
+      if (mutation === "error-message") core.updateJob(sibling.id, { errorMessage: "仍有独立错误" });
+      if (mutation === "human-reason") core.updateJob(sibling.id, { requiresHumanReason: "仍需人工处理" });
+      if (mutation === "missing-job") db.db.prepare("DELETE FROM jobs WHERE id=?").run(sibling.id);
+      if (mutation === "wrong-count") stale.count += 1;
+      if (mutation === "wrong-target") stale.target = { ...stale.target, platformUrl: "https://blueaivideo.com/agentlab?projectId=other&sessionId=session" };
+      if (mutation === "invalid-target") stale.target = { ...stale.target, platformUrl: "not-a-valid-approved-target" };
+      if (mutation === "missing-target") stale.target = { ...stale.target, platformUrl: undefined } as any;
+      if (mutation === "failed-submission") stale.status = "failed";
+      store.saveSubmission(stale);
+      const before = { submission: store.submission(stale.id).submission, jobs: core.listJobs(), project: core.getProject(projectId),
+        conversation: store.getConversation(conversationId), plan: store.generationPlan(conversationId) };
+      const enqueue = vi.spyOn(core, "submitGenerationBatch"), download = vi.spyOn(core, "exportResult"), start = vi.spyOn(runs, "start");
+      cards = new AiChatGenerationResults(store, core, message => emitted.push(message)); cards.hydrate(conversationId); await Promise.resolve();
+      expect(store.message(conversationId, stale.id).generationDelivery!.status).toBe("attention");
+      expect(store.submission(stale.id).submission).toEqual(before.submission); expect(core.listJobs()).toEqual(before.jobs);
+      expect(core.getProject(projectId)).toEqual(before.project); expect(store.getConversation(conversationId)).toEqual(before.conversation); expect(store.generationPlan(conversationId)).toEqual(before.plan);
+      expect(enqueue).not.toHaveBeenCalled(); expect(download).not.toHaveBeenCalled(); expect(start).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
+    });
   it("does not scan the result library on submission or in-flight progress", () => {
     const list = vi.spyOn(core, "listResults");
     cards.observe(submission); cards.hydrate(conversationId);

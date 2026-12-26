@@ -63,12 +63,16 @@ import { XINYING_MODEL_PROFILES, modelProfile } from "../../shared/model-profile
 import { officialSeedancePortraitScope } from "../../shared/generation-reference-policy";
 import { assertNativeMaterialConstraints, fromVerifiedOfficialCloudMaterialDetail, type NativeMaterialMetadata } from "./native-material-constraints";
 import { imageUpscaleDimensionFailure } from "./image-upscale";
+import { isExactOfficialResolutionCaseVariant } from "../../shared/official-resolution";
+import { isOfficialResolutionReverificationCandidate, officialResolutionReverificationBindingDigest,
+  verifiedOfficialResolutionReverification, type OfficialResolutionReverification } from "../../shared/official-resolution-reverification";
 
 type Transport = Pick<OfficialMcpTransport, "callTool" | "reset"> & Partial<Pick<OfficialMcpTransport, "listTools">>;
 type OAuth = Pick<OfficialOAuth, "store" | "connecting" | "connect" | "disconnect" | "accessToken">;
 type Runtime = Pick<OfficialRuntime, "available" | "install" | "upload"> & Partial<Pick<OfficialRuntime, "drain">>;
 const CONTEXT_KEY = "official_mcp_context_v1", ENABLED_KEY = "official_mcp_enabled_v1";
 const modelInspectionStamp = (value: Project) => JSON.stringify([value.modelName, value.mode, value.platformUrl]);
+const receiptReverificationHash = (text: string) => crypto.createHash("sha256").update(text).digest("hex");
 
 function collectObjects(value: unknown, match: (value: JsonObject) => boolean): JsonObject[] {
   if (!value || typeof value !== "object") return [];
@@ -2183,7 +2187,12 @@ export class OfficialMcpService {
 
   async submitIfSupported(job: Job): Promise<AdapterOutcome> {
     const receipt = job.parameters.officialReceipt as JsonObject | undefined;
-    if (receipt) return this.receiptOutcome(receipt);
+    if (receipt) {
+      if ((job.parameters.officialAttempt as JsonObject | undefined)?.receiptRejected && !verifiedOfficialResolutionReverification(job, receiptReverificationHash)) {
+        throw new AppError("OFFICIAL_SUBMISSION_UNKNOWN", "原回执曾被拒绝且缺少完整独立核实证明，未将它当作已接收或重新提交");
+      }
+      return this.receiptOutcome(receipt);
+    }
     if (job.parameters.officialAttempt || job.platformTaskId?.startsWith("official-pending:")) throw new AppError("OFFICIAL_SUBMISSION_UNKNOWN", "该任务已向官方发出提交，但回执未确认；请先核对官网，未自动重提或换通道");
     if (job.parameters.officialUploadPending) throw new AppError("OFFICIAL_UPLOAD_UNKNOWN", "上次官方上传的素材内容或回执未确认，请先核对素材库；未自动重复上传");
     if (job.parameters.draftUpgrade) return this.submitDraftUpgrade(job);
@@ -2546,11 +2555,50 @@ export class OfficialMcpService {
     return this.readKnownReceipt(jobId, false, guard);
   }
 
-  /** Inspect an explicitly rejected receipt without accepting it. A later good
-   * response must NEVER erase contradictory CREATE evidence. No result URLs,
-   * arbitrary upstream input or credentials are exposed by this diagnostic. */
+  /** Explicit exact-ID inspection. A narrowly eligible historical resolution
+   * case rejection may obtain a NEW independent, complete task-detail proof.
+   * This never erases or claims to disprove contradictory CREATE evidence. */
   async inspectRejectedReceipt(jobId: string, guard: () => void = () => undefined): Promise<Job | null> {
     return this.readKnownReceipt(jobId, true, guard);
+  }
+
+  /** Missing normalized fields are NOT confirmation in this exceptional path.
+   * Every frozen content input must be explicitly present and match. Target,
+   * model, ordered media and advanced settings are independently rechecked. */
+  private independentlyReverifiedResolutionReceipt(job: Job, detail: JsonObject, context: OfficialContext,
+    ids: ReturnType<typeof officialCreateIds>, readbackBody: JsonObject, current: () => void): JsonObject | null {
+    if (!isOfficialResolutionReverificationCandidate(job, receiptReverificationHash)) return null;
+    const attempt = job.parameters.officialAttempt as JsonObject, body = attempt.body;
+    const row = Array.isArray(detail.data) && detail.data.length === 1 ? detail.data[0] : undefined;
+    const input = row?.input_params;
+    if (!row || typeof row !== "object" || Array.isArray(row) || !Object.hasOwn(row, "project_id") || row.project_id !== context.project_id
+      || !input || typeof input !== "object" || Array.isArray(input)
+      || !Object.hasOwn(input, "model_variant") || input.model_variant !== body.model_variant
+      || !Object.hasOwn(input, "resolution") || !isExactOfficialResolutionCaseVariant(body.resolution, input.resolution)) return null;
+    if ([detail, row, input].some(value => ["model", "model_variant"].some(key => Object.hasOwn(value, key) && value[key] !== body.model_variant)
+      || Object.hasOwn(value, "avp_session_id") && value.avp_session_id !== context.avp_session_id)) return null;
+    const keys = Object.keys(body).filter(key => !["project_id", "avp_session_id"].includes(key)).sort();
+    if (keys.some(key => !Object.hasOwn(input, key)) || officialInputMismatches(input, body).length
+      || verifiedOptionReadbackFailure(attempt.requiredReadback ?? {}, detail, "task-detail") !== null
+      || officialOrderedMaterialReadbackFailure(readbackBody, detail, "task-detail") !== null) return null;
+    let accepted;
+    try { accepted = verifyOfficialTaskDetailReceipt(detail, context, ids, body, current); }
+    catch (error) {
+      if (!(error instanceof AppError && error.code === "OFFICIAL_SUBMISSION_UNKNOWN")) throw error;
+      current(); return null;
+    }
+    current();
+    const bindingDigest = officialResolutionReverificationBindingDigest(job, receiptReverificationHash);
+    if (!bindingDigest) return null;
+    const proof: OfficialResolutionReverification = { version: 1, kind: "independent-resolution-case-task-detail", queryApiCode: "task_detail",
+      originalErrorCode: "OFFICIAL_SUBMISSION_UNKNOWN", checkedAt: new Date().toISOString(), taskId: ids.taskId,
+      projectId: context.project_id, contextSessionId: context.avp_session_id, modelVariant: body.model_variant, actor: attempt.actor,
+      requestDigest: attempt.requestDigest, bindingDigest, detailDigest: receiptReverificationHash(JSON.stringify(detail)),
+      sentResolution: body.resolution, returnedResolution: input.resolution, verifiedInputKeys: keys };
+    const receipt = { ...accepted, resolutionReverification: proof };
+    const verifiedJob = { ...job, parameters: { ...job.parameters, officialReceipt: receipt,
+      officialAttempt: { ...attempt, state: "accepted" } } };
+    return verifiedOfficialResolutionReverification(verifiedJob, receiptReverificationHash) ? receipt : null;
   }
 
   /** Restore only an in-memory Omni content-readback proof after restart.
@@ -2611,12 +2659,16 @@ export class OfficialMcpService {
     const actor = crypto.createHash("sha256").update(credential.clientId).digest("hex");
     if (attempt.actor !== actor) throw new AppError("OFFICIAL_RESULT_IDENTITY_MISMATCH", "原提交身份不一致，未换身份认领任务");
     const fingerprint = JSON.stringify(attempt);
+    const reverifyResolution = diagnostic && isOfficialResolutionReverificationCandidate(job, receiptReverificationHash);
+    const reverifyBinding = reverifyResolution ? officialResolutionReverificationBindingDigest(job, receiptReverificationHash) : null;
     const current = () => {
       guard();
       const latest = this.service.getJob(jobId), login = this.oauth.store.read();
       if (latest.status !== job.status || latest.platformTaskId !== job.platformTaskId || latest.parameters.officialReceipt
         || JSON.stringify(latest.parameters.officialAttempt) !== fingerprint || !login || this.oauth.connecting
         || crypto.createHash("sha256").update(login.clientId).digest("hex") !== actor || !this.read(ENABLED_KEY, true)) fail("核对期间原任务或连接已变化");
+      if (reverifyResolution && (!isOfficialResolutionReverificationCandidate(latest, receiptReverificationHash)
+        || officialResolutionReverificationBindingDigest(latest, receiptReverificationHash) !== reverifyBinding)) fail("独立核实期间原请求、素材、目标或核实资格已变化");
       const duplicate = this.service.database.db.prepare("SELECT id FROM jobs WHERE id <> ? AND (platform_task_id = ? OR (json_extract(parameters_json, '$.officialReceipt.taskId') = ? AND json_extract(parameters_json, '$.officialReceipt.projectId') = ?)) LIMIT 1")
         .get(jobId, `official:${ids.taskId}`, ids.taskId, context.project_id);
       if (duplicate) fail("此官方任务已关联其他本地条目");
@@ -2628,7 +2680,7 @@ export class OfficialMcpService {
       current();
       if (!selected || selected.context_ref !== context.context_ref || selected.project_id !== context.project_id
         || selected.avp_session_id !== context.avp_session_id || selected.mode !== "capability") fail("官方未确认原提交上下文");
-      const readbackBody = active || diagnostic ? attempt.body : await this.reverifiedOmniReadbackBody(context, attempt, current);
+      const readbackBody = active || diagnostic && !reverifyResolution ? attempt.body : await this.reverifiedOmniReadbackBody(context, attempt, current);
       const queryApiCode = active ? "task_status_query" : "task_detail";
       const document = await this.apiDocs(queryApiCode, context), body = { project_id: context.project_id, task_ids: [ids.taskId] };
       current();
@@ -2636,6 +2688,7 @@ export class OfficialMcpService {
       if (document.operation !== "query" || !properties || !Object.keys(body).every(key => Object.hasOwn(properties, key))
         || validateOfficialRequest(document.request_schema, body)) fail("官方原任务详情契约不兼容");
       let detail = await this.transport.callTool("blue_exec_api", { api_code: queryApiCode, body, context_ref: context.context_ref });
+      current();
       if (active) detail = readActiveGenerationTaskResult(detail, { body: diagnostic
         ? { project_id: context.project_id, avp_session_id: context.avp_session_id, model: attempt.modelVariant } : attempt.body,
       modelVariant: attempt.modelVariant, context, ids }).result;
@@ -2650,6 +2703,23 @@ export class OfficialMcpService {
           mismatches: officialInputMismatches(detail.data[0].input_params, attempt.body),
           optionMismatch: verifiedOptionReadbackFailure(attempt.requiredReadback ?? {}, detail, "task-detail") === "contradictory",
           materialMismatch: officialOrderedMaterialReadbackFailure(attempt.body, detail, "task-detail") === "contradictory" };
+        const independentlyVerified = reverifyResolution
+          ? this.independentlyReverifiedResolutionReceipt(job, detail, context, ids, readbackBody, current) : null;
+        if (independentlyVerified) {
+          current();
+          return this.service.database.transaction(() => {
+            current();
+            const restored = this.patch(jobId, { officialReceipt: independentlyVerified,
+              officialAttempt: { ...attempt, state: "accepted", independentlyReverifiedAt: independentlyVerified.resolutionReverification.checkedAt } }, {
+              status: "running", platformTaskId: `official:${ids.taskId}`, platformExecutionId: String(ids.taskId), automationStage: "submitted",
+              recoveryState: "none", nextRetryAt: null, lastRecoveryCode: null, errorCode: null, errorMessage: null, requiresHumanReason: null,
+              progressLabel: "已完整独立核实原任务；历史校验记录保留，未重新生成", lastCheckedAt: independentlyVerified.resolutionReverification.checkedAt,
+            });
+            this.service.addJobEvent(jobId, "info", "OFFICIAL_RESOLUTION_RECEIPT_REVERIFIED",
+              "按原任务编号完整独立核实项目、模型、全部已发送输入及素材和选项；原创建回执的拒绝记录仍保留，未重新上传、授权或提交生成", { taskId: ids.taskId });
+            return restored;
+          });
+        }
         current();
         return this.patch(jobId, { officialReceiptInspection: inspection }, { lastCheckedAt: inspection.checkedAt });
       }
@@ -2703,6 +2773,9 @@ export class OfficialMcpService {
     this.receiptOutcome(receipt);
     const contextSession = officialReceiptContextSession(receipt)!;
     const credential = this.oauth.store.read(), attempt = job.parameters.officialAttempt as JsonObject | undefined;
+    if (attempt?.receiptRejected && !verifiedOfficialResolutionReverification(job, receiptReverificationHash)) {
+      throw new AppError("OFFICIAL_SUBMISSION_UNKNOWN", "原任务拒绝记录缺少完整独立核实证明，未把后来的结果当作原任务产物");
+    }
     if (!credential || this.oauth.connecting) throw new AppError("OFFICIAL_AUTH_REQUIRED", "请先恢复原官方连接，再查询任务结果");
     const actor = crypto.createHash("sha256").update(credential.clientId).digest("hex");
     if (job.kind !== "generation" || job.status !== "running" || job.parameters.executionEngine !== "official-mcp" || attempt?.state !== "accepted" || attempt.actor !== actor) throw new AppError("OFFICIAL_RESULT_IDENTITY_MISMATCH", "原任务未正式接收或原连接身份不可核对，未换身份查询结果");
@@ -2767,7 +2840,8 @@ export class OfficialMcpService {
           const source = job.parameters.draftUpgrade as JsonObject, input = result.data?.[0]?.input_params;
           const fields = { is_final_from_draft: true, original_task_id: source.sourceTaskId, resolution: "1080p" };
           if (!isKling45DraftVariant(attempt.modelVariant) || source.resolution !== "1080p" || !input || typeof input !== "object"
-            || Object.entries(fields).some(([key, value]) => input[key] !== value) || input.is_draft === true) {
+            || Object.entries(fields).some(([key, value]) => input[key] !== value
+              && !(key === "resolution" && isExactOfficialResolutionCaseVariant(value, input[key]))) || input.is_draft === true) {
             if (result.data?.[0]?.status === "FAIL") return parseOfficialTaskResult(job, receipt, result, running).outcome;
             if (result.data?.[0]?.status !== "SUCCESS") return { ...running, progressLabel: "官方样片转正处理中，等待原样片关联核实" };
             throw new AppError("DRAFT_UPGRADE_RESULT_MISMATCH", "官方尚未确认原可灵样片关联及1080P正式片参数，未把其他视频标为升级结果");

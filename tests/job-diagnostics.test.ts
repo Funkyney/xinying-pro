@@ -8,6 +8,7 @@ import { XinyingService } from "../src/core/service";
 import { createAppPaths } from "../src/core/paths";
 import type { Job, JobEvent } from "../src/shared/contracts";
 import { inspectOfficialCreateResponse } from "../src/shared/official-create-response-inspection";
+import { resolutionReverificationHash, syntheticResolutionReverifiedJob } from "./helpers/official-resolution-reverification";
 
 const id = "11111111-1111-4111-8111-111111111111", at = "2026-12-02T07:00:00.000Z";
 const job = (parameters: Record<string, unknown> = {}, patch: Partial<Job> = {}) => ({ id, kind: "generation", status: "queued", automationStage: "queued",
@@ -16,6 +17,15 @@ const event = (metadata: Record<string, unknown>, patch: Partial<JobEvent> = {})
 const acceptedParameters = () => ({ officialAttempt: { state: "accepted", projectId: "project", sessionId: "session", body: { prompt: "private prompt", image: [{ material_id: 501 }, { material_id: 502 }] },
   historyMaterials: [{ slot: "image", kind: "image", materialId: 501 }, { slot: "image", kind: "image", materialId: 502 }], requestDigest: "a".repeat(64) },
   officialReceipt: { taskId: 71, projectId: "project", contextSessionId: "session", conversationScope: "pro-local" } });
+const independentlyReverifiedJob = () => {
+  const base = acceptedParameters(), projectId = "private-project-identifier", sessionId = "private-context-identifier";
+  return syntheticResolutionReverifiedJob(job({ ...base, executionEngine: "official-mcp",
+    platformUrl: `https://blueaivideo.com/avpAgent?projectId=${projectId}&sessionId=${sessionId}`,
+    officialAttempt: { ...base.officialAttempt, projectId, sessionId, contextRef: "private-context-reference",
+      actor: resolutionReverificationHash("private-client-identity"), body: { ...base.officialAttempt.body, prompt: "PRIVATE_PROMPT" } },
+    officialReceipt: { ...base.officialReceipt, projectId, contextSessionId: sessionId } },
+  { status: "running", platformTaskId: "official:71", platformExecutionId: "71", promptSnapshot: "PRIVATE_PROMPT" }));
+};
 
 describe("portable job diagnostic projection", () => {
   it("distinguishes a local draft/preflight from an actual sent intent", () => {
@@ -75,6 +85,40 @@ describe("portable job diagnostic projection", () => {
     expect(report.submission.state).toBe("inconsistent"); expect(report.submission.mayHaveSubmitted).toBe(true);
     expect(report.submission.automaticResubmitAllowed).toBe(false); expect(report.submission.nextAction).toBe("verify-original-receipt");
   });
+  it("projects a separately reverified acceptance without erasing or exporting the original rejected CREATE evidence", () => {
+    const original = independentlyReverifiedJob(), before = structuredClone(original);
+    const report = buildJobDiagnosticReport(original, [event({ raw: "PRIVATE_EVENT_BODY" }, { code: "OFFICIAL_RESOLUTION_RECEIPT_REVERIFIED" })], at);
+    expect(report.submission).toMatchObject({ state: "accepted", receiptConfirmed: true, officialTaskIds: [71],
+      automaticResubmitAllowed: false, nextAction: "none", reverification: { reason: "resolution-case-independent-task-detail",
+        checkedAt: "2026-12-26T00:00:00.000Z", historicalRejectionRetained: true } });
+    expect(Object.keys(report.submission.reverification!).sort()).toEqual(["checkedAt", "historicalRejectionRetained", "reason"]);
+    expect(report.snapshot.snapshotRequestMatch).toBe(true); expect(report.events[0].code).toBe("OFFICIAL_RESOLUTION_RECEIPT_REVERIFIED");
+    expect(original.parameters.officialAttempt).toMatchObject({ receiptRejected: true,
+      inputMismatches: [{ field: "resolution", expected: "4K", returned: "4k" }] });
+    expect(original).toEqual(before);
+    const serialized = JSON.stringify(report), proof: any = (original.parameters.officialReceipt as any).resolutionReverification;
+    for (const privateValue of ["PRIVATE_PROMPT", "PRIVATE_EVENT_BODY", "private-project-identifier", "private-context-identifier",
+      "private-context-reference", proof.actor, proof.bindingDigest, proof.detailDigest]) expect(serialized).not.toContain(privateValue);
+    expect(report).not.toHaveProperty("resolutionReverification");
+  });
+  it.each(["missing", "boolean", "wrong-actor", "wrong-binding", "wrong-task", "missing-input-key", "extra-raw", "changed-body", "changed-options", "active-protocol"])(
+    "keeps a rejected CREATE inconsistent when the independent proof is %s", mutation => {
+      const original = independentlyReverifiedJob(), attempt: any = original.parameters.officialAttempt, receipt: any = original.parameters.officialReceipt;
+      if (mutation === "missing") delete receipt.resolutionReverification;
+      if (mutation === "boolean") receipt.resolutionReverification = true;
+      if (mutation === "wrong-actor") receipt.resolutionReverification.actor = "f".repeat(64);
+      if (mutation === "wrong-binding") receipt.resolutionReverification.bindingDigest = "0".repeat(64);
+      if (mutation === "wrong-task") receipt.resolutionReverification.taskId = 999;
+      if (mutation === "missing-input-key") receipt.resolutionReverification.verifiedInputKeys = ["resolution"];
+      if (mutation === "extra-raw") receipt.resolutionReverification.raw = { token: "PRIVATE_TOKEN" };
+      if (mutation === "changed-body") attempt.body.image.reverse();
+      if (mutation === "changed-options") attempt.requiredReadback = { auto_portrait_audit: true };
+      if (mutation === "active-protocol") attempt.apiCode = "generation_submit";
+      const before = structuredClone(original), report = buildJobDiagnosticReport(original, [], at);
+      expect(report.submission).toMatchObject({ state: "inconsistent", receiptConfirmed: false, mayHaveSubmitted: true,
+        automaticResubmitAllowed: false, nextAction: "verify-original-receipt" });
+      expect(report.submission).not.toHaveProperty("reverification"); expect(JSON.stringify(report)).not.toContain("PRIVATE_TOKEN"); expect(original).toEqual(before);
+    });
   it("never loses original paid evidence on cancellation or restore-login states", () => {
     const report = buildJobDiagnosticReport(job(acceptedParameters(), { status: "cancelled" }), []);
     expect(report.submission).toMatchObject({ state: "accepted", mayHaveSubmitted: true, automaticResubmitAllowed: false });

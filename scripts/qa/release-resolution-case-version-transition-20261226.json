@@ -1,0 +1,180 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-resolution-case-release-20261226",
+  "version": "1.0.17",
+  "before": {
+    "commit": "9a4a8eead1b99e796f0eae79217d5a97a3542628",
+    "version": "1.0.16",
+    "sourceFiles": 554,
+    "sourceInventorySha256": "92d18eca8a1bfa78f2ac507776868fec637de9fec5cd71f1aa9b6b483ecb5dea",
+    "gate": {
+      "path": "scripts/qa/release-model-switch-version-transition-20261225.mjs",
+      "sha256": "c7b200799c3e5ad2397ab693b9938d36e86ec09c5e09fee4d5d0625941763aee"
+    },
+    "manifest": {
+      "path": "scripts/qa/release-model-switch-version-transition-20261225.json",
+      "sha256": "1d6d89f5e8711f60d8a901a5df19753cdceb43734723bed2a438381043bc0352"
+    },
+    "guard": {
+      "path": "scripts/qa/release-model-switch-security-guard-20261225.mjs",
+      "sha256": "047b0820f664d2e325f147a27f587acb380d6cf436f60091de30692741a31298"
+    }
+  },
+  "authorization": {
+    "sourceRepairApproved": true,
+    "resolutionReceiptRepairAuthorized": true,
+    "publicationAuthorized": true,
+    "versionChangeAuthorized": true,
+    "localReplacementAuthorized": false,
+    "dependencyOrBuildPolicyChangesAuthorized": false,
+    "signingPolicyChangesAuthorized": false,
+    "credentialsOrProfileAccessAuthorized": false,
+    "generationOrUploadAuthorized": false,
+    "priorPermissionGrantsInherited": false,
+    "windowsReleaseAuthorized": true,
+    "macReleaseAuthorized": false
+  },
+  "beforeFixture": {
+    "path": "tests/fixtures/official-generation-resolution-case-release-before-20261226.json",
+    "sha256": "51a56c2da11baf92417b33d7205178a1ec9646454e2dd116de7c6de3754deec7"
+  },
+  "changes": {
+    "src/cli/director-run.ts": {
+      "beforeSha256": "74024f7ecb3f61a20a7e694fee040655c5b6dace3b991e1b9c23b647002c85d2",
+      "afterSha256": "d2a1952cbf876faf56f6043b6db8f33b4816e6a24eae2ca3bf513706b6b1d4e5"
+    },
+    "src/core/job-diagnostics.ts": {
+      "beforeSha256": "05f770007112c585693286ba1285b1d5ea10006a2e1c70563c3d7252646a169b",
+      "afterSha256": "19054476f5ef46ca269f6cb3130515302bd0c9394e32874e0b0c399733ffe140"
+    },
+    "src/core/official-accepted-recovery.ts": {
+      "beforeSha256": "9bfc04e6a1ff59942800edadb5f02a2fde646700e98a42a24fbd34c49d2483f9",
+      "afterSha256": "0be44adcc9c5b00ffd0d652bd5db23469550b73258bd48bbcd16a3970a071345"
+    },
+    "src/main/ai/chat-generation-results.ts": {
+      "beforeSha256": "0d7d70e5a15a1a525960b5b8c6ce324e05ef41ff1e577b4f8e3bedeb0a2337e9",
+      "afterSha256": "e043fc1ec0170e3e6d6ce4f363115cc8314375d19f57885fe7e74e39e8e4720b"
+    },
+    "src/main/official-mcp/create-receipt.ts": {
+      "beforeSha256": "ba44c42db1c65a0b9ec481b550a0c20fc4733cbc12cd751e34bfc41f37d22b06",
+      "afterSha256": "a56e52ea73075986c68fabeae7ef880953863b446830496d8ec7a90815872980"
+    },
+    "src/main/official-mcp/service.ts": {
+      "beforeSha256": "33a5006cda12db7cc96876824e16aa063069ecb16b0e156a9ada7e89bf2ad218",
+      "afterSha256": "6c99f7da0a0e4206ac184fdce3685bef8de10422bc020e4f019307b2ded77c80"
+    },
+    "src/main/official-mcp/verified-generation-options.ts": {
+      "beforeSha256": "16cfae947a379358822254dd16463bb1e092dd4e5457ca7c8772ccfd904c2b14",
+      "afterSha256": "0f3b257f63eca04707e46b29f02dd29660fceb81b50cb1c5004a6d464ed6816f"
+    },
+    "src/renderer/AiChatGeneration.tsx": {
+      "beforeSha256": "ad5df22560c13819a3c998611dfabe8ece2bbb30103887b285ffbd87922e6374",
+      "afterSha256": "edc7d4d5e938ce32cd1de7951200ffd3beeae73d0de4b8743d60c6ec6b1ad882"
+    },
+    "src/shared/ai-contracts.ts": {
+      "beforeSha256": "a51f0ac4e5a56bc4881bd7af500ecdd49ec52cb39399b9da14c005e805f33c8c",
+      "afterSha256": "8a6563edc62de5f0f9c918ae27273686488f1f719a2d10e373eb461c5b21e4e7"
+    },
+    "src/shared/job-diagnostics.ts": {
+      "beforeSha256": "4ee88e1c6ee1dc57ce91f3ce78233d32ad7121f09e46fe7477e26af5eda2ca7e",
+      "afterSha256": "afde470354fc3660560b254791e075e00a1e0c493f71a9c509170fe2014a74f6"
+    }
+  },
+  "added": {
+    "src/shared/official-resolution-reverification.ts": {
+      "sha256": "62a8c965a9d0928ea7a254c71394e8a8c2ac263faf6bbf6c4d85415e8de4d436"
+    },
+    "src/shared/official-resolution.ts": {
+      "sha256": "bf9eb7bcede55357dfd9172f3b9674956fdb3f38f50f900178bf71eaf3304800"
+    }
+  },
+  "removed": [],
+  "after": {
+    "sourceFiles": 556,
+    "sourceInventorySha256": "51ec8e84109cb26fc53bb877027bc5a257757e14560eab23de00aa92a65937bc"
+  },
+  "routing": {
+    ".github/workflows/ci.yml": [
+      {
+        "current": "release-resolution-case-security-guard-20261226.mjs",
+        "previous": "release-model-switch-security-guard-20261225.mjs",
+        "count": 1
+      },
+      {
+        "current": "release-resolution-case-version-transition-20261226.mjs",
+        "previous": "release-model-switch-version-transition-20261225.mjs",
+        "count": 1
+      },
+      {
+        "current": "Verify the current resolution-receipt update and immutable historical release chain",
+        "previous": "Verify the current model-switch update and immutable historical release chain",
+        "count": 1
+      }
+    ],
+    ".github/workflows/release.yml": [
+      {
+        "current": "release-resolution-case-security-guard-20261226.mjs",
+        "previous": "release-model-switch-security-guard-20261225.mjs",
+        "count": 1
+      },
+      {
+        "current": "release-resolution-case-version-transition-20261226.mjs",
+        "previous": "release-model-switch-version-transition-20261225.mjs",
+        "count": 1
+      },
+      {
+        "current": "Verify the separately authorized 1.0.17 resolution-receipt update and preserved historical proof chain",
+        "previous": "Verify the separately authorized 1.0.16 model-switch update and preserved historical proof chain",
+        "count": 1
+      },
+      {
+        "current": "verify-resolution-case-release-20261226.mjs",
+        "previous": "verify-model-switch-release-20261225.mjs",
+        "count": 1
+      }
+    ],
+    "scripts/packaging/after-pack.cjs": [
+      {
+        "current": "release-resolution-case-security-guard-20261226.mjs",
+        "previous": "release-model-switch-security-guard-20261225.mjs",
+        "count": 1
+      }
+    ],
+    "scripts/packaging/before-pack.cjs": [
+      {
+        "current": "release-resolution-case-security-guard-20261226.mjs",
+        "previous": "release-model-switch-security-guard-20261225.mjs",
+        "count": 1
+      }
+    ]
+  },
+  "securityPolicy": {
+    "dependencyGraphAndLockNodesUnchanged": true,
+    "buildConfigurationAndSigningUnchanged": true,
+    "guardOnlyProofImportChanged": true,
+    "inheritedRuntimePackageBanUnchanged": true,
+    "highCriticalAndProductionReachabilityChecksUnchanged": true,
+    "nativePackageVerificationRequired": true
+  },
+  "current": {
+    "adapterRevision": 6,
+    "electronVersion": "43.9.2",
+    "files": {
+      ".gitattributes": "1538d4812f485740ddca1453ba64cd4542b42d00d2dbfeafb977cfe486320bc9",
+      ".github/workflows/ci.yml": "24820efdab8cb4374d2fc81bfb88a65bf25a3197cd98bd0a458d7453feb46675",
+      ".github/workflows/release.yml": "898a91c12bf3deec5335fca1ef39ed1bab2a0a97800c3520cfc11caa5ac1bbb2",
+      "package-lock.json": "bbd2e8834d420e1e02ac44ccff6d7acf369a695cdad5faba8d0bad2d7fc2a92e",
+      "package.json": "3a0a88183363da2e2918d0fa5e43eceba83964cdddce411145bf4dfd0d38a630",
+      "scripts/packaging/after-pack.cjs": "6bcb37966b02dc9c232a5ce0eac35a23952d794b01044c48c053831579ed82b8",
+      "scripts/packaging/before-pack.cjs": "21fccf9da3742335a7686e985c3aa7ea92f59ba29d5418b2865e7265b94350e4"
+    },
+    "guard": {
+      "path": "scripts/qa/release-resolution-case-security-guard-20261226.mjs",
+      "sha256": "78ea8b294e75faa173ae38b022e5f5fde1fd0ac69c789a08e44a2b42ae8eb846"
+    },
+    "nativeVerification": {
+      "scripts/fixtures/resolution-case-release-native-20261226.cjs": "ec60ac902f78785210048ae43d6e160f759a17037f8561ece4613fb198878e25",
+      "scripts/verify-resolution-case-release-20261226.mjs": "e78691052c1ba03a562a7585f71ccaf717d43a2d784ad9c089669a53afc2e817"
+    }
+  }
+}

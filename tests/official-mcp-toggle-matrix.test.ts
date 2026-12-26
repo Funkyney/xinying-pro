@@ -70,3 +70,28 @@ describe("exact negative option normalization, not absent means false", () => {
     expect(verifiedOfficialOptionProperty({ enhance_video_hd }, model, "enhance_video_hd", { supported: true })).toEqual(enhance_video_hd);
   });
 });
+
+describe.each(["create", "task-detail"] as const)("HD option resolution case in %s readback", source => {
+  const wrap = (input: unknown) => source === "create" ? { data: { data: { task_data: { input_params: input } } } } : { data: [{ input_params: input }] };
+  it.each([["4k", "4K"], ["1080p", "1080P"]] as const)("accepts only unit-case normalization %s / %s while retaining HD-on/off checks", (resolution, returned) => {
+    for (const enabled of [false, true]) {
+      const required = { enhance_video_hd: { enabled, resolution } }, before = structuredClone(required);
+      const input = { ...normalizedOfficialGenerationInput({ resolution, generateAudio: false, tools: [], enhance_video_hd: enabled }), resolution: returned };
+      expect(verifiedOptionReadbackFailure(required, wrap(input), source)).toBeNull();
+      expect(required).toEqual(before);
+      expect(verifiedOptionReadbackFailure(required, wrap({ ...input, is_draft: true }), source)).toBe("contradictory");
+      expect(verifiedOptionReadbackFailure(required, wrap({ ...input, enhance_video_hd: !enabled }), source)).toBe("contradictory");
+      if (enabled) {
+        const missingBilling: Record<string, unknown> = { ...input }; delete missingBilling.hd_billing_mode;
+        expect(verifiedOptionReadbackFailure(required, wrap(missingBilling), source)).toBe("missing");
+      } else {
+        expect(verifiedOptionReadbackFailure(required, wrap({ ...input, hd_billing_mode: "real_task" }), source)).toBe("contradictory");
+      }
+    }
+  });
+  it.each(["2160p", "1080p", "4.0K", " 4K", "4K\n", "AUTO", null, 4])("never treats non-case resolution %s as confirmed", returned => {
+    const required = { enhance_video_hd: { enabled: false, resolution: "4k" } };
+    const input = { ...normalizedOfficialGenerationInput({ resolution: "4k", generateAudio: false, tools: [] }), resolution: returned };
+    expect(verifiedOptionReadbackFailure(required, wrap(input), source)).not.toBeNull();
+  });
+});

@@ -7,6 +7,7 @@ import { XinyingDatabase } from "../src/core/database";
 import { XinyingService } from "../src/core/service";
 import { createAppPaths } from "../src/core/paths";
 import type { Job } from "../src/shared/contracts";
+import { syntheticResolutionReverifiedJob } from "./helpers/official-resolution-reverification";
 
 describe("durable official accepted generation recovery", () => {
   let temporary: string, database: XinyingDatabase, service: XinyingService;
@@ -41,6 +42,11 @@ describe("durable official accepted generation recovery", () => {
     database.close(); database = new XinyingDatabase(paths.databasePath); service = new XinyingService(database, paths);
     return service.recoverInterruptedJobs();
   }
+  function independentlyReverifiedCheckpoint() {
+    const original = checkpoint(), synthetic = syntheticResolutionReverifiedJob(original);
+    return service.recordJobExecutionState(original.id, { officialAttempt: synthetic.parameters.officialAttempt,
+      officialReceipt: synthetic.parameters.officialReceipt });
+  }
   it.each(["pending", "formal"])("restores a verified %s checkpoint by local read only across a real SQLite reopen", source => {
     const job = checkpoint();
     if (source === "formal") service.updateJob(job.id, { platformTaskId: "official:201", platformExecutionId: "201" });
@@ -61,6 +67,41 @@ describe("durable official accepted generation recovery", () => {
     expect(restart()).toMatchObject([{ id: job.id, status: "running", platformTaskId: "official:201", lastRecoveryCode: null, errorCode: null }]);
     const restored = service.getJob(job.id); expect(restart()).toEqual([]); expect(service.getJob(job.id)).toEqual(restored);
   });
+  it.each(["pending", "formal"])("restores independently reverified %s acceptance while retaining the original rejected CREATE across SQLite reopen", marker => {
+    const current = independentlyReverifiedCheckpoint();
+    if (marker === "formal") service.updateJob(current.id, { platformTaskId: "official:201", platformExecutionId: "201" });
+    const before = service.getJob(current.id), project = service.getProject(before.projectId!);
+    expect(before.parameters.officialAttempt).toMatchObject({ receiptRejected: true,
+      inputMismatches: [{ field: "resolution", expected: "4K", returned: "4k" }] });
+    expect(restart()).toMatchObject([{ id: before.id, status: "running", platformTaskId: "official:201", platformExecutionId: "201" }]);
+    const restored = service.getJob(before.id);
+    expect(restored.parameters).toEqual(before.parameters); expect(restored.references).toEqual(before.references);
+    expect(restored.promptSnapshot).toBe(before.promptSnapshot); expect(service.getProject(project.id)).toEqual(project);
+    expect(service.nextQueuedJob()).toBeNull(); expect(service.listJobs()).toHaveLength(1);
+    expect(service.listJobEvents(before.id).filter(event => event.code === "OFFICIAL_ACCEPTED_RECEIPT_RECOVERED")).toHaveLength(1);
+    expect(restart()).toEqual([]); expect(service.getJob(before.id)).toEqual(restored);
+  });
+  it.each(["missing", "boolean", "wrong-actor", "wrong-binding", "wrong-task", "missing-input-key", "extra-raw", "changed-body", "changed-options", "active-protocol", "pending-upload"])(
+    "does not use a %s independent proof to bypass a retained CREATE rejection", mutation => {
+      const current = independentlyReverifiedCheckpoint(), attempt: any = structuredClone(current.parameters.officialAttempt), receipt: any = structuredClone(current.parameters.officialReceipt);
+      if (mutation === "missing") delete receipt.resolutionReverification;
+      if (mutation === "boolean") receipt.resolutionReverification = true;
+      if (mutation === "wrong-actor") receipt.resolutionReverification.actor = "f".repeat(64);
+      if (mutation === "wrong-binding") receipt.resolutionReverification.bindingDigest = "0".repeat(64);
+      if (mutation === "wrong-task") receipt.resolutionReverification.taskId = 999;
+      if (mutation === "missing-input-key") receipt.resolutionReverification.verifiedInputKeys = ["resolution"];
+      if (mutation === "extra-raw") receipt.resolutionReverification.raw = { token: "PRIVATE_TOKEN" };
+      if (mutation === "changed-body") attempt.body.prompt = "other prompt";
+      if (mutation === "changed-options") attempt.requiredReadback = { auto_portrait_audit: true };
+      if (mutation === "active-protocol") attempt.apiCode = "generation_submit";
+      service.recordJobExecutionState(current.id, { officialAttempt: attempt, officialReceipt: receipt,
+        ...(mutation === "pending-upload" ? { officialUploadPending: { sha256: "0".repeat(64) } } : {}) }); const before = service.getJob(current.id);
+      restart(); const after = service.getJob(current.id);
+      expect(after).toMatchObject({ status: "needs-human", errorCode: "APP_RESTART_DURING_SUBMIT" });
+      expect(after.parameters).toEqual(before.parameters); expect(after.platformTaskId).toBe(before.platformTaskId);
+      expect(service.nextQueuedJob()).toBeNull(); expect(service.listJobs()).toHaveLength(1);
+      expect(service.listJobEvents(current.id).some(event => event.code === "OFFICIAL_ACCEPTED_RECEIPT_RECOVERED")).toBe(false);
+    });
   it.each(["running", "completed", "failed", "cancelled", "needs-login", "needs-human", "queued"] as const)("does not reinterpret an existing %s job as interrupted", status => {
     const job = checkpoint(); service.updateJob(job.id, { status }); const before = service.getJob(job.id);
     expect(restart()).toEqual([]); expect(service.getJob(job.id)).toEqual(before);

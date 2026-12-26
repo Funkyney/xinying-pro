@@ -9,7 +9,9 @@ import { officialModelUpdateSourceBaseline, readReviewedOfficialModelUpdatePrede
 import { readOfficialModelUpdateReleaseSnapshot, projectReviewedOfficialModelUpdateReleaseSourceSnapshot,
   officialModelUpdateReleaseBeforePath, officialModelUpdateReleaseLockPatchPath, officialModelUpdateReleaseReviewPath,
   atomicSubmissionBeforePath, preAtomicReleaseVerifierPath } from "../../scripts/qa/release-official-model-update-version-transition-20261224.mjs";
-import { readModelSwitchReleaseSnapshot, projectReviewedModelSwitchReleaseSourceSnapshot } from "../../scripts/qa/release-model-switch-version-transition-20261225.mjs";
+import { readModelSwitchReleaseSnapshot, projectReviewedModelSwitchReleaseSourceSnapshot,
+  modelSwitchReleaseBeforePath, modelSwitchReleaseReviewPath } from "../../scripts/qa/release-model-switch-version-transition-20261225.mjs";
+import { readResolutionCaseReleaseSnapshot, projectReviewedResolutionCaseReleaseSourceSnapshot } from "../../scripts/qa/release-resolution-case-version-transition-20261226.mjs";
 import { projectReviewedVideoAuthorizationLegacyReleaseSnapshot, releaseVideoAuthorizationLegacyTransitionPath,
   videoAuthorizationLegacyBeforePath } from "../../scripts/qa/release-video-authorization-legacy-version-transition-20261220.mjs";
 import { modelDisplayNameBeforePath, releaseModelDisplayNameTransitionPath } from "../../scripts/qa/release-model-display-name-version-transition-20261220.mjs";
@@ -17,13 +19,22 @@ import { modelCompatibilityBeforePath, modelCompatibilityTransitionPath } from "
 import { releaseVideoReferenceVersionTransitionPath } from "../../scripts/qa/release-video-reference-version-transition-20261218.mjs";
 import { videoReferencePermissionBeforePath, videoReferencePermissionTransitionPath } from "../../scripts/qa/video-reference-permission-transition-20261218.mjs";
 
-/** A new release passes its independently pinned proof before historical
+/** A 1.0.17 checkout must pass its independent proof before an unchanged,
+ * complete 1.0.16 snapshot reaches any historical consumer. */
+export function readReviewedModelSwitchReleaseSnapshot(repository: string) {
+  const version = JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version;
+  return version === "1.0.17"
+    ? projectReviewedResolutionCaseReleaseSourceSnapshot(readResolutionCaseReleaseSnapshot(repository)).predecessorSnapshot
+    : readModelSwitchReleaseSnapshot(repository);
+}
+
+/** Each successor passes its independently pinned proof before historical
  * consumers receive the unchanged, complete 1.0.15 snapshot. Never treat the
- * live 1.0.16 sources or its release configuration as approved 1.0.15 bytes. */
+ * live successor sources or release configuration as approved old bytes. */
 export function readReviewedOfficialModelUpdateReleaseSnapshot(repository: string) {
   const version = JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version;
-  return version === "1.0.16"
-    ? projectReviewedModelSwitchReleaseSourceSnapshot(readModelSwitchReleaseSnapshot(repository)).predecessorSnapshot
+  return version === "1.0.16" || version === "1.0.17"
+    ? projectReviewedModelSwitchReleaseSourceSnapshot(readReviewedModelSwitchReleaseSnapshot(repository)).predecessorSnapshot
     : readOfficialModelUpdateReleaseSnapshot(repository);
 }
 
@@ -31,7 +42,7 @@ export function readReviewedOfficialModelUpdateReleaseSnapshot(repository: strin
  * 545-source predecessor can enter the unchanged diagnostic gate. */
 function readReviewedOfficialModelUpdatePredecessorSnapshot(repository: string) {
   const version = JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version;
-  if (version !== "1.0.15" && version !== "1.0.16") return readSourceOnlyPredecessor(repository);
+  if (version !== "1.0.15" && version !== "1.0.16" && version !== "1.0.17") return readSourceOnlyPredecessor(repository);
   const release = projectReviewedOfficialModelUpdateReleaseSourceSnapshot(readReviewedOfficialModelUpdateReleaseSnapshot(repository));
   return projectReviewedOfficialModelUpdateSourceSnapshot(release.historicalSourceSnapshot).predecessorSnapshot;
 }
@@ -128,7 +139,7 @@ export function createReviewedSubmissionReceiptUiRepairMirror(repository: string
  * an owned exact 1.0.14 source-only view is exposed to historical consumers. */
 export function createReviewedOfficialModelUpdateSourceReleaseMirror(repository: string) {
   const version = JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version;
-  const sourceSnapshot = version === "1.0.15" || version === "1.0.16"
+  const sourceSnapshot = version === "1.0.15" || version === "1.0.16" || version === "1.0.17"
     ? projectReviewedOfficialModelUpdateReleaseSourceSnapshot(readReviewedOfficialModelUpdateReleaseSnapshot(repository)).historicalSourceSnapshot
     : readOfficialModelUpdateSourceSnapshot(repository);
   return writeReleaseMirror(sourceReleaseMirrorFiles(repository, sourceSnapshot));
@@ -157,7 +168,7 @@ function sourceReleaseMirrorFiles(repository: string, sourceSnapshot: any): Reco
  * permissive source exception. No installed dependencies/profile are copied. */
 export function createReviewedOfficialModelUpdateReleaseMirror(repository: string) {
   const snapshot = readReviewedOfficialModelUpdateReleaseSnapshot(repository);
-  if (JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version !== "1.0.16") {
+  if (!["1.0.16", "1.0.17"].includes(JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version)) {
     projectReviewedOfficialModelUpdateReleaseSourceSnapshot(snapshot);
   }
   // The reader above has already executed the independently pinned new gate
@@ -165,9 +176,13 @@ export function createReviewedOfficialModelUpdateReleaseMirror(repository: strin
   // CURRENT raw 1.0.15 evidence, not another inverse to 1.0.14 and 1.0.13.
   // Collect their retained metadata directly from that verified same snapshot;
   // the old proposer and every tamper-negative case still verify it again.
+  return { ...writeReleaseMirror(officialModelUpdateReleaseMirrorFiles(snapshot)), snapshot };
+}
+
+function officialModelUpdateReleaseMirrorFiles(snapshot: any): Record<string, Uint8Array> {
   const sourceSnapshot = snapshot.sourceSnapshot, diagnostic = sourceSnapshot.predecessorSnapshot;
   const sources = snapshot.sourceSnapshot.predecessorSnapshot.releaseSnapshot.historicalSnapshot.historicalSnapshot.compatibilitySnapshot.releaseSnapshot.repairSnapshot.sourceBytes;
-  const owned = writeReleaseMirror({ ...releaseMirrorFiles(diagnostic.releaseSnapshot), ...sources, ...sourceSnapshot.newDeclarationBytes,
+  return { ...releaseMirrorFiles(diagnostic.releaseSnapshot), ...sources, ...sourceSnapshot.newDeclarationBytes,
     [officialModelUpdateSourceReviewPath]: sourceSnapshot.manifestBytes,
     [officialModelUpdateSourceBeforePath]: sourceSnapshot.beforeBytes,
     [officialModelUpdateSourceBaseline.predecessorVerifierPath]: sourceSnapshot.predecessorVerifierBytes,
@@ -180,6 +195,23 @@ export function createReviewedOfficialModelUpdateReleaseMirror(repository: strin
     [officialModelUpdateReleaseLockPatchPath]: snapshot.lockPatchBytes,
     [officialModelUpdateReleaseReviewPath]: snapshot.manifestBytes,
     [atomicSubmissionBeforePath]: snapshot.atomicBeforeBytes,
-    [preAtomicReleaseVerifierPath]: snapshot.baseVerifierBytes });
-  return { ...owned, snapshot };
+    [preAtomicReleaseVerifierPath]: snapshot.baseVerifierBytes };
+}
+
+/** Execute the original 1.0.16 proposer and every strict negative assertion
+ * against its verified owned tree. The 1.0.17 proof supplies exact old bytes;
+ * nothing rewrites a version in the live source or loosens the frozen gate. */
+export function createReviewedModelSwitchReleaseMirror(repository: string) {
+  const snapshot = readReviewedModelSwitchReleaseSnapshot(repository);
+  if (JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version !== "1.0.17") {
+    projectReviewedModelSwitchReleaseSourceSnapshot(snapshot);
+  }
+  const files: Record<string, Uint8Array> = {
+    ...officialModelUpdateReleaseMirrorFiles(snapshot.predecessorSnapshot),
+    ...snapshot.newEvidenceBytes,
+    [modelSwitchReleaseBeforePath]: snapshot.beforeBytes,
+    [modelSwitchReleaseReviewPath]: snapshot.manifestBytes,
+    "scripts/qa/release-official-model-update-version-transition-20261224.mjs": snapshot.predecessorVerifierBytes,
+  };
+  return { ...writeReleaseMirror(files), snapshot };
 }

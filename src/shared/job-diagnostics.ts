@@ -23,6 +23,7 @@ export interface JobDiagnosticReport {
     createdAt: string | null; updatedAt: string | null; errorCode: string | null; unrecognizedErrorCode: boolean };
   submission: { state: DiagnosticSubmissionState; receiptConfirmed: boolean; mayHaveSubmitted: boolean;
     officialTaskIds: number[]; automaticResubmitAllowed: false; requestDigest: string | null;
+    reverification?: { reason: "resolution-case-independent-task-detail"; checkedAt: string; historicalRejectionRetained: true };
     nextAction: "none" | "restore-official-connection" | "verify-original-receipt" | "verify-upload" | "inspect-existing-task" | "review-preflight" };
   responseInspection?: OfficialCreateResponseInspection;
   activeResponseInspection?: ActiveGenerationReceiptEvidence;

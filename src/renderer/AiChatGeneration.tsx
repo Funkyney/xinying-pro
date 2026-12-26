@@ -105,7 +105,8 @@ export function AiChatGeneration({ conversationId, delivery, onPreview, onRefere
       {job.officialTaskId && <small>官方任务号：{job.officialTaskId}</small>}
       {job.error && <p className="ai-error" role="alert">{job.errorCode ? `${job.errorCode} · ` : ""}{job.error}</p>}
       {!job.error && job.label && !delivery.results.length && <p>{job.label}</p>}
-      {job.inspection && <div role="status"><p>原任务查询状态：{job.inspection.status}。原回执校验未通过，此查询不会将它改为成功。</p>
+      {job.reverification && <p role="status">已完整独立核实原任务。历史校验记录保留，未重新生成。</p>}
+      {job.inspection && !job.reverification && <div role="status"><p>原任务查询状态：{job.inspection.status}。原回执校验未通过，此查询不会将它改为成功。</p>
         {job.inspection.mismatches.map(item => <p key={item.field}>{item.label}（{item.field}）：提交 {item.expected}，返回 {item.returned}</p>)}
         {job.inspection.optionMismatch && <p>高级选项回显仍不一致。</p>}{job.inspection.materialMismatch && <p>素材编号或顺序回显仍不一致。</p>}
         {!job.inspection.mismatches.length && <p>当前详情未显示同名参数差异；创建时的矛盾证据仍保留，不能据此自动认领结果。</p>}

@@ -42,10 +42,12 @@ describe("active generation service follows a frozen exact-model protocol (all r
       if (tool === "blue_exec_api" && args.api_code === "generation_submit") {
         createBody = structuredClone(args.body);
         if (createMode === "unknown") return { code: 0, data: { unexpected: true } };
-        return { code: 0, status: "success", data: { task_id: 9001, event_id: 42, project_id: activeResponseProject, model: args.body.model } };
+        return { code: 0, status: "success", data: { task_id: 9001, event_id: 42, project_id: activeResponseProject, model: args.body.model,
+          ...(createMode === "unit-case" ? { input_params: { resolution: args.body.resolution.toLowerCase() } } : {}) } };
       }
       if (tool === "blue_exec_api" && args.api_code === "task_status_query") return { code: 0, data: [{ task_id: 9001, event_id: 42,
-        project_id: activeResponseProject, status: taskState, input_params: structuredClone(createBody), artifacts: [
+        project_id: activeResponseProject, status: taskState, input_params: { ...structuredClone(createBody),
+          ...(createMode === "unit-case" ? { resolution: createBody.resolution.toLowerCase() } : {}) }, artifacts: [
           { state: "ready", media_type: "image", url: "https://cdn.example/synthetic-original-a.png", width: 8192, height: 1024 },
           { state: "ready", media_type: "image", url: "https://cdn.example/synthetic-original-b.png", width: 8192, height: 1024 },
         ] }] };
@@ -83,6 +85,16 @@ describe("active generation service follows a frozen exact-model protocol (all r
     expect(creates()).toHaveLength(1); expect(creates()[0][1].api_code).toBe("generation_submit");
     expect(callTool.mock.calls.some(([tool, args]) => tool === "blue_exec_api" && args.api_code === "task_detail")).toBe(false);
     expect(runtime.upload).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
+  });
+  it("tracks a case-normalized active receipt through result inspection with one synthetic dispatch", async () => {
+    createMode = "unit-case";
+    const job = await task("Nanobanana 3 稳定版", "8:1", "8K");
+    expect(await official.submitIfSupported(job)).toMatchObject({ status: "running", platformTaskId: "official:9001" });
+    const accepted = core.getJob(job.id), frozen = structuredClone(accepted.parameters.officialAttempt.body);
+    expect(frozen.resolution).toBe("8K");
+    expect(await official.inspect(accepted)).toMatchObject({ status: "completed" });
+    expect(core.getJob(job.id).parameters.officialAttempt.body).toEqual(frozen);
+    expect(creates()).toHaveLength(1); expect(runtime.upload).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
   });
   it.each(["unknown", "foreign-project"])("keeps %s active acceptance unconfirmed and never retries through legacy", async mode => {
     const job = await task();

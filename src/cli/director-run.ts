@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { DirectorManifest, DirectorRunPreparation, GenerationBatch, Job, JobStatus } from "../shared/contracts";
 import type { XinyingService } from "../core/service";
 import { AppError } from "../core/errors";
@@ -11,6 +12,7 @@ import { requireGenerationRequestId } from "../core/generation-batch-requests";
 import { manualSnapshotDigest } from "../core/generation-snapshot";
 import { inspectGenerationReceiptTarget } from "../shared/generation-receipt-target";
 import { portraitReviewRecovery, portraitReviewRecoveryMessage } from "../shared/portrait-review-recovery";
+import { verifiedOfficialResolutionReverification } from "../shared/official-resolution-reverification";
 
 const BLOCKING_STATUSES = new Set<JobStatus>(["failed", "needs-login", "needs-human", "cancelled"]);
 
@@ -47,7 +49,8 @@ export function hasConfirmedGenerationReceipt(job: Job): boolean {
   if (job.parameters.executionEngine === "official-mcp" && receipt) {
     // A declared-but-invalid official receipt cannot become valid through the
     // generic legacy running-state branch below.
-    return target.status === "matched";
+    return target.status === "matched" && (!(job.parameters.officialAttempt as Record<string, unknown> | undefined)?.receiptRejected
+      || verifiedOfficialResolutionReverification(job, text => crypto.createHash("sha256").update(text).digest("hex")) !== null);
   }
   return ["running", "completed"].includes(job.status) && Boolean(job.platformTaskId?.trim())
     && !/^(?:official-pending:|pending-chat:)/.test(job.platformTaskId!);

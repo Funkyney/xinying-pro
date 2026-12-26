@@ -11,6 +11,39 @@ const result = (input: unknown, source: "create" | "task-detail"): Data => sourc
 const ordered = (body: Data) => Object.fromEntries(["image", "video"].filter(slot => Array.isArray(body[slot]))
   .map(slot => [`${slot}_items_ordered`, body[slot].map((item: Data) => ({ type: item.source_asset_id ? "asset" : "normal", ...item }))]));
 
+describe.each(["create", "task-detail"] as const)("resolution unit case in %s", source => {
+  const check = (body: Data, input: Data, edit: (response: Data) => void = () => undefined) => {
+    const response = result(input, source); edit(response);
+    return source === "create"
+      ? verifyOfficialCreateReceipt(response, context, officialCreateIds(response), () => undefined, body)
+      : verifyOfficialTaskDetailReceipt(response, context, { taskId: 81 }, body, () => undefined);
+  };
+  it.each([["4K", "4k"], ["1080p", "1080P"]])("accepts %s / %s without rewriting the frozen request", (expected, returned) => {
+    const body = { model_variant: "synthetic:reference2video", resolution: expected }, original = structuredClone(body);
+    expect(check(body, { ...body, resolution: returned })).toMatchObject({ taskId: 81 });
+    expect(officialInputMismatches({ resolution: returned }, body)).toEqual([]);
+    expect(body).toEqual(original);
+  });
+  it.each(["2160p", "1080p", "4.0k", " 4k", "4k\n", "AUTO", null, 4])("keeps a non-case resolution change %s rejected", returned => {
+    expect(() => check({ resolution: "4K" }, { resolution: returned })).toThrow(expect.objectContaining({ code: "OFFICIAL_SUBMISSION_UNKNOWN" }));
+  });
+  it("does not conceal another input, project, session or event conflict behind matching resolution case", () => {
+    const body = { model_variant: "synthetic:reference2video", resolution: "4K", image: [{ material_id: 1 }, { material_id: 2 }] };
+    for (const input of [{ model_variant: "other:model" }, { project_id: "another-project" }, { image: [...body.image].reverse() }]) {
+      expect(() => check(body, { resolution: "4k", ...input })).toThrow(expect.objectContaining({ code: "OFFICIAL_SUBMISSION_UNKNOWN" }));
+    }
+    expect(() => check(body, { resolution: "4k" }, response => {
+      response.project_id = "another-project";
+    })).toThrow(expect.objectContaining({ code: "OFFICIAL_SUBMISSION_UNKNOWN" }));
+    expect(() => check(body, { resolution: "4k", avp_session_id: "one-session" }, response => {
+      response.avp_session_id = "another-session";
+    })).toThrow(expect.objectContaining({ code: "OFFICIAL_SUBMISSION_UNKNOWN" }));
+    if (source === "task-detail") expect(() => check(body, { resolution: "4k" }, response => {
+      response.data[0].task_id = 82;
+    })).toThrow(expect.objectContaining({ code: "OFFICIAL_SUBMISSION_UNKNOWN" }));
+  });
+});
+
 describe("explicit official generation readback is not allowed to contradict the immutable request", () => {
   const body = { prompt: "  原文\n@图片1 @图片2  ", model_variant: "synthetic:reference2video", aspect: "16:9", duration: 5,
     resolution: "720p", generateAudio: false, image: [{ material_id: 9 }, { material_id: 2 }], audio: [{ material_id: 8 }] };

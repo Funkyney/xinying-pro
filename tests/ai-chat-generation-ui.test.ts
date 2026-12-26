@@ -54,6 +54,29 @@ describe("chat generated image cards", () => {
     expect(host.textContent).toContain("原任务查询状态：SUCCESS"); expect(host.textContent).toContain("此查询不会将它改为成功");
     expect(host.textContent).toContain("提交 2K，返回 null"); expect(host.querySelector("img")).toBeNull(); expect(refreshReceipts).not.toHaveBeenCalled();
   });
+  it.each(["mismatch", "no-current-difference"])("shows independent reverification instead of the obsolete %s inspection warning without querying or generating", async shape => {
+    const card = stopped(); card.status = "completed";
+    card.jobs[0] = { ...card.jobs[0], status: "completed", error: undefined, errorCode: undefined, canRefresh: false,
+      inspection: { taskId: 2286845, status: "SUCCESS", receiptStillRejected: true, checkedAt: "earlier-inspection", optionMismatch: false, materialMismatch: false,
+        mismatches: shape === "mismatch" ? [{ field: "resolution", label: "分辨率", expected: "4K", returned: "4k" }] : [] },
+      reverification: { reason: "resolution-case-independent-task-detail", checkedAt: "2026-12-26T00:00:00.000Z", historicalRejectionRetained: true } };
+    const before = structuredClone(card), preview = vi.fn();
+    await act(async () => root.render(createElement(AiChatGeneration, { conversationId: "chat", delivery: card, onPreview: preview })));
+    expect(host.textContent).toContain("已完整独立核实原任务。历史校验记录保留，未重新生成。");
+    expect(host.textContent).toContain("官方任务号：2286845"); expect(host.textContent).toContain("生成完成");
+    expect(host.textContent).not.toContain("此查询不会将它改为成功"); expect(host.textContent).not.toContain("不能据此自动认领结果");
+    expect(host.textContent).not.toContain("原任务查询状态"); expect(host.textContent).not.toContain("提交 4K，返回 4k");
+    expect(refreshReceipts).not.toHaveBeenCalled(); expect(api.chatGenerationResult).not.toHaveBeenCalled();
+    expect(api.downloadChatGenerationResult).not.toHaveBeenCalled(); expect(preview).not.toHaveBeenCalled(); expect(card).toEqual(before);
+  });
+  it("continues showing the historical inspection fences when no independent reverification summary is supplied", async () => {
+    const card = stopped(); card.jobs[0].inspection = { taskId: 2286845, status: "SUCCESS", receiptStillRejected: true,
+      checkedAt: "earlier-inspection", optionMismatch: false, materialMismatch: false, mismatches: [] };
+    await act(async () => root.render(createElement(AiChatGeneration, { conversationId: "chat", delivery: card, onPreview: vi.fn() })));
+    expect(host.textContent).toContain("此查询不会将它改为成功"); expect(host.textContent).toContain("不能据此自动认领结果");
+    expect(host.textContent).not.toContain("已完整独立核实原任务"); expect(host.textContent).toContain("需要核对原任务");
+    expect(refreshReceipts).not.toHaveBeenCalled(); expect(api.chatGenerationResult).not.toHaveBeenCalled();
+  });
   it("does not claim a preflight-blocked task is generating or charged, and never automatically resubmits", async () => {
     const card: AiChatGenerationDelivery = { ...delivery, mediaKind: "video", status: "attention", results: [],
       jobs: [{ id: "preflight-job", status: "needs-human", label: "", canRefresh: false,

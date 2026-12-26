@@ -6,6 +6,7 @@ import { matchesOfficialIntent } from "./reconciliation";
 import type { JsonObject } from "./transport";
 import type { OfficialInputMismatch } from "../../shared/official-receipt-inspection";
 import { isExactOfficialAspectDimensions } from "../../shared/official-aspect";
+import { isExactOfficialResolutionCaseVariant } from "../../shared/official-resolution";
 
 export { officialEventUuid } from "../../shared/official-receipt";
 export type OfficialCreateIds = { taskId: number; eventId?: number; avpEventId?: string };
@@ -72,8 +73,8 @@ export function verifyOfficialCreateReceipt(result: JsonObject, context: Officia
 
 /** Normalized input is not a full request echo. Missing fields stay unknown;
  * explicitly returned same-name fields must nevertheless match every sent
- * value, primitive type and array position. The aspect field alone permits
- * exact ratio-equivalent pixel dimensions (observed official normalization).
+ * value, primitive type and array position. Aspect permits exact ratio-
+ * equivalent pixel dimensions; resolution permits only unit-letter case.
  * Do not search nested metadata for a convenient match or infer defaults. */
 const inputLabels: Record<string, string> = {
   prompt: "提示词", model_variant: "模型", aspect: "画面比例", resolution: "分辨率", duration: "时长",
@@ -88,19 +89,21 @@ function valueSummary(field: string, value: unknown): string {
   // Only bounded dimension enums can be shown verbatim. Never persist prompts,
   // arbitrary upstream strings, material metadata, URLs, or credentials here.
   if (["aspect", "resolution"].includes(field) && typeof value === "string"
-    && /^(?:\d{1,5}[x×:]\d{1,5}|\d{1,2}(?:\.\d)?[kK]|\d{3,4}p|auto)$/.test(value)) return value;
+    && /^(?:\d{1,5}[x×:]\d{1,5}|\d{1,2}(?:\.\d)?[kK]|\d{3,4}[pP]|auto)$/.test(value)) return value;
   if (typeof value === "string") return `文本（${value.length} 字符）`;
   if (Array.isArray(value)) return `列表（${value.length} 项）`;
   return typeof value === "object" ? "对象" : "无效类型";
 }
-/** Field-level diagnostic only: the comparison stays strict. Normalized input
+/** Field-level diagnostic only: all but the documented aspect/unit-case
+ * normalizations stay strict. Normalized input
  * is not an exact echo; do not silently turn null, reordered media, a different
  * prompt/model/ratio, or a primitive-type change into proof of acceptance. */
 export function officialInputMismatches(value: unknown, sentBody: JsonObject): OfficialInputMismatch[] {
   if (!object(value)) return [];
   return Object.entries(sentBody).filter(([key, expected]) => !["project_id", "avp_session_id"].includes(key)
     && Object.hasOwn(value, key) && !matchesOfficialIntent(expected, value[key])
-    && !(key === "aspect" && isExactOfficialAspectDimensions(expected, value[key]))).slice(0, 50)
+    && !(key === "aspect" && isExactOfficialAspectDimensions(expected, value[key]))
+    && !(key === "resolution" && isExactOfficialResolutionCaseVariant(expected, value[key]))).slice(0, 50)
     .map(([key, expected]) => ({ field: /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(key) ? key : "parameter",
       label: inputLabels[key] ?? "生成参数", expected: valueSummary(key, expected), returned: valueSummary(key, value[key]) }));
 }

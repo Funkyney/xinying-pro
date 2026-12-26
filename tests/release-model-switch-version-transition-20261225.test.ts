@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { modelPatchSourceInventory } from "../scripts/qa/model-patch-business-transition.mjs";
 import { verifyOfficialModelUpdateReleaseSnapshot } from "../scripts/qa/release-official-model-update-version-transition-20261224.mjs";
 import {
@@ -12,8 +13,10 @@ import {
   readModelSwitchReleaseBefore, readModelSwitchReleaseSnapshot, reviewedModelSwitchReleaseBeforeSha256,
   reviewedModelSwitchReleaseManifestSha256, rewriteModelSwitchReleaseRootVersion, verifyModelSwitchReleaseSnapshot,
 } from "../scripts/qa/release-model-switch-version-transition-20261225.mjs";
+import { createReviewedModelSwitchReleaseMirror } from "./helpers/submission-receipt-ui-historical-snapshot";
 
 const repository = path.resolve(import.meta.dirname, ".."), sha = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
+let root = repository, owned: ReturnType<typeof createReviewedModelSwitchReleaseMirror> | undefined;
 const bytes = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
 const sourcePath = ["sourceSnapshot", "predecessorSnapshot", "releaseSnapshot", "historicalSnapshot", "historicalSnapshot", "compatibilitySnapshot", "releaseSnapshot", "repairSnapshot", "sourceBytes"];
 const sources = (snapshot: any) => sourcePath.reduce((value, name) => value[name], snapshot.predecessorSnapshot);
@@ -21,14 +24,39 @@ const at = (snapshot: any, location: string) => location.split(".").reduce((valu
 const append = (value: Uint8Array) => Buffer.concat([value, Buffer.from("\n ")]);
 let proposal: any, snapshot: any, before: any, checked: any;
 beforeAll(() => {
-  proposal = proposeModelSwitchRelease(repository); snapshot = readModelSwitchReleaseSnapshot(repository, bytes(proposal.review));
+  if (JSON.parse(fs.readFileSync(path.join(repository, "package.json"), "utf8")).version === "1.0.17") {
+    owned = createReviewedModelSwitchReleaseMirror(repository); root = owned.root;
+  }
+  // The original proposer still reads and verifies the actual owned old tree.
+  proposal = proposeModelSwitchRelease(root);
+  snapshot = owned ? { ...owned.snapshot, manifestBytes: bytes(proposal.review) } : readModelSwitchReleaseSnapshot(root, bytes(proposal.review));
   before = readModelSwitchReleaseBefore(snapshot.beforeBytes); checked = inspectModelSwitchReleaseSnapshot(snapshot);
 });
+afterAll(() => { owned?.cleanup(); });
 const editReview = (value: any, edit: (review: any) => void) => { const review = JSON.parse(Buffer.from(value.manifestBytes).toString("utf8")); edit(review); value.manifestBytes = bytes(review); };
 
 describe("independent fixed-Git 1.0.16 successor proof, never an old-pin rewrite", () => {
   it("captures the released 16cf2 Git objects rather than the current feature HEAD or moving main", () => {
-    const captured = captureModelSwitchReleaseBefore(repository), decoded = readModelSwitchReleaseBefore(bytes(captured));
+    // This non-concurrent case reads only fixed objects from the original Git
+    // database while the unchanged capture validates the owned 1.0.16 files.
+    // No .git directory, user configuration or credentials enter the mirror.
+    const keys = ["GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "GIT_TERMINAL_PROMPT"] as const;
+    const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+    let captured: ReturnType<typeof captureModelSwitchReleaseBefore>;
+    try {
+      if (owned) {
+        const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+          GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", GIT_TERMINAL_PROMPT: "0" };
+        const directory = execFileSync("git", ["-C", repository, "rev-parse", "--absolute-git-dir"], { env, encoding: "utf8" }).trim();
+        Object.assign(process.env, { GIT_DIR: directory, GIT_WORK_TREE: root, GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: env.GIT_CONFIG_GLOBAL, GIT_TERMINAL_PROMPT: "0" });
+      }
+      captured = captureModelSwitchReleaseBefore(root);
+    } finally {
+      for (const key of keys) { if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key]; }
+    }
+    for (const key of keys) expect(process.env[key]).toBe(previous[key]);
+    const decoded = readModelSwitchReleaseBefore(bytes(captured));
     expect(captured.baseline.commit).toBe("16cfb2eb4f7c05f8e6fb0a768c24949b28b85bef");
     expect(captured.sourceInventory).toEqual(before.fixture.sourceInventory); expect(captured.sourceRawInventory).toEqual(before.fixture.sourceRawInventory);
     expect(decoded.files).toEqual(before.files); expect(Object.keys(decoded.files)).toHaveLength(28);
@@ -45,7 +73,7 @@ describe("independent fixed-Git 1.0.16 successor proof, never an old-pin rewrite
       currentSourceInventorySha256: "c27c2b1106d9ccc395827178c0e73ef1fc09a11e9db11041bf1ee4300d3ae3a7", formalReleaseApproved: true });
     expect(() => verifyOfficialModelUpdateReleaseSnapshot(snapshot.predecessorSnapshot)).toThrow();
     for (const item of [modelSwitchReleasePredecessor.gate, modelSwitchReleasePredecessor.manifest, modelSwitchReleasePredecessor.guard]) {
-      expect(sha(fs.readFileSync(path.join(repository, item.path)))).toBe(item.sha256);
+      expect(sha(fs.readFileSync(path.join(root, item.path)))).toBe(item.sha256);
     }
   });
 
@@ -136,6 +164,6 @@ describe("independent fixed-Git 1.0.16 successor proof, never an old-pin rewrite
   it("keeps the on-disk review/before paths within existing byte-preserving attribute rules", () => {
     expect(modelSwitchReleaseReviewPath).toMatch(/^scripts\/qa\//); expect(modelSwitchReleaseBeforePath).toMatch(/^tests\/fixtures\/official-generation-.*\.json$/);
     expect(modelSwitchReleaseCurrentPaths).toEqual(Object.keys(proposal.review.current.files).sort());
-    expect(sha(fs.readFileSync(path.join(repository, modelSwitchReleaseBeforePath)))).toBe(proposal.beforeFixtureSha256);
+    expect(sha(fs.readFileSync(path.join(root, modelSwitchReleaseBeforePath)))).toBe(proposal.beforeFixtureSha256);
   });
 });

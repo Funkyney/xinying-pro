@@ -1,9 +1,11 @@
+import crypto from "node:crypto";
 import type { Job, JobEvent } from "../shared/contracts";
 import type { DiagnosticPhase, DiagnosticSubmissionState, JobDiagnosticReport } from "../shared/job-diagnostics";
 import { diagnosticPhaseLabels } from "../shared/job-diagnostics";
 import { officialReceiptContextSession } from "../shared/official-receipt";
 import { safeOfficialCreateResponseInspection } from "../shared/official-create-response-inspection";
 import { safeActiveGenerationReceiptEvidence } from "../shared/active-generation-receipt-evidence";
+import { officialResolutionReverificationSummary, verifiedOfficialResolutionReverification } from "../shared/official-resolution-reverification";
 
 const object = (value: unknown): value is Record<string, any> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
@@ -26,6 +28,7 @@ const codes = new Set([
   "OFFICIAL_MCP_REJECTED", "OFFICIAL_PORTRAIT_VIDEO_CONSTRAINT", "OFFICIAL_PORTRAIT_VIDEO_INVALID", "PORTRAIT_REVIEW_QUEUED",
   "OFFICIAL_HISTORY_BINDING_INVALID", "OFFICIAL_MATERIAL_DETAIL_INVALID", "OFFICIAL_UPLOAD_CONTENT_CHANGED",
   "AI_SUBMISSION_PERMISSION_CHANGED", "REUSE_SOURCE_UNAVAILABLE", "OFFICIAL_REJECTED", "OFFICIAL_REQUEST_REJECTED", "OFFICIAL_TRANSPORT_ERROR", "OFFICIAL_GENERATION_PROTOCOL_INVALID",
+  "OFFICIAL_RESOLUTION_RECEIPT_REVERIFIED",
 ]);
 const slots = ["image", "video", "audio", "firstFrame", "tailFrame", "document"] as const;
 
@@ -40,11 +43,13 @@ export function buildJobDiagnosticReport(job: Job, events: JobEvent[], generated
     ...(Array.isArray(portraitReceipt.items) ? portraitReceipt.items.slice(0, 2).map(item => item?.taskId) : []),
     ...(Array.isArray(portraitAttempt.returned?.data?.items) ? portraitAttempt.returned.data.items.slice(0, 2).map((item: any) => item?.base_task_id) : []),
   ].filter(positive))];
+  const resolutionReverification = attempt.receiptRejected === true
+    ? verifiedOfficialResolutionReverification(job, text => crypto.createHash("sha256").update(text).digest("hex")) : null;
   const accepted = attempt.state === "accepted" && positive(receipt.taskId) && taskIds.length === 1
     && typeof attempt.projectId === "string" && attempt.projectId.length > 0 && receipt.projectId === attempt.projectId
     && typeof attempt.sessionId === "string" && attempt.sessionId.length > 0 && officialReceiptContextSession(receipt) === attempt.sessionId
     && (attempt.apiCode === "generation_submit") === (receipt.apiCode === "generation_submit")
-    && !attempt.receiptRejected;
+    && (!attempt.receiptRejected || Boolean(resolutionReverification));
   const portraitAccepted = portraitAttempt.state === "accepted" && digest(portraitAttempt.actor) !== null && portraitAttempt.actor === portraitReceipt.actor
     && object(portraitAttempt.context) && object(portraitReceipt.context)
     && ["context_ref", "project_id", "avp_session_id"].every(key => typeof portraitAttempt.context[key] === "string"
@@ -98,7 +103,7 @@ export function buildJobDiagnosticReport(job: Job, events: JobEvent[], generated
     : p.officialPortraitAttempt || p.officialPortraitReceipt ? "authorization-unconfirmed" : hasSubmission ? "submission-unconfirmed"
       : p.officialUploadPending ? job.status === "submitting" ? "uploading" : "upload-unconfirmed"
         : legacy ? "legacy-unverified" : job.status === "submitting" ? "preparing" : "not-submitted";
-  if (attempt.receiptRejected || p.officialReceipt && !accepted || job.kind === "generation" && taskIds.length > 1
+  if (attempt.receiptRejected && !resolutionReverification || p.officialReceipt && !accepted || job.kind === "generation" && taskIds.length > 1
     || snapshotRequestMatch === false) state = "inconsistent";
   const knownError = typeof job.errorCode === "string" && codes.has(job.errorCode);
   const responseInspection = safeOfficialCreateResponseInspection(attempt.responseInspection);
@@ -119,6 +124,7 @@ export function buildJobDiagnosticReport(job: Job, events: JobEvent[], generated
       unrecognizedErrorCode: Boolean(job.errorCode) && !knownError },
     submission: { state, receiptConfirmed: accepted || portraitAccepted, mayHaveSubmitted: hasSubmission || legacy,
       officialTaskIds: taskIds, automaticResubmitAllowed: false, requestDigest: digest(attempt.requestDigest),
+      ...(resolutionReverification ? { reverification: officialResolutionReverificationSummary(resolutionReverification) } : {}),
       nextAction: job.status === "needs-login" ? "restore-official-connection" : hasSubmission && (state === "inconsistent" || !(accepted || portraitAccepted)) ? "verify-original-receipt"
         : p.officialUploadPending ? "verify-upload" : legacy || job.status === "failed" && hasSubmission ? "inspect-existing-task"
           : ["needs-human", "failed"].includes(job.status) && !hasSubmission ? "review-preflight" : "none" },

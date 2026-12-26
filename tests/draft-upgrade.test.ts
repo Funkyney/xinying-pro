@@ -55,6 +55,22 @@ describe("official draft upgrade request", () => {
     expect(verifiedOptionReadbackFailure(required, wrap({ ...echo(), is_draft: true }), source)).toBe("contradictory");
     expect(verifiedOptionReadbackFailure(required, wrap({ resolution: "4k" }), source)).toBe("missing");
   });
+  describe.each(["create", "task-detail"] as const)("resolution unit case in %s upgrade readback", source => {
+    const wrap = (value: unknown) => source === "create" ? { data: { data: { task_data: { input_params: value } } } } : { data: [{ input_params: value }] };
+    it.each([["4k", "4K"], ["1080p", "1080P"]] as const)("accepts only a unit-case change %s / %s without modifying the required receipt", (resolution, returned) => {
+      const required = planDraftUpgrade({ ...input, resolution }, context, detail(), models(), document()).requiredReadback;
+      const before = structuredClone(required);
+      expect(verifiedOptionReadbackFailure(required, wrap(echo(returned)), source)).toBeNull();
+      expect(required).toEqual(before);
+      expect(verifiedOptionReadbackFailure(required, wrap({ ...echo(returned), seedance_draft_task_id: "other" }), source)).toBe("contradictory");
+      expect(verifiedOptionReadbackFailure(required, wrap({ ...echo(returned), is_final_from_draft: "true" }), source)).toBe("contradictory");
+      expect(verifiedOptionReadbackFailure(required, wrap({ ...echo(returned), is_draft: true }), source)).toBe("contradictory");
+    });
+    it.each(["2160p", "1080p", "4.0K", " 4K", "4K\n", "AUTO", null, 4])("still rejects non-case resolution change %s", returned => {
+      const required = planDraftUpgrade(input, context, detail(), models(), document()).requiredReadback;
+      expect(verifiedOptionReadbackFailure(required, wrap({ ...echo(), resolution: returned }), source)).toBe("contradictory");
+    });
+  });
 });
 
 describe("draft upgrade queue and actual official worker boundary", () => {

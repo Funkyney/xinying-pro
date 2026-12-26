@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { Job } from "../shared/contracts";
 import { generationTargetIdentity } from "../shared/generation-receipt-target";
 import { officialReceiptContextSession, type OfficialTaskIdentity } from "../shared/official-receipt";
+import { verifiedOfficialResolutionReverification } from "../shared/official-resolution-reverification";
 
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
@@ -10,8 +11,12 @@ const object = (value: unknown): value is Record<string, unknown> => Boolean(val
  * adoption, permission to requeue, or evidence of completed rendering. */
 export function recoverableOfficialAcceptance(job: Job): OfficialTaskIdentity | null {
   const receipt = job.parameters.officialReceipt, attempt = job.parameters.officialAttempt;
+  // Retain the historical rejection. Only the separately bound, complete
+  // legacy task-detail proof can establish a newer independent acceptance.
+  const reverified = object(attempt) && attempt.receiptRejected === true && attempt.apiCode !== "generation_submit"
+    ? verifiedOfficialResolutionReverification(job, text => crypto.createHash("sha256").update(text).digest("hex")) : null;
   if (job.kind !== "generation" || job.parameters.executionEngine !== "official-mcp" || job.parameters.officialUploadPending
-    || !object(receipt) || !object(attempt) || attempt.state !== "accepted" || attempt.receiptRejected
+    || !object(receipt) || !object(attempt) || attempt.state !== "accepted" || attempt.receiptRejected && !reverified
     || !["create-response", "task-detail"].includes(String(receipt.targetVerification))) return null;
   const session = officialReceiptContextSession(receipt), target = generationTargetIdentity(job.parameters.platformUrl);
   if (!session || !target || target.projectId !== receipt.projectId || target.sessionId !== session

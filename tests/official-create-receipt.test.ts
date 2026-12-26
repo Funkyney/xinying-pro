@@ -10,6 +10,8 @@ import { OfficialMcpService } from "../src/main/official-mcp/service";
 import { JobWorker } from "../src/main/job-worker";
 import { context, model, properties, normalizedOfficialGenerationInput } from "./official-mcp-fixture";
 import { hasConfirmedGenerationReceipt } from "../src/cli/director-run";
+import { verifiedOfficialResolutionReverification } from "../src/shared/official-resolution-reverification";
+import { resolutionReverificationHash } from "./helpers/official-resolution-reverification";
 
 describe("durable official task receipts and no-replay recovery", () => {
   let root: string, db: XinyingDatabase, core: XinyingService;
@@ -21,9 +23,9 @@ describe("durable official task receipts and no-replay recovery", () => {
     db.close(); expect(path.dirname(root)).toBe(fs.realpathSync(os.tmpdir())); expect(path.basename(root)).toMatch(/^xinying-create-receipt-[a-z0-9]+$/i);
     fs.rmSync(root, { recursive: true, force: true });
   });
-  function setup() {
+  function setup(resolution = "720p") {
     const project = core.createProject({ name: "合成回执核对", prompt: "不改动的原始提示词。", modelName: model.model_name, mode: "text-to-video",
-      smartBalance: true, networkEnabled: false, duration: 5, resolution: "720p", videoFormat: "mp4",
+      smartBalance: true, networkEnabled: false, duration: 5, resolution, videoFormat: "mp4",
       platformUrl: `https://blueaivideo.com/avpAgent?projectId=${context.project_id}&sessionId=${context.avp_session_id}` });
     const task = core.updateJob(core.submitGeneration(project.id).id, { status: "submitting" });
     let creates = 0, queries = 0, hook: (() => void) | undefined;
@@ -64,6 +66,22 @@ describe("durable official task receipts and no-replay recovery", () => {
     return { task, project, runtime, oauth, callTool, create, response, doc, make, unknown,
       counts: () => ({ creates, queries }), client: (value: string) => { clientId = value; }, hook: (value: () => void) => { hook = value; } };
   }
+  function resolutionRejected(h: ReturnType<typeof setup>, edit: (attempt: any) => void = () => undefined) {
+    const job = h.unknown(attempt => {
+      Object.assign(attempt, { apiCode: "t2v_session_task_create", modelVariant: model.model_variant, receiptRejected: true,
+        inputMismatches: [{ field: "resolution", label: "分辨率", expected: "4K", returned: "4k" }], returnedIds: { taskId: 81 },
+        requiredReadback: { auto_portrait_audit: true, output_format: "mp4", tools: [] } });
+      Object.assign(attempt.body, { project_id: context.project_id, avp_session_id: context.avp_session_id,
+        model_variant: model.model_variant, resolution: "4K", duration: 5, generateAudio: true, is_draft: false,
+        image: [{ material_id: 501 }, { material_id: 502 }], video: [], audio: [301], auto_portrait_audit: true, output_format: "mp4", tools: [] });
+      attempt.requestDigest = resolutionReverificationHash(JSON.stringify({ project: context.project_id, session: context.avp_session_id, body: attempt.body }));
+      edit(attempt);
+    });
+    const body = job.parameters.officialAttempt.body;
+    Object.assign(h.response.data[0], { project_id: context.project_id,
+      input_params: { ...structuredClone(body), ...normalizedOfficialGenerationInput(body), resolution: "4k" } });
+    return job;
+  }
   it("accepts a null-event live-shape response with no history/detail calls, and survives SQLite reopen", async () => {
     const h = setup(), before = core.getProject(h.project.id);
     const result = await h.make().submitIfSupported(h.task); expect(result?.status).toBe("running");
@@ -81,6 +99,26 @@ describe("durable official task receipts and no-replay recovery", () => {
     const h = setup(); h.create.data.data.avp_session_id = "server-session";
     expect((await h.make().submitIfSupported(h.task))?.status).toBe("running");
     expect(core.getJob(h.task.id).parameters.officialReceipt).toMatchObject({ contextSessionId: context.avp_session_id, sessionId: "server-session" });
+  });
+  it("accepts a legacy 4k request echoed as 4K once, preserves its frozen body and tracks its result", async () => {
+    const h = setup("4k"), original = h.callTool.getMockImplementation()!;
+    let sent: any;
+    h.callTool.mockImplementation(async (name: string, args: any = {}) => {
+      const result = await original(name, args);
+      if (name === "blue_exec_api" && args.api_code === "t2v_session_task_create") {
+        sent = structuredClone(args.body); result.data.data.task_data.input_params.resolution = "4K";
+      }
+      return result;
+    });
+    const official = h.make();
+    expect((await official.submitIfSupported(h.task))?.status).toBe("running");
+    const saved = core.getJob(h.task.id);
+    expect(sent.resolution).toBe("4k"); expect(saved.parameters.officialAttempt.body).toEqual(sent);
+    expect(saved.parameters.officialAttempt.receiptRejected).toBeUndefined();
+    h.response.data[0].input_params = { ...normalizedOfficialGenerationInput(sent), resolution: "4K" };
+    expect((await official.inspect(saved)).status).toBe("completed");
+    expect(core.getJob(saved.id).parameters.officialAttempt.body).toEqual(sent);
+    expect(h.counts()).toEqual({ creates: 1, queries: 1 }); expect(h.runtime.upload).not.toHaveBeenCalled();
   });
   it("persists a new-position response only as unconfirmed diagnostics, never as an accepted or recoverable receipt", async () => {
     const h = setup(), original = h.callTool.getMockImplementation()!;
@@ -190,5 +228,127 @@ describe("durable official task receipts and no-replay recovery", () => {
     expect(core.getJob(h.task.id).parameters.officialReceiptInspection).toBeUndefined();
     expect(core.getJob(h.task.id).parameters.officialReceipt).toBeUndefined(); expect(h.counts().creates).toBe(0);
     expect(h.runtime.upload).not.toHaveBeenCalled();
+  });
+  it("independently re-verifies complete original task detail while retaining every historical rejection checkpoint", async () => {
+    const h = setup(), original = resolutionRejected(h), official = h.make();
+    const oldInspection = { taskId: 81, status: "SUCCESS", checkedAt: "2026-12-25T00:00:00.000Z", receiptStillRejected: true,
+      mismatches: original.parameters.officialAttempt.inputMismatches, optionMismatch: false, materialMismatch: false };
+    core.recordJobExecutionState(original.id, { officialReceiptInspection: oldInspection });
+    const before = core.getJob(original.id), project = core.getProject(h.project.id);
+    const restored = (await official.inspectRejectedReceipt(original.id))!;
+    expect(restored).toMatchObject({ status: "running", platformTaskId: "official:81", platformExecutionId: "81", errorCode: null });
+    expect(verifiedOfficialResolutionReverification(restored, resolutionReverificationHash)).not.toBeNull();
+    expect(restored.parameters.officialAttempt).toMatchObject({ ...before.parameters.officialAttempt, state: "accepted" });
+    expect(restored.parameters.officialAttempt.receiptRejected).toBe(true);
+    expect(restored.parameters.officialAttempt.inputMismatches).toEqual(before.parameters.officialAttempt.inputMismatches);
+    expect(restored.parameters.officialReceiptInspection).toEqual(oldInspection);
+    expect(restored.promptSnapshot).toBe(before.promptSnapshot); expect(restored.references).toEqual(before.references);
+    expect(restored.parameters.officialReceipt).toMatchObject({ taskId: 81, targetVerification: "task-detail",
+      resolutionReverification: { version: 1, sentResolution: "4K", returnedResolution: "4k" } });
+    expect(hasConfirmedGenerationReceipt(restored)).toBe(true); expect(core.getProject(h.project.id)).toEqual(project);
+    const calls = h.callTool.mock.calls.length;
+    expect((await official.submitIfSupported(restored)).status).toBe("running"); expect(h.callTool).toHaveBeenCalledTimes(calls);
+    expect((await official.inspect(restored)).status).toBe("completed");
+    expect(h.counts()).toEqual({ creates: 0, queries: 2 }); expect(h.runtime.upload).not.toHaveBeenCalled(); expect(h.runtime.install).not.toHaveBeenCalled();
+    expect(core.listJobEvents(original.id).filter(event => event.code === "OFFICIAL_RESOLUTION_RECEIPT_REVERIFIED")).toHaveLength(1);
+  });
+  it("the explicit shared-worker refresh can independently verify and synchronize without replay", async () => {
+    const h = setup(), original = resolutionRejected(h), worker = new JobWorker(core, h.make());
+    await worker.refreshGenerationReceipts([original.id]); worker.stop();
+    const restored = core.getJob(original.id);
+    expect(restored.status).toBe("completed"); expect(restored.parameters.officialAttempt.receiptRejected).toBe(true);
+    expect(restored.parameters.officialAttempt.body).toEqual(original.parameters.officialAttempt.body);
+    expect(h.counts()).toEqual({ creates: 0, queries: 2 }); expect(h.runtime.upload).not.toHaveBeenCalled();
+  });
+  it.each(["missing-project", "missing-model", "missing-resolution", "missing-prompt", "missing-image", "missing-audio", "missing-duration",
+    "real-resolution", "wrong-prompt", "wrong-image", "wrong-ordered", "missing-option", "wrong-option-summary", "root-project", "row-project", "input-project",
+    "root-model", "row-model", "input-model", "root-variant", "row-variant", "input-variant", "root-session", "row-session", "input-session",
+    "wrong-task", "duplicate-detail", "bad-state"])("keeps %s fresh evidence diagnostic instead of independently accepting it", async change => {
+    const h = setup(), original = resolutionRejected(h), row = h.response.data[0], input = row.input_params;
+    if (change === "missing-project") delete row.project_id;
+    if (change.startsWith("missing-") && change !== "missing-project" && change !== "missing-option") delete input[change.slice("missing-".length) === "model" ? "model_variant" : change.slice("missing-".length)];
+    if (change === "real-resolution") input.resolution = "1080p";
+    if (change === "wrong-prompt") input.prompt = "different";
+    if (change === "wrong-image") input.image.reverse();
+    if (change === "wrong-ordered") input.image_items_ordered.reverse();
+    if (change === "missing-option") delete input.auto_portrait_audit;
+    if (change === "wrong-option-summary") row.auto_portrait_audit = { enabled: false };
+    const layer = change.startsWith("root-") ? h.response : change.startsWith("row-") ? row : change.startsWith("input-") ? input : null;
+    if (layer) layer[change.endsWith("project") ? "project_id" : change.endsWith("session") ? "avp_session_id" : change.endsWith("variant") ? "model_variant" : "model"] = "different";
+    if (change === "wrong-task") row.task_id = 82;
+    if (change === "duplicate-detail") h.response.data.push(structuredClone(row));
+    if (change === "bad-state") row.status = "unknown-state";
+    await h.make().inspectRejectedReceipt(original.id).catch(error => expect(error.code).toBe("OFFICIAL_SUBMISSION_UNKNOWN"));
+    const saved = core.getJob(original.id);
+    expect(saved.parameters.officialReceipt).toBeUndefined(); expect(saved.parameters.officialAttempt).toEqual(original.parameters.officialAttempt);
+    expect(saved.status).toBe(original.status); expect(saved.platformTaskId).toBe(original.platformTaskId);
+    expect(hasConfirmedGenerationReceipt(saved)).toBe(false); expect(h.counts()).toEqual({ creates: 0, queries: 1 });
+    expect(h.runtime.upload).not.toHaveBeenCalled(); expect(h.runtime.install).not.toHaveBeenCalled();
+  });
+  it.each(["missing-mismatch", "multiple-mismatches", "summary-body-disagreement", "true-resolution-change", "wrong-protocol", "wrong-error", "rejected-envelope",
+    "identity", "changed-body", "changed-digest", "missing-returned-ids", "conflicting-ids", "pending-upload", "duplicate-owner"])("does not promote ineligible %s history", async change => {
+    const h = setup();
+    const original = resolutionRejected(h, a => {
+      if (change === "missing-mismatch") delete a.inputMismatches;
+      if (change === "multiple-mismatches") a.inputMismatches.push({ field: "prompt", label: "提示词", expected: "文本（1 字符）", returned: "文本（2 字符）" });
+      if (change === "summary-body-disagreement") a.inputMismatches[0].expected = "4k";
+      if (change === "true-resolution-change") a.inputMismatches[0].returned = "1080p";
+      if (change === "wrong-protocol") { a.apiCode = "generation_submit"; a.returnedIdEvidence.apiCode = "generation_submit"; }
+      if (change === "rejected-envelope") a.returnedIdEvidence.rejected = true;
+      if (change === "changed-body") a.body.prompt = "modified after dispatch";
+      if (change === "changed-digest") a.requestDigest = "0".repeat(64);
+      if (change === "missing-returned-ids") delete a.returnedIds;
+      if (change === "conflicting-ids") a.returnedIds.taskId = 82;
+    });
+    if (change === "wrong-error") core.updateJob(original.id, { errorCode: "OFFICIAL_OPTION_READBACK_MISMATCH" });
+    if (change === "identity") h.client("different");
+    if (change === "pending-upload") core.recordJobExecutionState(original.id, { officialUploadPending: { sha256: "a".repeat(64) } });
+    if (change === "duplicate-owner") core.updateJob(core.submitGeneration(h.project.id).id, { platformTaskId: "official:81", status: "running" });
+    const before = core.getJob(original.id);
+    await h.make().inspectRejectedReceipt(original.id).catch(() => undefined);
+    const saved = core.getJob(original.id);
+    expect(saved.parameters.officialReceipt).toBeUndefined(); expect(saved.parameters.officialAttempt).toEqual(before.parameters.officialAttempt);
+    expect(saved.status).toBe(before.status); expect(saved.errorCode).toBe(before.errorCode); expect(saved.platformTaskId).toBe(before.platformTaskId);
+    expect(h.counts().creates).toBe(0); expect(h.runtime.upload).not.toHaveBeenCalled();
+  });
+  it.each(["cancel", "connection", "body", "target", "prompt", "references", "pending-upload", "engine", "error"])("rejects a late %s change before committing an independent proof", async change => {
+    const h = setup(), original = resolutionRejected(h);
+    h.hook(() => {
+      if (change === "cancel") core.updateJob(original.id, { status: "cancelled" });
+      if (change === "connection") h.client("different");
+      if (change === "body") {
+        const a = structuredClone(core.getJob(original.id).parameters.officialAttempt); a.body.prompt = "late mutation";
+        core.recordJobExecutionState(original.id, { officialAttempt: a });
+      }
+      if (change === "target") db.db.prepare("UPDATE jobs SET parameters_json=? WHERE id=?").run(JSON.stringify({ ...core.getJob(original.id).parameters,
+        platformUrl: "https://blueaivideo.com/avpAgent?projectId=other&sessionId=remote-session" }), original.id);
+      if (change === "prompt") db.db.prepare("UPDATE jobs SET prompt_snapshot=? WHERE id=?").run("late prompt", original.id);
+      if (change === "references") db.db.prepare("UPDATE jobs SET references_json=? WHERE id=?").run(JSON.stringify([{ id: "late-reference" }]), original.id);
+      if (change === "pending-upload") core.recordJobExecutionState(original.id, { officialUploadPending: { sha256: "a".repeat(64) } });
+      if (change === "engine") core.recordJobExecutionState(original.id, { executionEngine: "web" });
+      if (change === "error") core.updateJob(original.id, { errorCode: "OFFICIAL_OPTION_READBACK_MISMATCH" });
+    });
+    await expect(h.make().inspectRejectedReceipt(original.id)).rejects.toMatchObject({ code: "OFFICIAL_SUBMISSION_UNKNOWN" });
+    expect(core.getJob(original.id).parameters.officialReceipt).toBeUndefined();
+    expect(core.getJob(original.id).parameters.officialAttempt.receiptRejected).toBe(true);
+    expect(h.counts()).toEqual({ creates: 0, queries: 1 }); expect(h.runtime.upload).not.toHaveBeenCalled();
+  });
+  it.each(["body", "proof", "actor", "ids", "options", "pending-upload", "references"])("blocks both result reads and submit reuse after accepted proof %s tampering", async change => {
+    const h = setup(), original = resolutionRejected(h), official = h.make();
+    await official.inspectRejectedReceipt(original.id);
+    const accepted = core.getJob(original.id), attempt = structuredClone(accepted.parameters.officialAttempt), receipt = structuredClone(accepted.parameters.officialReceipt);
+    if (change === "body") attempt.body.prompt = "different";
+    if (change === "proof") receipt.resolutionReverification.bindingDigest = "0".repeat(64);
+    if (change === "actor") attempt.actor = "0".repeat(64);
+    if (change === "ids") attempt.returnedIds.taskId = 82;
+    if (change === "options") attempt.requiredReadback.tools = [{ type: "web_search" }];
+    core.recordJobExecutionState(accepted.id, { officialAttempt: attempt, officialReceipt: receipt,
+      ...(change === "pending-upload" ? { officialUploadPending: { sha256: "a".repeat(64) } } : {}) });
+    if (change === "references") db.db.prepare("UPDATE jobs SET references_json=? WHERE id=?").run(JSON.stringify([{ id: "late-reference" }]), original.id);
+    const calls = h.callTool.mock.calls.length, changed = core.getJob(accepted.id);
+    expect(hasConfirmedGenerationReceipt(changed)).toBe(false);
+    await expect(official.inspect(changed)).rejects.toMatchObject({ code: "OFFICIAL_SUBMISSION_UNKNOWN" });
+    await expect(official.submitIfSupported(changed)).rejects.toMatchObject({ code: "OFFICIAL_SUBMISSION_UNKNOWN" });
+    expect(h.callTool).toHaveBeenCalledTimes(calls); expect(h.counts()).toEqual({ creates: 0, queries: 1 }); expect(h.runtime.upload).not.toHaveBeenCalled();
   });
 });

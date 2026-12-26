@@ -1,4 +1,5 @@
 import type { XinyingService } from "../../core/service";
+import crypto from "node:crypto";
 import { platformOriginalUrl } from "../../core/result-original";
 import { hasConfirmedGenerationReceipt } from "../../cli/director-run";
 import { inspectGenerationReceiptTarget } from "../../shared/generation-receipt-target";
@@ -16,6 +17,7 @@ import { platformPlaybackVideoUrl } from "../../shared/platform-results";
 import { directorManifestSchema } from "../../core/director-manifest";
 import { z } from "zod";
 import { allowsPromptlessImageProcessing, imageProcessingPromptIssue, isPromptlessImageProcessingSelection } from "../../shared/promptless-image-processing";
+import { officialResolutionReverificationSummary, verifiedOfficialResolutionReverification } from "../../shared/official-resolution-reverification";
 
 export const aiChatResultReuseSchema = directorManifestSchema.shape.settings.unwrap().omit({ name: true, description: true })
   .required({ modelName: true, mode: true, aspectRatio: true, duration: true, resolution: true, audioEnabled: true, videoFormat: true, networkEnabled: true })
@@ -112,7 +114,25 @@ export class AiChatGenerationResults {
       const { submission, plan, jobs, results, integrity, mismatched, editMessage } = this.owned(conversationId, submissionId);
       const mediaKind = plan.manifest.settings?.mode === "image-generation" ? "image" : "video";
       const terminal = jobs.length === submission.count && jobs.every(job => job.status === "completed");
-      const attention = Boolean(editMessage && !jobs.length) || !integrity || mismatched || terminal && !results.length || jobs.some(job => ["failed", "cancelled", "needs-human", "needs-login"].includes(job.status)) || ["attention", "failed"].includes(submission.status);
+      const reverifiedJobs = new Map(jobs.map(job => [job.id,
+        verifiedOfficialResolutionReverification(job, text => crypto.createHash("sha256").update(text).digest("hex"))]));
+      let authorizationsComplete = true;
+      const authorizationIds = (submission as Partial<AiGenerationSubmission>).authorizationJobIds;
+      if (authorizationIds !== undefined) {
+        try { authorizationsComplete = Array.isArray(authorizationIds) && authorizationIds.every(id => this.core.getJob(id).status === "completed"); }
+        catch { authorizationsComplete = false; }
+      }
+      // Only this completely and independently reverified batch may supersede
+      // its stale attention PRESENTATION. The historical submission, failure
+      // evidence and any unrelated current attention/failure remain untouched.
+      const independentlyRestored = submission.status === "attention" && integrity && !mismatched && authorizationsComplete
+        && jobs.length === submission.count && jobs.length > 0 && jobs.every(job => ["running", "completed"].includes(job.status)
+          && !job.errorCode && !job.errorMessage && !job.requiresHumanReason && hasConfirmedGenerationReceipt(job) && reverifiedJobs.get(job.id)
+          && inspectGenerationReceiptTarget({ platformTaskId: job.platformTaskId, officialReceipt: job.parameters.officialReceipt,
+            parameters: job.parameters }, submission.target.platformUrl).status === "matched");
+      const attention = Boolean(editMessage && !jobs.length) || !integrity || mismatched || terminal && !results.length
+        || jobs.some(job => ["failed", "cancelled", "needs-human", "needs-login"].includes(job.status))
+        || ["attention", "failed"].includes(submission.status) && !independentlyRestored;
       let previous: AiMessage | undefined;
       try { previous = this.store.message(submission.conversationId, submission.id); } catch { /* First host projection. */ }
       if (previous && previous.operation !== "generation-delivery") throw Error("生成消息身份冲突");
@@ -121,12 +141,14 @@ export class AiChatGenerationResults {
         jobs: jobs.map(job => {
           const known = knownOfficialReceiptQuery(job), receipt = job.parameters.officialReceipt as { taskId?: number } | undefined;
           const taskId = known?.taskId ?? receipt?.taskId;
+          const reverified = reverifiedJobs.get(job.id);
           return { id: job.id, status: job.status, label: redactAiError(job.progressLabel || ""),
             ...(job.errorMessage || job.requiresHumanReason ? { error: redactAiError(job.errorMessage || job.requiresHumanReason) } : {}),
             ...(job.errorCode ? { errorCode: redactAiError(job.errorCode) } : {}),
             ...(Number.isSafeInteger(taskId) && taskId! > 0 ? { officialTaskId: taskId } : {}),
             canRefresh: Boolean(known || job.status === "running" && job.parameters.executionEngine === "official-mcp" && hasConfirmedGenerationReceipt(job)),
-            ...(job.parameters.officialReceiptInspection ? { inspection: job.parameters.officialReceiptInspection as OfficialReceiptInspection } : {}) };
+            ...(reverified ? { reverification: officialResolutionReverificationSummary(reverified) } : {}),
+            ...(!reverified && job.parameters.officialReceiptInspection ? { inspection: job.parameters.officialReceiptInspection as OfficialReceiptInspection } : {}) };
         }),
         results: results.map(result => ({ id: result.id, name: result.name, mediaKind: result.mediaKind as "image" | "video", createdAt: result.createdAt })) };
       if (previous?.generationDelivery && JSON.stringify(delivery) === JSON.stringify(previous.generationDelivery)) return;

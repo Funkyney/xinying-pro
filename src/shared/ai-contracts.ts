@@ -118,7 +118,8 @@ export interface AiChatGenerationDelivery {
   submissionId: string; revision: number; mediaKind: "image" | "video";
   status: "submitting" | "generating" | "completed" | "attention";
   jobs: Array<{ id: string; status: string; label: string; error?: string; errorCode?: string; officialTaskId?: number; canRefresh?: boolean;
-    inspection?: import("./official-receipt-inspection").OfficialReceiptInspection }>;
+    inspection?: import("./official-receipt-inspection").OfficialReceiptInspection;
+    reverification?: import("./official-resolution-reverification").OfficialResolutionReverificationSummary }>;
   results: Array<{ id: string; name: string; mediaKind: "image" | "video"; createdAt?: string }>;
 }
 export interface AiChatGenerationResult {
