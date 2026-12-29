@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "repository": "Funkyney/xinying-pro",
+  "releaseId": 498948848,
+  "tag": "v1.0.17",
+  "tagCommit": "ff17be474014e96ecf9b837d7be9f3e7cac0f44f",
+  "businessSourceFiles": 556,
+  "businessSourceInventorySha256": "51ec8e84109cb26fc53bb877027bc5a257757e14560eab23de00aa92a65937bc",
+  "publishedWindowsRunId": 52018403423,
+  "windowsAssets": [
+    {
+      "id": 949074994,
+      "name": "latest.yml",
+      "size": 358,
+      "digest": "sha256:eb6754fa8431c158bcd872ebdef9514f912f06e9f592b93754c027467a01f3a5"
+    },
+    {
+      "id": 949074827,
+      "name": "Xinying-Pro-1.0.17-win-x64.exe",
+      "size": 418618611,
+      "digest": "sha256:d12f9c3aca747e4b6830e09e68a88768829935e7cdd5906dca3a77bda4720ef6"
+    },
+    {
+      "id": 949074887,
+      "name": "Xinying-Pro-1.0.17-win-x64.exe.blockmap",
+      "size": 437086,
+      "digest": "sha256:39536bd4f36248a98687ca99279c35e268d09f4ebd0924c41e4fa6bbdc2597a0"
+    }
+  ],
+  "originalMacMetadata": {
+    "id": 949074969,
+    "name": "latest-mac.yml",
+    "size": 537,
+    "digest": "sha256:be95bd160d53a704c3d1b784d83dd770acb16110e06b8a65721cd39b00f971bd"
+  },
+  "preservedMacAssets": [
+    {
+      "id": 949074828,
+      "name": "Xinying-Pro-1.0.15-mac-universal.dmg",
+      "size": 937435356,
+      "digest": "sha256:0cf0908747fe04e2e6bfb7260a1ea39a4cf4cdeb89ce9e4d22bc41d81dcc5a56"
+    },
+    {
+      "id": 949074826,
+      "name": "Xinying-Pro-1.0.15-mac-universal.dmg.blockmap",
+      "size": 972859,
+      "digest": "sha256:d073c04f46c657ada91501a162c06e0a93d113d44a1320982d32ea6f1f5a2e99"
+    },
+    {
+      "id": 949074820,
+      "name": "Xinying-Pro-1.0.15-mac-universal.zip",
+      "size": 914154418,
+      "digest": "sha256:f63ecfabb733bd04bf8b5d0bd44fdeaeab055943077422e2008902907ec08704"
+    },
+    {
+      "id": 949074821,
+      "name": "Xinying-Pro-1.0.15-mac-universal.zip.blockmap",
+      "size": 951820,
+      "digest": "sha256:c9e7b199dff59d581e002de5d658cca9de957717496093afde2f745c6f371a98"
+    }
+  ]
+}

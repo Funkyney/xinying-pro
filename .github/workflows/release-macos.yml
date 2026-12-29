@@ -1,0 +1,231 @@
+name: Supplement verified macOS 1.0.17
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xinying-pro-macos-supplement-1.0.17
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - name: Reject obsolete workflow sources without moving the published tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          CURRENT_MAIN=$(git ls-remote origin refs/heads/main | cut -f1)
+          test "$CURRENT_MAIN" = "$GITHUB_SHA"
+          test "$(git ls-remote origin refs/tags/v1.0.17 | cut -f1)" = 'ff17be474014e96ecf9b837d7be9f3e7cac0f44f'
+      - run: npm ci
+      - run: node scripts/qa/release-resolution-case-mac-approval-20261227.mjs --verify
+      - name: Capture the exact existing release and original Mac metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/macos/publish-existing-release-20261227.mjs capture baseline
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-1.0.17-published-baseline
+          if-no-files-found: error
+          path: baseline/*
+
+  verify:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Enforce the separately reviewed Mac build-risk policy
+        shell: bash
+        run: |
+          set +e
+          npm audit --json --ignore-scripts > "$RUNNER_TEMP/xinying-mac-audit.json"
+          AUDIT_EXIT=$?
+          set -e
+          node scripts/qa/release-resolution-case-mac-security-guard-20261227.mjs --audit-file "$RUNNER_TEMP/xinying-mac-audit.json" --audit-exit-code "$AUDIT_EXIT"
+      - run: node scripts/qa/release-resolution-case-mac-approval-20261227.mjs --verify
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Verify supplement orchestration and exact native report contracts
+        run: npx vitest run tests/macos-existing-release-publish-20261227.test.ts tests/resolution-case-mac-release-native-verifier-20261227.test.ts tests/release-resolution-case-mac-approval-20261227.test.ts tests/release-resolution-case-mac-security-guard-20261227.test.ts tests/dsh-mobile-portable-package.test.ts tests/build-security-compat.test.ts
+
+  macos-intel:
+    needs: prepare
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      HAS_MAC_CERTIFICATE: ${{ secrets.MAC_CSC_LINK != '' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node scripts/qa/release-resolution-case-mac-approval-20261227.mjs --verify
+      - name: Verify existing portable mobile and archive build contracts
+        run: npx vitest run tests/dsh-mobile-portable-package.test.ts tests/build-security-compat.test.ts
+      - run: npm run build
+      - name: Prepare both locked native image architectures
+        run: node scripts/macos/prepare-native-images.mjs
+      - name: Fetch pinned Python originals with independent HTTPS transport
+        run: node scripts/macos/prepare-python-downloads.mjs
+      - run: npm run prepare:ai-engine-mac
+      - uses: actions/cache/restore@v4
+        id: media-cache
+        with:
+          path: vendor/media-tools/darwin-universal
+          key: macos-universal-media-${{ hashFiles('src/shared/media-toolchain.json', 'src/main/ai/media-binaries.ts', 'scripts/media/**') }}
+      - name: Build or verify the pinned universal media tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! npm run build:media; then
+            find .media-build -name build.log -type f -exec tail -n 100 {} \;
+            exit 1
+          fi
+      - run: npm run verify:media-bundle
+      - uses: actions/cache/save@v4
+        if: steps.media-cache.outputs.cache-hit != 'true'
+        with:
+          path: vendor/media-tools/darwin-universal
+          key: ${{ steps.media-cache.outputs.cache-primary-key }}
+      - run: npm run build:python-darwin-sources
+      - run: npm run build:python-darwin-bundle
+      - run: npm run verify:python-darwin-bundle
+      - name: Build the ad-hoc-signed universal Mac package
+        if: env.HAS_MAC_CERTIFICATE != 'true'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder --mac dmg zip --universal --publish never --config.beforePack=scripts/packaging/before-pack-resolution-case-mac-20261227.cjs --config.afterPack=scripts/packaging/after-pack-resolution-case-mac-20261227.cjs --config.mac.sign=scripts/macos/sign-native-only.cjs --config.mac.identity=- --config.mac.entitlements=scripts/macos/entitlements-adhoc.plist --config.mac.entitlementsInherit=scripts/macos/entitlements-adhoc.plist
+      - name: Build the certificate-signed universal Mac package
+        if: env.HAS_MAC_CERTIFICATE == 'true'
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npx electron-builder --mac dmg zip --universal --publish never --config.beforePack=scripts/packaging/before-pack-resolution-case-mac-20261227.cjs --config.afterPack=scripts/packaging/after-pack-resolution-case-mac-20261227.cjs --config.mac.sign=scripts/macos/sign-native-only.cjs
+      - name: Execute the actual ZIP-extracted package on native Intel
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = 'x86_64'
+          node -e "require('node:assert/strict').equal(process.arch, 'x64')"
+          VERIFY_ROOT=$(mktemp -d "$RUNNER_TEMP/xinying-mac-intel.XXXXXX")
+          ditto -x -k release/Xinying-Pro-1.0.17-mac-universal.zip "$VERIFY_ROOT"
+          APP="$VERIFY_ROOT/心影Pro.app"
+          codesign --verify --deep --strict "$APP"
+          node scripts/macos/verify-packaged.mjs "$APP"
+          node scripts/verify-first-run.mjs "$APP"
+          node scripts/media/verify-packaged.mjs "$APP"
+          mkdir -p mac-payload
+          node scripts/verify-resolution-case-mac-release-20261227.mjs "$APP" --universal-zip release/Xinying-Pro-1.0.17-mac-universal.zip > mac-payload/macos-1.0.17-native-intel.json
+          for NAME in Xinying-Pro-1.0.17-mac-universal.dmg Xinying-Pro-1.0.17-mac-universal.dmg.blockmap Xinying-Pro-1.0.17-mac-universal.zip Xinying-Pro-1.0.17-mac-universal.zip.blockmap latest-mac.yml; do
+            test -s "release/$NAME"
+            cp "release/$NAME" "mac-payload/$NAME"
+          done
+      - run: npm run verify:codex-e2e
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-1.0.17-universal-candidate
+          compression-level: 0
+          if-no-files-found: error
+          path: mac-payload/*
+
+  macos-arm64:
+    needs: [prepare, macos-intel]
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      # Only compile the source comparison reference. Never rebuild, re-sign
+      # or repackage the Intel-produced universal candidate on this host.
+      - run: npm ci --ignore-scripts
+      - run: node scripts/qa/release-resolution-case-mac-approval-20261227.mjs --verify
+      - run: npm run build
+      - run: npx vitest run tests/dsh-mobile-portable-package.test.ts tests/build-security-compat.test.ts
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-1.0.17-universal-candidate
+          path: mac-payload
+      - name: Execute the identical downloaded ZIP on native Apple Silicon
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = 'arm64'
+          node -e "require('node:assert/strict').equal(process.arch, 'arm64')"
+          VERIFY_ROOT=$(mktemp -d "$RUNNER_TEMP/xinying-mac-arm64.XXXXXX")
+          ditto -x -k mac-payload/Xinying-Pro-1.0.17-mac-universal.zip "$VERIFY_ROOT"
+          APP="$VERIFY_ROOT/心影Pro.app"
+          codesign --verify --deep --strict "$APP"
+          node scripts/macos/verify-packaged.mjs "$APP"
+          node scripts/verify-first-run.mjs "$APP"
+          node scripts/media/verify-packaged.mjs "$APP"
+          mkdir -p reports
+          node scripts/verify-resolution-case-mac-release-20261227.mjs "$APP" --universal-zip mac-payload/Xinying-Pro-1.0.17-mac-universal.zip > reports/macos-1.0.17-native-arm64.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-1.0.17-arm64-report
+          if-no-files-found: error
+          path: reports/macos-1.0.17-native-arm64.json
+
+  publish:
+    needs: [prepare, verify, macos-intel, macos-arm64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: node scripts/qa/release-resolution-case-mac-approval-20261227.mjs --verify
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-1.0.17-published-baseline
+          path: baseline
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-1.0.17-universal-candidate
+          path: mac-payload
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-1.0.17-arm64-report
+          path: mac-payload
+      - name: Reproduce the full same-ZIP same-package dual-architecture verdict
+        run: node scripts/verify-resolution-case-mac-release-20261227.mjs --combine-mac mac-payload/macos-1.0.17-native-intel.json mac-payload/macos-1.0.17-native-arm64.json > mac-payload/macos-1.0.17-native-combined.json
+      - name: Add Mac assets, switch Mac metadata last, then prepend the reviewed Mac note
+        run: node scripts/macos/publish-existing-release-20261227.mjs publish mac-payload baseline "$GITHUB_SHA" docs/releases/v1.0.17-macos.md > mac-publish-result.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-1.0.17-publication-evidence
+          if-no-files-found: warn
+          path: |
+            baseline/*
+            mac-payload/macos-1.0.17-native-*.json
+            mac-publish-result.json

@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "kind": "reviewed-independent-macos-resolution-case-release-20261227",
+  "version": "1.0.17",
+  "base": {
+    "version": "1.0.17",
+    "tag": "v1.0.17",
+    "commit": "ff17be474014e96ecf9b837d7be9f3e7cac0f44f",
+    "sourceFiles": 556,
+    "sourceInventorySha256": "51ec8e84109cb26fc53bb877027bc5a257757e14560eab23de00aa92a65937bc",
+    "gate": {
+      "path": "scripts/qa/release-resolution-case-version-transition-20261226.mjs",
+      "sha256": "51378213bdd9eec88a0e45d677c9e9b27460b75b0b9a1c10f92a8132f6a5a3cc"
+    },
+    "manifest": {
+      "path": "scripts/qa/release-resolution-case-version-transition-20261226.json",
+      "sha256": "d5655ee4d716f97fdbc307a1eb106b2e803dc35a050f34d09c8c977ec3e01f5d"
+    },
+    "guard": {
+      "path": "scripts/qa/release-resolution-case-security-guard-20261226.mjs",
+      "sha256": "78ea8b294e75faa173ae38b022e5f5fde1fd0ac69c789a08e44a2b42ae8eb846"
+    }
+  },
+  "authorization": {
+    "macPublicationAuthorized": true,
+    "windowsPublicationAuthorized": false,
+    "existingTagMutationAuthorized": false,
+    "existingWindowsAssetMutationAuthorized": false,
+    "preservedOldMacInstallerMutationAuthorized": false,
+    "latestMacMetadataReplacementAuthorized": true,
+    "bodyMacSupplementOnlyAuthorized": true,
+    "unrestrictedReleaseBodyMutationAuthorized": false,
+    "localReplacementAuthorized": false,
+    "versionChangeAuthorized": false,
+    "sourceChangesAuthorized": false,
+    "dependencyOrBuildPolicyChangesAuthorized": false,
+    "signingPolicyChangesAuthorized": false,
+    "explicitMacPackHooksAuthorized": true,
+    "credentialsOrProfileAccessAuthorized": false,
+    "newMacEvidenceByteAttributesAuthorized": true,
+    "generationOrUploadAuthorized": false,
+    "priorWindowsPermissionGrantsInherited": false
+  },
+  "securityPolicy": {
+    "approvedWindowsProofAndInputsUnchanged": true,
+    "dependencyGraphAndLockNodesUnchanged": true,
+    "onlyTwoExplicitPackHookOverrides": true,
+    "allOtherBuildAndSigningPolicyUnchanged": true,
+    "originalRuntimeHooksPreserved": true,
+    "guardOnlyNewProofAndDarwinRestriction": true,
+    "inheritedRuntimePackageBanUnchanged": true,
+    "highCriticalAndProductionReachabilityChecksUnchanged": true,
+    "fullActualLiveAuditRequired": true,
+    "nativePackageVerificationRequired": true,
+    "sameUniversalPackageBothArchitecturesRequired": true,
+    "windowsAssetsAndTagMustRemainByteIdentical": true,
+    "bodySupplementOnlyAfterCompleteMacVerification": true,
+    "originalReleaseBodyPreservedAsExactSuffix": true,
+    "macMetadataReplacementOnlyAfterBothNativeReports": true,
+    "originalRootAttributesUnchanged": true,
+    "onlyNewMacTextInputsBytePreserved": true
+  },
+  "buildOverrides": {
+    "beforePack": "scripts/packaging/before-pack-resolution-case-mac-20261227.cjs",
+    "afterPack": "scripts/packaging/after-pack-resolution-case-mac-20261227.cjs"
+  },
+  "publishedWindowsBaseline": {
+    "path": "scripts/qa/release-macos-published-windows-20261227.json",
+    "sha256": "a11af8ddf8c14c377c3e91c0abb5079ab02bd68f3f7b8196c886d8f2f6d68c57"
+  },
+  "current": {
+    "adapterRevision": 6,
+    "electronVersion": "43.9.2",
+    "sourceFiles": 556,
+    "sourceInventorySha256": "51ec8e84109cb26fc53bb877027bc5a257757e14560eab23de00aa92a65937bc",
+    "packageHashes": {
+      "package-lock.json": "bbd2e8834d420e1e02ac44ccff6d7acf369a695cdad5faba8d0bad2d7fc2a92e",
+      "package.json": "3a0a88183363da2e2918d0fa5e43eceba83964cdddce411145bf4dfd0d38a630"
+    }
+  },
+  "evidence": {
+    ".github/workflows/.gitattributes": "3f8b88a830e053405afd7c2662240c4270d68a65a808b8d36da6933ce5321ed1",
+    ".github/workflows/release-macos.yml": "f576aabc3336b20fa39813e4af78376f47e15b6b6df54c4141e6e5ab1fff2703",
+    "docs/releases/.gitattributes": "0a6c55b43f80aea1b753021ab1dc341fc8a5d910b1b88fa6c74a2a39fe5985a6",
+    "docs/releases/v1.0.17-macos.md": "ce97013a412db16a139fc6fb155e726fe4b9e2c74f6217b5ec17cf1034112d7a",
+    "scripts/fixtures/resolution-case-mac-release-native-20261227.cjs": "4d600516b85f99d35499d2bd189b22044855cce27fcbc8fb944e7e11ad469942",
+    "scripts/macos/publish-existing-release-20261227.mjs": "a4009ee3443c6425710882d535625989ed1a05ff74e1464dc2ebf6ed70be6619",
+    "scripts/packaging/after-pack-resolution-case-mac-20261227.cjs": "550c948d11d40b5608018777a294e52bc139e536510a125223c08585c632a436",
+    "scripts/packaging/before-pack-resolution-case-mac-20261227.cjs": "1a8cae867c43495f0f29c15c126113d8125fdcaaa860128754dcde52acc4020b",
+    "scripts/qa/release-macos-published-windows-20261227.json": "a11af8ddf8c14c377c3e91c0abb5079ab02bd68f3f7b8196c886d8f2f6d68c57",
+    "scripts/qa/release-resolution-case-mac-security-guard-20261227.mjs": "aaf1580130de904c5ef10daf3e58fe14e05054955a816864a19d3d7db3e9a80a",
+    "scripts/verify-resolution-case-mac-release-20261227.mjs": "4391ddd8f8c5974bfe75547d1a53f66c042e3b135023369dbb3d965d3b822e35"
+  }
+}
